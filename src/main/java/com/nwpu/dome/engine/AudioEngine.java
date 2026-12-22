@@ -1,0 +1,256 @@
+package com.nwpu.dome.engine;
+
+import com.nwpu.dome.api.AssetKeys;
+import com.nwpu.dome.api.EventBus;
+import com.nwpu.dome.api.GameEvent;
+import javafx.scene.media.AudioClip;
+import javafx.scene.media.Media;
+import javafx.scene.media.MediaPlayer;
+
+import java.net.URL;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+
+/**
+ * 《地穹之上》动态配乐与低延迟音效引擎（M1 视听渲染管线）。
+ * <p>
+ * <b>职责</b>：封装 JavaFX {@link MediaPlayer}（循环动态 BGM）与 {@link AudioClip}（并发低延迟 SFX），
+ * 支持主音量/音乐/音效三级独立调节、静音开关、平时/Boss 高燃音量权重动态切换，
+ * 并通过 {@link #bindToEventBus(EventBus)} 无侵入响应波次切入、破绽重击与武器附魔事件。
+ * </p>
+ * <p>
+ * <b>设计原因</b>：
+ * 1. BGM 文件较长采用流式 {@link MediaPlayer}，短促打击音效采用内存预载 {@link AudioClip}，兼顾低内存与低延迟；
+ * 2. 内置“缺音频 + 无头测试”双保险：当资源尚未放入 {@code /assets/} 或在无声卡 CI 环境中构造 JavaFX 音频对象抛出任意
+ *    {@link Throwable} 时，静默降级为仅维护状态字段，确保零异常崩溃与可单元测试性。
+ * </p>
+ * <p>
+ * <b>答辩怎么讲</b>：音画联动完全基于事件总线解耦——M2 附魔与 M3 破绽重击完全不知道音频类的存在，
+ * 只需发布标准 {@link GameEvent}，音频引擎即可自动切换 Boss 战歌并触发反馈音效。
+ * </p>
+ */
+public final class AudioEngine {
+
+    private static final String ASSET_PREFIX = "/assets/";
+    private static final double NORMAL_INTENSITY_FACTOR = 0.78;
+    private static final double BOSS_INTENSITY_FACTOR = 1.00;
+
+    private final Map<String, AudioClip> sfxCache = new HashMap<>();
+    private final Set<String> missingAudioKeys = new HashSet<>();
+
+    private MediaPlayer activeBgmPlayer;
+    private String currentBgmKey;
+    private String lastPlayedSfxKey;
+    private int sfxTriggerCount = 0;
+
+    private double masterVolume = 0.80;
+    private double bgmVolume = 0.65;
+    private double sfxVolume = 0.85;
+    private boolean muted = false;
+    private boolean bossIntensity = false;
+
+    /**
+     * 播放循环背景音乐。若目标曲目与当前正在播放曲目一致，则平滑维持不重启。
+     */
+    public void playBgm(String assetKey) {
+        if (assetKey == null || assetKey.isBlank()) {
+            return;
+        }
+        if (Objects.equals(currentBgmKey, assetKey)) {
+            applyBgmVolume();
+            return;
+        }
+        stopBgm();
+        currentBgmKey = assetKey;
+
+        if (missingAudioKeys.contains(assetKey)) {
+            return;
+        }
+        URL url = getClass().getResource(ASSET_PREFIX + assetKey);
+        if (url == null) {
+            missingAudioKeys.add(assetKey);
+            return;
+        }
+        try {
+            Media media = new Media(url.toExternalForm());
+            MediaPlayer player = new MediaPlayer(media);
+            player.setCycleCount(MediaPlayer.INDEFINITE);
+            activeBgmPlayer = player;
+            applyBgmVolume();
+            player.play();
+        } catch (Throwable t) {
+            missingAudioKeys.add(assetKey);
+            activeBgmPlayer = null;
+        }
+    }
+
+    /**
+     * 停止并释放当前正在播放的背景音乐。
+     */
+    public void stopBgm() {
+        if (activeBgmPlayer != null) {
+            try {
+                activeBgmPlayer.stop();
+                activeBgmPlayer.dispose();
+            } catch (Throwable ignored) {
+                // 无头/已释放环境下静默忽略
+            } finally {
+                activeBgmPlayer = null;
+            }
+        }
+        currentBgmKey = null;
+    }
+
+    /**
+     * 触发一次低延迟音效。无论音频文件是否存在或是否处于无头环境，都会记录触发次数与键名并安全返回。
+     */
+    public void playSfx(String assetKey) {
+        if (assetKey == null || assetKey.isBlank()) {
+            return;
+        }
+        sfxTriggerCount++;
+        lastPlayedSfxKey = assetKey;
+
+        if (muted || missingAudioKeys.contains(assetKey)) {
+            return;
+        }
+        AudioClip clip = sfxCache.get(assetKey);
+        if (clip == null) {
+            URL url = getClass().getResource(ASSET_PREFIX + assetKey);
+            if (url == null) {
+                missingAudioKeys.add(assetKey);
+                return;
+            }
+            try {
+                clip = new AudioClip(url.toExternalForm());
+                sfxCache.put(assetKey, clip);
+            } catch (Throwable t) {
+                missingAudioKeys.add(assetKey);
+                return;
+            }
+        }
+        try {
+            clip.play(computeEffectiveSfxVolume());
+        } catch (Throwable ignored) {
+            // 播放设备不可用时静默降级
+        }
+    }
+
+    public void setBossIntensity(boolean intense) {
+        this.bossIntensity = intense;
+        applyBgmVolume();
+    }
+
+    public boolean isBossIntensity() {
+        return bossIntensity;
+    }
+
+    public void setMuted(boolean muted) {
+        this.muted = muted;
+        applyBgmVolume();
+    }
+
+    public boolean isMuted() {
+        return muted;
+    }
+
+    public void setMasterVolume(double volume) {
+        this.masterVolume = clampVolume(volume);
+        applyBgmVolume();
+    }
+
+    public double getMasterVolume() {
+        return masterVolume;
+    }
+
+    public void setBgmVolume(double volume) {
+        this.bgmVolume = clampVolume(volume);
+        applyBgmVolume();
+    }
+
+    public double getBgmVolume() {
+        return bgmVolume;
+    }
+
+    public void setSfxVolume(double volume) {
+        this.sfxVolume = clampVolume(volume);
+    }
+
+    public double getSfxVolume() {
+        return sfxVolume;
+    }
+
+    public String getCurrentBgmKey() {
+        return currentBgmKey;
+    }
+
+    public int getSfxTriggerCount() {
+        return sfxTriggerCount;
+    }
+
+    public String getLastPlayedSfxKey() {
+        return lastPlayedSfxKey;
+    }
+
+    /**
+     * 绑定事件总线，自动驱动 Boss 阶段切歌与关键战斗反馈音效。
+     */
+    public void bindToEventBus(EventBus bus) {
+        Objects.requireNonNull(bus, "bus 不能为空");
+        bus.subscribe(GameEvent.WaveOrBossChanged.class, event -> {
+            if (event.bossPhaseChanged() || event.bossPhase() > 0) {
+                setBossIntensity(true);
+                playBgm(AssetKeys.BGM_BOSS_TIDE_THROAT);
+            }
+        });
+        bus.subscribe(GameEvent.BreakStrikeTriggered.class,
+                event -> playSfx(AssetKeys.SFX_BREAK_STRIKE));
+        bus.subscribe(GameEvent.WeaponEnchanted.class,
+                event -> playSfx(AssetKeys.SFX_CARD_MERGE));
+    }
+
+    /**
+     * 安全停止并释放全部 {@link MediaPlayer} 资源，清空 {@link AudioClip} 缓存。
+     */
+    public void dispose() {
+        stopBgm();
+        sfxCache.clear();
+        missingAudioKeys.clear();
+    }
+
+    private void applyBgmVolume() {
+        if (activeBgmPlayer == null) {
+            return;
+        }
+        try {
+            activeBgmPlayer.setVolume(computeEffectiveBgmVolume());
+        } catch (Throwable ignored) {
+            // 忽略底层媒体线程状态异常
+        }
+    }
+
+    private double computeEffectiveBgmVolume() {
+        if (muted) {
+            return 0.0;
+        }
+        double factor = bossIntensity ? BOSS_INTENSITY_FACTOR : NORMAL_INTENSITY_FACTOR;
+        return masterVolume * bgmVolume * factor;
+    }
+
+    private double computeEffectiveSfxVolume() {
+        if (muted) {
+            return 0.0;
+        }
+        return masterVolume * sfxVolume;
+    }
+
+    private static double clampVolume(double value) {
+        if (Double.isNaN(value)) {
+            return 0.0;
+        }
+        return Math.max(0.0, Math.min(1.0, value));
+    }
+}

@@ -13,6 +13,8 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /**
  * 《地穹之上》动态配乐与低延迟音效引擎（M1 视听渲染管线）。
@@ -34,6 +36,7 @@ import java.util.Set;
  */
 public final class AudioEngine {
 
+    private static final Logger LOGGER = Logger.getLogger(AudioEngine.class.getName());
     private static final String ASSET_PREFIX = "/assets/";
     private static final double NORMAL_INTENSITY_FACTOR = 0.78;
     private static final double BOSS_INTENSITY_FACTOR = 1.00;
@@ -95,8 +98,8 @@ public final class AudioEngine {
             try {
                 activeBgmPlayer.stop();
                 activeBgmPlayer.dispose();
-            } catch (Throwable ignored) {
-                // 无头/已释放环境下静默忽略
+            } catch (Throwable t) {
+                LOGGER.log(Level.FINE, "无头或已释放环境下停止 BGM 时跳过异常", t);
             } finally {
                 activeBgmPlayer = null;
             }
@@ -134,8 +137,8 @@ public final class AudioEngine {
         }
         try {
             clip.play(computeEffectiveSfxVolume());
-        } catch (Throwable ignored) {
-            // 播放设备不可用时静默降级
+        } catch (Throwable t) {
+            LOGGER.log(Level.FINE, "音频播放设备不可用，跳过音效: " + assetKey, t);
         }
     }
 
@@ -227,8 +230,8 @@ public final class AudioEngine {
         }
         try {
             activeBgmPlayer.setVolume(computeEffectiveBgmVolume());
-        } catch (Throwable ignored) {
-            // 忽略底层媒体线程状态异常
+        } catch (Throwable t) {
+            LOGGER.log(Level.FINE, "设置 BGM 音量时忽略底层媒体线程状态异常", t);
         }
     }
 

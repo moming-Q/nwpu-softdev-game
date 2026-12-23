@@ -12,6 +12,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /**
  * 贴图资源缓存与受击闪白帧预生成管理器（M1 视听管线核心基础设施）。
@@ -32,6 +34,7 @@ import java.util.Optional;
  */
 public final class AssetManager {
 
+    private static final Logger LOGGER = Logger.getLogger(AssetManager.class.getName());
     private static final String ASSET_PREFIX = "/assets/";
 
     /** 全部已知场景分层、角色、设施与落灰原怪物/Boss 逻辑贴图键名（共 11 项）。 */
@@ -107,8 +110,8 @@ public final class AssetManager {
                 loaded++;
                 try {
                     getHitFlashImage(key);
-                } catch (Throwable ignored) {
-                    // 单张闪白帧预生成失败不影响主贴图使用
+                } catch (Throwable t) {
+                    LOGGER.log(Level.FINE, "预生成受击闪白帧失败，保留主贴图: " + key, t);
                 }
             }
         }

@@ -1,0 +1,412 @@
+package com.nwpu.dome.strategy;
+
+import com.nwpu.dome.api.CardView;
+import com.nwpu.dome.api.Command;
+import com.nwpu.dome.api.ConfigRepository;
+import com.nwpu.dome.api.ConfigRepository.CardDef;
+import com.nwpu.dome.api.ConfigRepository.LevelDef;
+import com.nwpu.dome.api.EcologyFaction;
+import com.nwpu.dome.api.Element;
+import com.nwpu.dome.api.EventBus;
+import com.nwpu.dome.api.GameEvent;
+import com.nwpu.dome.api.GameSystem;
+import com.nwpu.dome.api.WorldView;
+import javafx.scene.canvas.GraphicsContext;
+import javafx.scene.paint.Color;
+import javafx.scene.text.Font;
+import javafx.scene.text.FontWeight;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Random;
+
+/**
+ * M2 上层策略主系统：把抽卡、合成、卡牌效果、灰纹/大招、自动信标与 HUD 串成一局。
+ *
+ * <p>资源所有权：本类持有 M2 的蓝尘、手牌、灰纹与共鸣状态；M1 应通过
+ * {@code BattleWorld.bind*} 把本类的 {@code blueDust()/ashMark()/ultimatePoints()/
+ * suppressorCount()/nextDrawCost()} 暴露给世界只读视图。这样 HUD 与回放哈希
+ * 都能看到 M2 的真实资源变化。</p>
+ */
+public final class UpperStrategySystem implements GameSystem {
+
+    private static final int INITIAL_BLUE_DUST_DEFAULT = 36;
+
+    private static final Color PANEL_BG = Color.rgb(12, 20, 28, 0.88);
+    private static final Color PANEL_BORDER = Color.rgb(94, 234, 212, 0.45);
+    private static final Color SLOT_BG = Color.rgb(20, 31, 42, 0.95);
+    private static final Color SLOT_BORDER = Color.rgb(155, 176, 193, 0.25);
+    private static final Color TEXT_MAIN = Color.web("#EDF2F4");
+    private static final Color TEXT_MUTED = Color.web("#9BB0C1");
+    private static final Color TEXT_DANGER = Color.web("#ef6461");
+    private static final Color TEXT_GOLD = Color.web("#ffd166");
+    private static final Color HEAT = Color.web("#f2a65a");
+    private static final Color SPORE = Color.web("#5eead4");
+    private static final Color SONIC = Color.web("#7dd3fc");
+    private static final Color GALE = Color.web("#ffd166");
+
+    private static final Font FONT_SMALL = Font.font("Microsoft YaHei UI", 11);
+    private static final Font FONT_CARD = Font.font("Microsoft YaHei UI", 11);
+    private static final Font FONT_CARD_TITLE = Font.font("Microsoft YaHei UI", FontWeight.BOLD, 12);
+    private static final Font FONT_BADGE = Font.font("Consolas", FontWeight.BOLD, 11);
+
+    private static final double PANEL_X = 330.0;
+    private static final double PANEL_Y = 552.0;
+    private static final double PANEL_WIDTH = 620.0;
+    private static final double PANEL_HEIGHT = 158.0;
+    private static final double CARD_Y = 584.0;
+    private static final double CARD_WIDTH = 88.0;
+    private static final double CARD_HEIGHT = 112.0;
+    private static final double CARD_GAP = 10.0;
+    private static final double CARD_START_X = 344.0;
+
+    private final EventBus eventBus;
+    private final ConfigRepository configRepository;
+    private final int levelId;
+    private final CardDeckManager deckManager;
+    private final CardMergeEngine hand;
+    private final AshMarkAndUltimateSystem ashSystem;
+    private final CardEffectDispatcher effectDispatcher;
+    private final UpperAutoTurret autoTurret;
+
+    private int blueDust;
+    private boolean upperAi;
+    private boolean lowerAi;
+    private String statusMessage = "";
+    private double statusRemainingSeconds;
+
+    public UpperStrategySystem(EventBus eventBus, ConfigRepository config, Random random, int levelId) {
+        this.eventBus = Objects.requireNonNull(eventBus, "eventBus 不能为空");
+        this.configRepository = Objects.requireNonNull(config, "config 不能为空");
+        Objects.requireNonNull(random, "random 不能为空");
+        this.levelId = levelId;
+
+        this.deckManager = new CardDeckManager(config, random);
+        this.hand = new CardMergeEngine(config);
+        this.ashSystem = new AshMarkAndUltimateSystem(config, eventBus);
+        this.effectDispatcher = new CardEffectDispatcher(eventBus, config);
+        this.autoTurret = new UpperAutoTurret(eventBus, config);
+        this.blueDust = initialBlueDust(config, levelId);
+
+        eventBus.subscribe(GameEvent.EnemyKilled.class, this::onEnemyKilled);
+    }
+
+    public UpperStrategySystem(EventBus eventBus, ConfigRepository config, long seed, int levelId) {
+        this(eventBus, config, new Random(seed), levelId);
+    }
+
+    public UpperStrategySystem(EventBus eventBus, ConfigRepository config, Random random) {
+        this(eventBus, config, random, 1);
+    }
+
+    public UpperStrategySystem(EventBus eventBus, ConfigRepository config, long seed) {
+        this(eventBus, config, new Random(seed), 1);
+    }
+
+    private static int initialBlueDust(ConfigRepository config, int levelId) {
+        if (config.loadLevels() == null) {
+            return INITIAL_BLUE_DUST_DEFAULT;
+        }
+        for (LevelDef level : config.loadLevels()) {
+            if (level != null && level.id() == levelId) {
+                return Math.max(0, level.initialBlueDust());
+            }
+        }
+        return INITIAL_BLUE_DUST_DEFAULT;
+    }
+
+    @Override
+    public void handle(Command command, WorldView world) {
+        if (command == null) {
+            return;
+        }
+        switch (command) {
+            case Command.DrawCard ignored -> drawCard();
+            case Command.MergeCard merge -> mergeCard(merge.fromSlot(), merge.toSlot());
+            case Command.SelectBranch branch -> selectBranch(branch.slotIndex(), branch.branchIndex());
+            case Command.CastCard cast -> castCard(cast, world);
+            case Command.CastUltimate ignored -> castUltimate();
+            case Command.UseSuppressor ignored -> useSuppressor();
+            case Command.ToggleAiAssist assist -> {
+                this.upperAi = assist.upperAi();
+                this.lowerAi = assist.lowerAi();
+            }
+            default -> {
+                // 下层指令由 M3 处理，M2 忽略。
+            }
+        }
+    }
+
+    private void drawCard() {
+        if (hand.isFull()) {
+            showStatus("手牌已满，先合成或出牌");
+            return;
+        }
+        int cost = deckManager.nextDrawCost();
+        if (blueDust < cost) {
+            showStatus("蓝尘不足，需要 " + cost);
+            return;
+        }
+        CardDeckManager.DrawResult result = deckManager.draw();
+        if (!hand.addCard(result.card())) {
+            showStatus("手牌已满，先合成或出牌");
+            return;
+        }
+        blueDust -= result.cost();
+        showStatus(result.pityTriggered() ? "保底触发！" : "抽到 " + result.card().name());
+    }
+
+    private void mergeCard(int fromSlot, int toSlot) {
+        CardMergeEngine.MergeResult result = hand.merge(fromSlot, toSlot);
+        if (!result.merged()) {
+            showStatus(result.message());
+            return;
+        }
+        ashSystem.addUltimatePoints(1);
+        showStatus(result.awaitingBranchChoice()
+                ? "合成成功，选择三级分支"
+                : "合成成功：" + result.resultCard().name());
+    }
+
+    private void selectBranch(int slotIndex, int branchIndex) {
+        CardMergeEngine.BranchResult result = hand.selectBranch(slotIndex, branchIndex);
+        if (!result.selected()) {
+            showStatus(result.message());
+            return;
+        }
+        showStatus("分支确认：" + result.resultCard().name());
+    }
+
+    private void castCard(Command.CastCard cast, WorldView world) {
+        CardDef card = hand.removeCard(cast.slotIndex());
+        if (card == null) {
+            showStatus("该槽位没有可施放的牌");
+            return;
+        }
+        boolean lowerActive = world != null && world.lower() != null && world.lower().active();
+        effectDispatcher.dispatchCard(card, cast.targetX(), cast.targetY(),
+                cast.enchantLower(), lowerActive);
+        ashSystem.addAshMark(card.ashMarkDelta(), card.faction());
+        showStatus("施放 " + card.name());
+    }
+
+    private void castUltimate() {
+        if (blueDust < ashSystem.ultimateDustCost()) {
+            showStatus("蓝尘不足，大招需要 " + ashSystem.ultimateDustCost());
+            return;
+        }
+        if (ashSystem.ultimatePoints() < ashSystem.ultimatePointsRequired()) {
+            showStatus("共鸣点数不足，还需要合成 " + ashSystem.ultimatePointsRequired() + " 次");
+            return;
+        }
+        if (!ashSystem.consumeUltimatePoints()) {
+            showStatus("共鸣点数不足");
+            return;
+        }
+        blueDust -= ashSystem.ultimateDustCost();
+        effectDispatcher.dispatchUltimate();
+        showStatus("灰纹共鸣·全屏爆发");
+    }
+
+    private void useSuppressor() {
+        if (!ashSystem.useSuppressor()) {
+            showStatus("抑制剂已用完");
+            return;
+        }
+        showStatus("使用抑制剂，灰纹下降");
+    }
+
+    @Override
+    public void update(double dt, WorldView world) {
+        autoTurret.update(dt, world);
+        if (statusRemainingSeconds > 0.0) {
+            statusRemainingSeconds = Math.max(0.0, statusRemainingSeconds - Math.max(0.0, dt));
+            if (statusRemainingSeconds <= 0.0) {
+                statusMessage = "";
+            }
+        }
+    }
+
+    private void showStatus(String message) {
+        this.statusMessage = message == null ? "" : message;
+        this.statusRemainingSeconds = 1.6;
+    }
+
+    private void onEnemyKilled(GameEvent.EnemyKilled event) {
+        int reward = Math.max(0, event.blueDustReward()) + (event.byMelee() ? 2 : 0);
+        blueDust += reward;
+    }
+
+    public List<CardView> snapshotHandCards() {
+        return hand.snapshot();
+    }
+
+    public int blueDust() {
+        return blueDust;
+    }
+
+    public int nextDrawCost() {
+        return deckManager.nextDrawCost();
+    }
+
+    public int ashMark() {
+        return ashSystem.ashMark();
+    }
+
+    public int ultimatePoints() {
+        return ashSystem.ultimatePoints();
+    }
+
+    public int suppressorCount() {
+        return ashSystem.suppressorCount();
+    }
+
+    public boolean isUpperAi() {
+        return upperAi;
+    }
+
+    public boolean isLowerAi() {
+        return lowerAi;
+    }
+
+    public int handSize() {
+        return hand.size();
+    }
+
+    public List<CardDef> branchOptions(int slotIndex) {
+        return hand.branchOptions(slotIndex);
+    }
+
+    @Override
+    public void render(GraphicsContext g, WorldView world) {
+        if (g == null || world == null) {
+            return;
+        }
+
+        g.save();
+        g.setFill(PANEL_BG);
+        g.fillRoundRect(PANEL_X, PANEL_Y, PANEL_WIDTH, PANEL_HEIGHT, 12.0, 12.0);
+        g.setStroke(PANEL_BORDER);
+        g.strokeRoundRect(PANEL_X, PANEL_Y, PANEL_WIDTH, PANEL_HEIGHT, 12.0, 12.0);
+
+        String hint = statusMessage.isBlank()
+                ? "Q 抽卡   E 抑制剂   R 共鸣   1-6 快捷出牌   右键拖牌"
+                : statusMessage;
+        g.setFill(statusMessage.isBlank() ? TEXT_MUTED : TEXT_GOLD);
+        g.setFont(FONT_SMALL);
+        g.fillText(hint, PANEL_X + 14.0, PANEL_Y + 22.0);
+        g.setFill(TEXT_MUTED);
+        g.fillText(String.format("共鸣 %d/%d   蓝尘 %d   下一抽 %d",
+                        ashSystem.ultimatePoints(),
+                        ashSystem.ultimatePointsRequired(),
+                        blueDust,
+                        deckManager.nextDrawCost()),
+                PANEL_X + PANEL_WIDTH - 230.0, PANEL_Y + 22.0);
+
+        Map<Integer, CardView> handBySlot = new HashMap<>();
+        for (CardView cardView : world.handCards()) {
+            handBySlot.put(cardView.slotIndex(), cardView);
+        }
+        for (int slot = 0; slot < hand.maxHandSize(); slot++) {
+            double x = CARD_START_X + slot * (CARD_WIDTH + CARD_GAP);
+            g.setFill(SLOT_BG);
+            g.fillRoundRect(x, CARD_Y, CARD_WIDTH, CARD_HEIGHT, 9.0, 9.0);
+            g.setStroke(SLOT_BORDER);
+            g.strokeRoundRect(x, CARD_Y, CARD_WIDTH, CARD_HEIGHT, 9.0, 9.0);
+
+            CardView card = handBySlot.get(slot);
+            if (card != null) {
+                drawCard(g, x, CARD_Y, card);
+            } else {
+                g.setFill(Color.rgb(155, 176, 193, 0.35));
+                g.setFont(FONT_SMALL);
+                g.fillText(String.valueOf(slot + 1), x + 8.0, CARD_Y + 16.0);
+            }
+        }
+
+        CardView pending = handBySlot.values().stream()
+                .filter(CardView::awaitingBranchChoice)
+                .findFirst()
+                .orElse(null);
+        if (pending != null) {
+            drawBranchHint(g, pending);
+        }
+        g.restore();
+    }
+
+    private void drawCard(GraphicsContext g, double x, double y, CardView card) {
+        Color accent = elementColor(card.element());
+        g.setStroke(accent);
+        g.setLineWidth(card.rarity() >= 2 ? 2.0 : 1.2);
+        g.strokeRoundRect(x + 1.0, y + 1.0, CARD_WIDTH - 2.0, CARD_HEIGHT - 2.0, 9.0, 9.0);
+        g.setLineWidth(1.0);
+
+        g.setFill(accent);
+        g.setFont(FONT_BADGE);
+        g.fillText("L" + card.level(), x + 8.0, y + 16.0);
+        g.setFill(TEXT_MUTED);
+        g.fillText(String.valueOf(card.slotIndex() + 1), x + CARD_WIDTH - 16.0, y + 16.0);
+
+        g.setFill(TEXT_MAIN);
+        g.setFont(FONT_CARD_TITLE);
+        g.fillText(shortName(card.name()), x + 8.0, y + 42.0);
+        g.setFont(FONT_CARD);
+        g.setFill(accent);
+        g.fillText(card.element().name().substring(0, Math.min(4, card.element().name().length())),
+                x + 8.0, y + 61.0);
+
+        if (card.awaitingBranchChoice()) {
+            g.setFill(TEXT_DANGER);
+            g.setFont(FONT_CARD_TITLE);
+            g.fillText("选择分支", x + 8.0, y + CARD_HEIGHT - 16.0);
+        } else {
+            g.setFill(TEXT_MUTED);
+            g.setFont(FONT_SMALL);
+            g.fillText(card.faction() == EcologyFaction.CHALK_PURIFY
+                    ? "白垩" : card.faction() == EcologyFaction.MOSS_SYMBIOSIS
+                    ? "苔庭" : "中立", x + 8.0, y + CARD_HEIGHT - 16.0);
+        }
+    }
+
+    private void drawBranchHint(GraphicsContext g, CardView pending) {
+        List<CardDef> options = hand.branchOptions(pending.slotIndex());
+        double x = 380.0;
+        double y = 280.0;
+        double width = 520.0;
+        double height = 190.0;
+        g.setFill(Color.rgb(9, 16, 22, 0.96));
+        g.fillRoundRect(x, y, width, height, 14.0, 14.0);
+        g.setStroke(PANEL_BORDER);
+        g.strokeRoundRect(x, y, width, height, 14.0, 14.0);
+        g.setFill(TEXT_GOLD);
+        g.setFont(FONT_CARD_TITLE);
+        g.fillText("三级分支选择", x + 18.0, y + 30.0);
+        g.setFill(TEXT_MUTED);
+        g.setFont(FONT_SMALL);
+        g.fillText("等待 SelectBranch 指令", x + 18.0, y + 52.0);
+        for (int i = 0; i < options.size(); i++) {
+            CardDef option = options.get(i);
+            g.setFill(i == 0 ? HEAT : SPORE);
+            g.setFont(FONT_CARD_TITLE);
+            g.fillText("选项 " + (i + 1) + "：" + option.name(), x + 18.0, y + 86.0 + i * 26.0);
+        }
+    }
+
+    private static String shortName(String name) {
+        if (name == null) {
+            return "";
+        }
+        return name.length() <= 5 ? name : name.substring(0, 5) + "…";
+    }
+
+    private static Color elementColor(Element element) {
+        return switch (element) {
+            case PURIFY_HEAT -> HEAT;
+            case SPORE_SLOW -> SPORE;
+            case SONIC_STUN -> SONIC;
+            case GALE_KNOCKBACK -> GALE;
+        };
+    }
+}

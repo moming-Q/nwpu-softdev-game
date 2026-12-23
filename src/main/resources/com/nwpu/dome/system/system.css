@@ -1,0 +1,376 @@
+/*
+ * M4 系统管理界面的扩展样式。
+ * 颜色/字体全部引用 theme.css 的 -dome-* 变量，不重复定义色板。
+ */
+.m4-root {
+    -fx-background-color: -dome-bg-primary;
+}
+
+.m4-page {
+    -fx-padding: 26px 32px;
+    -fx-background-color: -dome-bg-primary;
+}
+
+.m4-topbar {
+    -fx-background-color: -dome-bg-panel;
+    -fx-border-color: transparent transparent -dome-border transparent;
+    -fx-border-width: 0 0 1px 0;
+    -fx-padding: 14px 28px;
+}
+
+.m4-brand {
+    -fx-font-size: 20px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -dome-text-main;
+}
+
+.m4-page-title {
+    -fx-font-size: 26px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -dome-text-main;
+}
+
+.m4-hero-title {
+    -fx-font-size: 40px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -dome-text-main;
+}
+
+.m4-ending-title {
+    -fx-font-size: 24px;
+    -fx-font-weight: bold;
+}
+
+.m4-ending-title.m4-ending-win {
+    -fx-text-fill: -dome-accent-symbiosis;
+}
+
+.m4-ending-title.m4-ending-loss {
+    -fx-text-fill: -dome-accent-danger;
+}
+
+.m4-topbar-title {
+    -fx-padding: 2px 0 0 0;
+}
+
+.m4-section-title {
+    -fx-font-size: 16px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -dome-text-main;
+}
+
+.m4-muted {
+    -fx-text-fill: -dome-text-muted;
+    -fx-font-size: 12px;
+}
+
+.m4-error {
+    -fx-text-fill: -dome-accent-danger;
+    -fx-font-size: 12px;
+}
+
+.m4-warning {
+    -fx-text-fill: -dome-accent-purify;
+    -fx-font-size: 12px;
+}
+
+.m4-card {
+    -fx-background-color: -dome-bg-panel;
+    -fx-background-radius: 10px;
+    -fx-border-color: -dome-border;
+    -fx-border-radius: 10px;
+    -fx-padding: 18px;
+}
+
+.m4-kpi-card {
+    -fx-background-color: -dome-bg-panel;
+    -fx-background-radius: 10px;
+    -fx-border-color: -dome-border;
+    -fx-border-radius: 10px;
+    -fx-padding: 14px 16px;
+}
+
+.m4-kpi-label {
+    -fx-text-fill: -dome-text-muted;
+    -fx-font-size: 12px;
+}
+
+.m4-kpi-value {
+    -fx-text-fill: -dome-text-main;
+    -fx-font-size: 22px;
+    -fx-font-weight: bold;
+}
+
+.m4-chip {
+    -fx-background-color: -dome-bg-elevated;
+    -fx-text-fill: -dome-accent-symbiosis;
+    -fx-background-radius: 5px;
+    -fx-padding: 4px 9px;
+    -fx-font-size: 11px;
+}
+
+.m4-primary {
+    -fx-background-color: -dome-accent-purify;
+    -fx-text-fill: #121820;
+    -fx-font-weight: bold;
+    -fx-background-radius: 7px;
+    -fx-padding: 8px 18px;
+    -fx-cursor: hand;
+}
+
+.m4-primary:hover {
+    -fx-opacity: 0.9;
+}
+
+.m4-secondary {
+    -fx-background-color: -dome-bg-elevated;
+    -fx-text-fill: -dome-text-main;
+    -fx-border-color: -dome-border;
+    -fx-border-radius: 7px;
+    -fx-background-radius: 7px;
+    -fx-padding: 8px 16px;
+    -fx-cursor: hand;
+}
+
+.m4-secondary:hover {
+    -fx-border-color: -dome-accent-symbiosis;
+}
+
+.m4-secondary:selected {
+    -fx-background-color: rgba(94, 234, 212, 0.16);
+    -fx-border-color: -dome-accent-symbiosis;
+    -fx-text-fill: -dome-text-main;
+}
+
+.m4-danger {
+    -fx-background-color: rgba(239, 100, 97, 0.18);
+    -fx-text-fill: -dome-accent-danger;
+    -fx-border-color: -dome-accent-danger;
+    -fx-border-radius: 7px;
+    -fx-background-radius: 7px;
+    -fx-padding: 8px 16px;
+    -fx-cursor: hand;
+}
+
+.m4-toolbar {
+    -fx-background-color: -dome-bg-panel;
+    -fx-background-radius: 9px;
+    -fx-border-color: -dome-border;
+    -fx-border-radius: 9px;
+    -fx-padding: 10px 14px;
+}
+
+.m4-filter-bar {
+    -fx-background-color: -dome-bg-panel;
+    -fx-background-radius: 9px;
+    -fx-border-color: -dome-border;
+    -fx-border-radius: 9px;
+    -fx-padding: 12px 14px;
+}
+
+.m4-table {
+    -fx-background-color: -dome-bg-panel;
+    -fx-control-inner-background: -dome-bg-panel;
+    -fx-table-cell-border-color: -dome-border;
+    -fx-border-color: -dome-border;
+    -fx-border-radius: 8px;
+    -fx-background-radius: 8px;
+    -fx-padding: 2px;
+}
+
+.m4-table .column-header-background {
+    -fx-background-color: -dome-bg-elevated;
+}
+
+.m4-table .column-header,
+.m4-table .filler {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent transparent -dome-border transparent;
+}
+
+.m4-table .column-header .label {
+    -fx-text-fill: -dome-text-muted;
+    -fx-font-weight: bold;
+    -fx-alignment: CENTER-LEFT;
+}
+
+.m4-table .table-row-cell {
+    -fx-background-color: -dome-bg-panel;
+}
+
+.m4-table .table-row-cell:odd {
+    -fx-background-color: -dome-bg-elevated;
+}
+
+.m4-table .table-row-cell:selected {
+    -fx-background-color: rgba(94, 234, 212, 0.16);
+}
+
+.m4-table .table-cell {
+    -fx-text-fill: -dome-text-main;
+    -fx-border-color: transparent transparent rgba(255, 255, 255, 0.06) transparent;
+}
+
+.m4-table .placeholder .label {
+    -fx-text-fill: -dome-text-muted;
+}
+
+.m4-dialog {
+    -fx-background-color: -dome-bg-panel;
+}
+
+.m4-dialog .label {
+    -fx-text-fill: -dome-text-main;
+}
+
+.m4-sidebar {
+    -fx-background-color: -dome-bg-panel;
+    -fx-border-color: transparent -dome-border transparent transparent;
+    -fx-border-width: 0 1px 0 0;
+    -fx-padding: 18px 12px;
+}
+
+.m4-nav-button {
+    -fx-background-color: transparent;
+    -fx-text-fill: -dome-text-muted;
+    -fx-alignment: CENTER-LEFT;
+    -fx-background-radius: 7px;
+    -fx-padding: 10px 12px;
+    -fx-cursor: hand;
+}
+
+.m4-nav-button:hover,
+.m4-nav-button:selected {
+    -fx-background-color: -dome-bg-elevated;
+    -fx-text-fill: -dome-accent-symbiosis;
+}
+
+.m4-empty {
+    -fx-text-fill: -dome-text-muted;
+    -fx-font-size: 14px;
+    -fx-alignment: center;
+}
+
+.m4-scroll,
+.m4-scroll > .viewport {
+    -fx-background-color: transparent;
+}
+
+.m4-scroll .scroll-bar:vertical,
+.m4-scroll .scroll-bar:horizontal {
+    -fx-background-color: transparent;
+}
+
+.radio-button {
+    -fx-text-fill: -dome-text-main;
+}
+
+.radio-button .text,
+.check-box .text {
+    -fx-fill: -dome-text-main;
+}
+
+.radio-button:selected .radio {
+    -fx-border-color: -dome-accent-symbiosis;
+}
+
+.m4-chart-card {
+    -fx-background-color: -dome-bg-panel;
+    -fx-background-radius: 10px;
+    -fx-border-color: -dome-border;
+    -fx-border-radius: 10px;
+    -fx-padding: 10px;
+}
+
+.m4-chart-card .chart {
+    -fx-background-color: transparent;
+    -fx-padding: 4px;
+}
+
+.m4-chart-card .chart-plot-background {
+    -fx-background-color: transparent;
+}
+
+.m4-chart-card .chart-title {
+    -fx-text-fill: -dome-text-main;
+    -fx-font-size: 14px;
+    -fx-font-weight: bold;
+}
+
+.m4-chart-card .axis {
+    -fx-tick-label-fill: -dome-text-muted;
+}
+
+.m4-chart-card .axis .axis-label {
+    -fx-text-fill: -dome-text-muted;
+}
+
+.m4-chart-card .chart-legend {
+    -fx-background-color: transparent;
+    -fx-text-fill: -dome-text-muted;
+}
+
+.m4-chart-card .chart-legend-item {
+    -fx-text-fill: -dome-text-muted;
+}
+
+.m4-chart-card .chart-pie-label {
+    -fx-fill: -dome-text-main;
+}
+
+.text-field, .password-field, .text-area, .combo-box, .date-picker {
+    -fx-background-color: -dome-bg-elevated;
+    -fx-text-fill: -dome-text-main;
+    -fx-prompt-text-fill: -dome-text-muted;
+    -fx-border-color: -dome-border;
+    -fx-border-radius: 6px;
+    -fx-background-radius: 6px;
+}
+
+.combo-box .list-cell {
+    -fx-text-fill: -dome-text-main;
+}
+
+.combo-box-popup .list-view {
+    -fx-background-color: -dome-bg-elevated;
+    -fx-control-inner-background: -dome-bg-elevated;
+}
+
+.combo-box-popup .list-cell {
+    -fx-background-color: -dome-bg-elevated;
+    -fx-text-fill: -dome-text-main;
+}
+
+.combo-box-popup .list-cell:hover {
+    -fx-background-color: -dome-bg-panel;
+}
+
+.tab-pane .tab-header-area .tab-header-background {
+    -fx-background-color: transparent;
+}
+
+.tab-pane .tab {
+    -fx-background-color: -dome-bg-panel;
+    -fx-border-color: -dome-border;
+    -fx-border-radius: 7px 7px 0 0;
+    -fx-background-radius: 7px 7px 0 0;
+    -fx-padding: 6px 16px;
+}
+
+.tab-pane .tab:selected {
+    -fx-background-color: -dome-bg-elevated;
+    -fx-border-color: -dome-accent-symbiosis;
+}
+
+.tab-pane .tab .tab-label {
+    -fx-text-fill: -dome-text-muted;
+}
+
+.tab-pane .tab:selected .tab-label {
+    -fx-text-fill: -dome-text-main;
+    -fx-font-weight: bold;
+}
+
+.progress-indicator {
+    -fx-progress-color: -dome-accent-symbiosis;
+}

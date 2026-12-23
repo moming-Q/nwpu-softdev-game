@@ -1,12 +1,11 @@
 package com.nwpu.dome;
 
 import com.nwpu.dome.api.*;
-import com.nwpu.dome.combat.CombatArenaStub;
 import com.nwpu.dome.engine.*;
 import com.nwpu.dome.replay.ReplayCommandSource;
 import com.nwpu.dome.replay.ReplayLog;
 import com.nwpu.dome.replay.ReplayRecorder;
-import com.nwpu.dome.strategy.UpperStrategyStub;
+import com.nwpu.dome.strategy.UpperStrategySystem;
 import javafx.application.Application;
 import javafx.application.Platform;
 import javafx.geometry.Pos;
@@ -27,11 +26,13 @@ import java.util.Locale;
  * 《地穹之上》JavaFX 主应用程序入口（请始终通过 {@link Launcher#main(String[])} 启动）。
  *
  * <p><b>职责：</b>
- * 管理主菜单（3 关切换、单上层/双层入口、最近录像回放、一键压测导出）、
- * 组装完整 M1 战斗会话（{@link BattleSession} + {@link BattleWorld} + {@link ReplayRecorder}
- * + {@link AudioEngine} + {@link StressBenchmarkRunner}），并统一绑定演示/压测/回放热键。</p>
+ * 管理主菜单（3 关切换、单上层/双层入口、最近录像回放、一键压测导出），
+ * 组装完整 M1 × M2 联调会话（真实 {@link UpperStrategySystem} + 可热插拔靶场 {@link SandboxTargetBridge}
+ * + {@link FixedSonicSkill} + {@link StoryOverlay} + {@link ReplayRecorder} + {@link AudioEngine}
+ * + {@link StressBenchmarkRunner}），并统一绑定键鼠与演示/压测/回放热键。</p>
  *
- * <p><b>防冲突原则：</b>M2/M3 目前仅以既有占位 Stub 挂载，待组员模块就绪后在此装配层替换实现即可。</p>
+ * <p><b>防冲突原则：</b>待王雨柔 M3 {@code CombatArenaSystem} 合入后，仅需在此装配层把
+ * {@link SandboxTargetBridge} 1 行替换为真实 M3 系统即可。</p>
  */
 public final class DomeApplication extends Application {
 
@@ -51,7 +52,7 @@ public final class DomeApplication extends Application {
     @Override
     public void start(Stage stage) {
         this.primaryStage = stage;
-        stage.setTitle("地穹之上 (Above the Dome) - M1 核心引擎 v0.2");
+        stage.setTitle("地穹之上 (Above the Dome) - M1×M2 联调可玩版 v0.3");
         stage.setMinWidth(960);
         stage.setMinHeight(540);
         stage.iconifiedProperty().addListener((obs, oldVal, minimized) -> {
@@ -73,10 +74,9 @@ public final class DomeApplication extends Application {
         Label title = new Label("地穹之上 · ABOVE THE DOME");
         title.getStyleClass().add("dome-title");
 
-        Label subtitle = new Label("双层非对称动作策略游戏 | M1 核心引擎深化版（60Hz / 确定性回放 / 压测）");
+        Label subtitle = new Label("双层非对称动作策略游戏 | M1 核心引擎 × M2 上层策略卡牌已联调贯通");
         subtitle.getStyleClass().add("dome-subtitle");
 
-        // 关卡选择器
         Label levelHint = new Label("选择第一章《落灰原》关卡：");
         levelHint.getStyleClass().add("dome-subtitle");
 
@@ -92,7 +92,6 @@ public final class DomeApplication extends Application {
             levelRow.getChildren().add(btn);
         }
 
-        // 主入口按钮
         Button startUpperBtn = new Button("进入单上层模式（保底优先）");
         startUpperBtn.getStyleClass().add("dome-btn-primary");
         startUpperBtn.setOnAction(e -> showBattle(selectedLevelId, GameMode.UPPER_ONLY, DEFAULT_RANDOM_SEED, null));
@@ -104,7 +103,6 @@ public final class DomeApplication extends Application {
         HBox actions = new HBox(14, startUpperBtn, startDualBtn);
         actions.setAlignment(Pos.CENTER);
 
-        // 回放与压测工具行
         Button replayBtn = new Button(lastReplayLog == null
                 ? "回放最近录像（暂无录像）"
                 : String.format(Locale.ROOT, "回放最近录像（%d tick / %d 条指令）",
@@ -119,7 +117,7 @@ public final class DomeApplication extends Application {
         });
 
         Label statusLabel = new Label(String.format(Locale.ROOT,
-                "已载入正式贴图: %d 张（缺失自动回退矢量剪影） | 战斗热键: F2回放 F3面板 F4压测 F5-F8演示 F9-F11基准CSV",
+                "已载入贴图: %d 张（缺失自动矢量剪影） | 鼠标左键抽卡/拖牌合成/放牌 · Q抽卡 E抑制剂 R大招 T声波打断",
                 assetManager.getLoadedAssetCount()));
         statusLabel.getStyleClass().add("dome-subtitle");
 
@@ -154,7 +152,7 @@ public final class DomeApplication extends Application {
         VBox card = new VBox(16, title, subtitle, levelHint, levelRow, actions, toolRow, statusLabel);
         card.setAlignment(Pos.CENTER);
         card.getStyleClass().add("dome-card");
-        card.setMaxWidth(820);
+        card.setMaxWidth(840);
 
         StackPane root = new StackPane(card);
         Scene scene = new Scene(root, 1280, 720);
@@ -169,15 +167,22 @@ public final class DomeApplication extends Application {
         EventBus eventBus = new SimpleEventBus();
         audioEngine.setBossIntensity(false);
         audioEngine.bindToEventBus(eventBus);
-        audioEngine.playBgm(AssetKeys.BGM_ASH_PLAIN_BATTLE);
+        audioEngine.playBgm(levelId == 3 ? AssetKeys.BGM_BOSS_TIDE_THROAT : AssetKeys.BGM_ASH_PLAIN_BATTLE);
 
-        CombatArenaStub combatStub = new CombatArenaStub(eventBus, configRepository);
-        UpperStrategyStub strategyStub = new UpperStrategyStub(eventBus, configRepository);
+        // 使用真实 M2 上层策略系统与同源随机种子（确保确定性回放抽卡 100% 一致）
+        UpperStrategySystem strategySystem = new UpperStrategySystem(eventBus, configRepository, seed, levelId);
+        // 使用 M1 侧可热插拔靶场桥接系统（待 M3 合入后 1 行替换）
+        SandboxTargetBridge targetBridge = new SandboxTargetBridge(eventBus, configRepository, levelId, gameplayMode);
 
         BattleWorld world = new BattleWorld(configRepository, eventBus, levelId, gameplayMode);
-        world.bindEnemies(combatStub::snapshotEnemies);
-        world.bindLowerPlayer(() -> combatStub.snapshotLowerPlayer(gameplayMode));
-        world.bindHandCards(strategyStub::snapshotHandCards);
+        world.bindEnemies(targetBridge::snapshotEnemies);
+        world.bindLowerPlayer(targetBridge::snapshotLowerPlayer);
+        world.bindHandCards(strategySystem::snapshotHandCards);
+        world.bindBlueDust(strategySystem::blueDust);
+        world.bindNextDrawCost(strategySystem::nextDrawCost);
+        world.bindAshMark(strategySystem::ashMark);
+        world.bindUltimatePoints(strategySystem::ultimatePoints);
+        world.bindSuppressorCount(strategySystem::suppressorCount);
 
         LocalInputCommandSource localInput = null;
         CommandSource commandSource;
@@ -198,16 +203,31 @@ public final class DomeApplication extends Application {
                 configRepository,
                 eventBus,
                 world,
-                List.of(combatStub, strategyStub),
+                List.of(targetBridge, strategySystem),
                 commandSource
         );
 
+        FixedSonicSkill fixedSonicSkill = new FixedSonicSkill(configRepository);
+        StoryOverlay storyOverlay = new StoryOverlay();
+        if (!isReplaying) {
+            StoryOverlay.forLevelIntro(levelId).ifPresent(storyOverlay::show);
+        }
+
         StressBenchmarkRunner stressRunner = new StressBenchmarkRunner();
-        activeBattleView = new BattleCanvasView(session, localInput, assetManager, stressRunner);
+        activeBattleView = new BattleCanvasView(
+                session,
+                localInput,
+                assetManager,
+                stressRunner,
+                strategySystem,
+                fixedSonicSkill,
+                storyOverlay,
+                audioEngine
+        );
 
         Scene scene = new Scene(activeBattleView, 1280, 720);
         applyTheme(scene);
-        bindBattleInput(scene, session, localInput, stressRunner);
+        bindBattleInput(scene, session, localInput, stressRunner, strategySystem, storyOverlay);
 
         primaryStage.setScene(scene);
         activeBattleView.start();
@@ -216,10 +236,25 @@ public final class DomeApplication extends Application {
     private void bindBattleInput(Scene scene,
                                  BattleSession session,
                                  LocalInputCommandSource localInput,
-                                 StressBenchmarkRunner stressRunner) {
+                                 StressBenchmarkRunner stressRunner,
+                                 UpperStrategySystem strategySystem,
+                                 StoryOverlay storyOverlay) {
         scene.setOnKeyPressed(e -> {
             KeyCode code = e.getCode();
-            // 全局/演示/压测热键
+
+            // 剧情框展示期间：Space/Enter 关闭剧情框并继续
+            if (storyOverlay.isVisible()) {
+                if (code == KeyCode.SPACE || code == KeyCode.ENTER) {
+                    storyOverlay.dismiss();
+                    return;
+                }
+                if (code == KeyCode.ESCAPE) {
+                    showMainMenu();
+                    return;
+                }
+                return;
+            }
+
             switch (code) {
                 case F2 -> {
                     if (!session.isReplaying() && activeRecorder != null) {
@@ -243,6 +278,11 @@ public final class DomeApplication extends Application {
                 }
                 case F5 -> {
                     session.triggerMaxBlueDust();
+                    // 同步补满真实 M2 上层策略系统的蓝尘（enemyId=-1 不计入击杀统计）
+                    int missing = 999 - strategySystem.blueDust();
+                    if (missing > 0) {
+                        session.getEventBus().publish(new GameEvent.EnemyKilled(-1, 0, -100.0, -100.0, missing, 0, false));
+                    }
                     return;
                 }
                 case F6 -> {
@@ -275,6 +315,10 @@ public final class DomeApplication extends Application {
                     triggerAsyncBenchmarkCsvExport(session.getWorld());
                     return;
                 }
+                case T -> {
+                    activeBattleView.triggerFixedSonicSkill();
+                    return;
+                }
                 case SPACE -> {
                     activeBattleView.togglePause();
                     return;
@@ -291,6 +335,19 @@ public final class DomeApplication extends Application {
             if (localInput == null || session.isReplaying()) {
                 return;
             }
+
+            // 存在 3 级分支待选时，优先将 1/2 映射为 SelectBranch
+            int pendingSlot = activeBattleView.getPendingBranchSlot();
+            if (pendingSlot >= 0) {
+                if (code == KeyCode.DIGIT1) {
+                    localInput.enqueue(new Command.SelectBranch(pendingSlot, 0));
+                    return;
+                } else if (code == KeyCode.DIGIT2) {
+                    localInput.enqueue(new Command.SelectBranch(pendingSlot, 1));
+                    return;
+                }
+            }
+
             switch (code) {
                 case A, LEFT -> localInput.setMoveLeft(true);
                 case D, RIGHT -> localInput.setMoveRight(true);

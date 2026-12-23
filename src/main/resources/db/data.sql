@@ -32,7 +32,12 @@ INSERT OR IGNORE INTO game_config (config_key, config_value, remark) VALUES
     ('ash_mark.symbiosis_ending', '70',   '>=70 触发苔庭开门共生结局'),
     ('ultimate.points_required',  '5',    '释放共鸣大招所需合成点数'),
     ('ultimate.dust_cost',        '30',   '释放共鸣大招所需蓝尘'),
-    ('suppressor.initial_count',  '2',    '每局初始灰纹抑制剂数量');
+    ('suppressor.initial_count',  '2',    '每局初始灰纹抑制剂数量'),
+    ('ash_mark.resonance_threshold', '40',   '灰纹>=40进入共鸣态(苔庭增幅+听兽弱点提示)'),
+    ('ash_mark.critical_threshold',  '80',   '灰纹>=80进入临界高收益警示态'),
+    ('ash_mark.overload_reset',      '40',   '灰纹满100触发全场暴走爆发后回落值'),
+    ('ash_mark.overload_lock_seconds','5.0', '灰纹暴走爆发后的禁牌惩罚时长(秒)'),
+    ('boss.fixed_sonic_cooldown',    '12.0', '1-3 Boss关固定赠送声波打断技能冷却(秒)');
 
 -- 3. 落灰原 4 种机制怪 + 三阶段 Boss《潮喉》
 INSERT OR IGNORE INTO enemy_def (id, name, hp, speed, damage, blue_dust_reward, score_reward, behavior, airborne, shielded, is_boss) VALUES
@@ -42,10 +47,10 @@ INSERT OR IGNORE INTO enemy_def (id, name, hp, speed, damage, blue_dust_reward, 
     (4, '锈犬', 180,  58.0, 14, 10, 260,  'ARMOR_CHARGE',  0, 1, 0),
     (5, '潮喉', 1400, 34.0, 35, 50, 2000, 'BOSS_TIDETHROAT',0, 0, 1);
 
--- 4. 武器配置（上层自动信标炮 + 下层近战武器）
+-- 4. 武器配置（上层拓荒者07自动信标炮 + 下层阿锈近战钻刃）
 INSERT OR IGNORE INTO weapon_def (id, name, damage, attack_range, arc_degrees, cooldown_seconds, knockback_force) VALUES
     (1, '信标自动射线', 18, 960.0, 360.0, 0.80, 0.0),
-    (2, '拓荒高频震刃', 32, 95.0,  120.0, 0.34, 48.0);
+    (2, '阿锈高频钻刃', 32, 95.0,  120.0, 0.34, 48.0);
 
 -- 5. 四类战术卡牌（1 级基础 -> 2 级强化 -> 3 级双分支）
 INSERT OR IGNORE INTO card_def (id, name, element, faction, rarity, level, weight, effect_type, power_value, duration_seconds, ash_mark_delta) VALUES
@@ -62,7 +67,7 @@ INSERT OR IGNORE INTO card_def (id, name, element, faction, rarity, level, weigh
     -- 3 级分支牌（每类提供 2 条明确分支）
     (301, '白垩焚天矩阵(净化爆发)', 'PURIFY_HEAT',    'CHALK_PURIFY',   3, 3, 0, 'AOE_NUKE',      165.0, 4.5, -18),
     (302, '余烬熔甲射线(破甲专精)', 'PURIFY_HEAT',    'CHALK_PURIFY',   3, 3, 0, 'SHIELD_BREAKER',140.0, 5.0, -14),
-    (303, '菌丝共生花潮(转化策反)', 'SPORE_SLOW',     'MOSS_SYMBIOSIS', 3, 3, 0, 'CONVERT_ALLIES', 90.0, 6.0, +20),
+    (303, '菌丝共生花潮(安抚定身)', 'SPORE_SLOW',     'MOSS_SYMBIOSIS', 3, 3, 0, 'SOOTHE_ROOT',    90.0, 5.0, +20),
     (304, '深井腐孢永雾(极寒滞留)', 'SPORE_SLOW',     'MOSS_SYMBIOSIS', 3, 3, 0, 'DEEP_SLOW_DOT',  85.0, 7.5, +16),
     (305, '震荡共鸣钟(BOSS强打断)', 'SONIC_STUN',     'NEUTRAL',        3, 3, 0, 'BOSS_INTERRUPT',120.0, 4.0, 0),
     (306, '破绽标记雷达(全员易伤)', 'SONIC_STUN',     'CHALK_PURIFY',   3, 3, 0, 'GLOBAL_BREAK',   95.0, 5.0, -6),

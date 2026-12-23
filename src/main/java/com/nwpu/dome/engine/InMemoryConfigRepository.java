@@ -33,7 +33,7 @@ public final class InMemoryConfigRepository implements ConfigRepository {
             new CardDef(204, "裂隙气浪脉冲 II", Element.GALE_KNOCKBACK, EcologyFaction.MOSS_SYMBIOSIS, 3, 2, 0, "AOE_KNOCKBACK", 65.0, 2.0, 9),
             new CardDef(301, "白垩焚天矩阵(净化爆发)", Element.PURIFY_HEAT, EcologyFaction.CHALK_PURIFY, 3, 3, 0, "AOE_NUKE", 165.0, 4.5, -18),
             new CardDef(302, "余烬熔甲射线(破甲专精)", Element.PURIFY_HEAT, EcologyFaction.CHALK_PURIFY, 3, 3, 0, "SHIELD_BREAKER", 140.0, 5.0, -14),
-            new CardDef(303, "菌丝共生花潮(转化策反)", Element.SPORE_SLOW, EcologyFaction.MOSS_SYMBIOSIS, 3, 3, 0, "CONVERT_ALLIES", 90.0, 6.0, 20),
+            new CardDef(303, "菌丝共生花潮(安抚定身)", Element.SPORE_SLOW, EcologyFaction.MOSS_SYMBIOSIS, 3, 3, 0, "SOOTHE_ROOT", 90.0, 5.0, 20),
             new CardDef(304, "深井腐孢永雾(极寒滞留)", Element.SPORE_SLOW, EcologyFaction.MOSS_SYMBIOSIS, 3, 3, 0, "DEEP_SLOW_DOT", 85.0, 7.5, 16),
             new CardDef(305, "震荡共鸣钟(BOSS强打断)", Element.SONIC_STUN, EcologyFaction.NEUTRAL, 3, 3, 0, "BOSS_INTERRUPT", 120.0, 4.0, 0),
             new CardDef(306, "破绽标记雷达(全员易伤)", Element.SONIC_STUN, EcologyFaction.CHALK_PURIFY, 3, 3, 0, "GLOBAL_BREAK", 95.0, 5.0, -6),
@@ -58,7 +58,7 @@ public final class InMemoryConfigRepository implements ConfigRepository {
 
     private final List<WeaponDef> weapons = List.of(
             new WeaponDef(1, "信标自动射线", 18, 960.0, 360.0, 0.80, 0.0),
-            new WeaponDef(2, "拓荒高频震刃", 32, 95.0, 120.0, 0.34, 48.0)
+            new WeaponDef(2, "阿锈高频钻刃", 32, 95.0, 120.0, 0.34, 48.0)
     );
 
     private final List<LevelDef> levels = List.of(
@@ -91,7 +91,12 @@ public final class InMemoryConfigRepository implements ConfigRepository {
             Map.entry("ash_mark.symbiosis_ending", "70"),
             Map.entry("ultimate.points_required", "5"),
             Map.entry("ultimate.dust_cost", "30"),
-            Map.entry("suppressor.initial_count", "2")
+            Map.entry("suppressor.initial_count", "2"),
+            Map.entry("ash_mark.resonance_threshold", "40"),
+            Map.entry("ash_mark.critical_threshold", "80"),
+            Map.entry("ash_mark.overload_reset", "40"),
+            Map.entry("ash_mark.overload_lock_seconds", "5.0"),
+            Map.entry("boss.fixed_sonic_cooldown", "12.0")
     );
 
     @Override

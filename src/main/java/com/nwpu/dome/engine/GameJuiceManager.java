@@ -1,0 +1,1147 @@
+package com.nwpu.dome.engine;
+
+import com.nwpu.dome.api.Element;
+import com.nwpu.dome.api.EnemyView;
+import com.nwpu.dome.api.EventBus;
+import com.nwpu.dome.api.GameEvent;
+import javafx.scene.canvas.GraphicsContext;
+import javafx.scene.paint.Color;
+import javafx.scene.shape.ArcType;
+import javafx.scene.text.Font;
+import javafx.scene.text.FontWeight;
+import javafx.scene.text.TextAlignment;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+
+/**
+ * 《地穹之上》PC 键鼠端打击感与视觉爆发统一管理器（Game Juice Manager）。
+ *
+ * <p><b>职责：</b>
+ * 统一调度分层顿帧（Hitstop）、Trauma² 衰减相机震屏、受击弹性挤压拉伸与闪白计时、
+ * 抛物线弹跳伤害飘字、倾斜 {@code -16°} 的「破！」印章、径向冲击波环、
+ * 死亡磁吸二次贝塞尔蓝尘飞球、三段附魔弯月刀光、冲刺残影、弹簧手牌悬停动画、
+ * 拖牌脉冲贝塞尔瞄准弧线与范围敌人预瞄高亮框，并通过 {@link #bindToEventBus(EventBus)}
+ * 一键订阅战斗事件总线实现零侵入联动。
+ * </p>
+ *
+ * <p><b>设计原因：</b>
+ * 所有表现层随机性均收口到独立的 {@code visualRandom}，绝不污染核心战斗与回放的确定性种子；
+ * 全部高频短命特效（飘字、印章、冲击波、蓝尘飞球、刀光、残影、挤压状态）均经由 {@link ObjectPool}
+ * 预热复用，过期时执行 O(1) 尾部交换删除并归还对象池，确保同屏爆发场景零 GC 尖刺。
+ * 渲染热路径严禁调用 {@code GraphicsContext.setEffect(...)}，所有 {@link Color}、{@link Font}、
+ * 虚线样式数组均静态预缓存，构造期不触碰任何 JavaFX Toolkit 资源，无头单测可直接运行。
+ * </p>
+ *
+ * <p><b>答辩怎么讲：</b>
+ * “打击感看似玄学，其实是一套可量化、零侵入的事件驱动表现管线：
+ * 轻击 2 帧 / 大招 4 帧 / 破绽 6 帧分层顿帧配合 Trauma² 平方衰减震屏，
+ * 所有飘字与贝塞尔蓝尘飞球全部走对象池复用（支持实时读取复用率），
+ * 并且完全独立于模拟随机数，因此不会破坏回放一致性。”
+ * </p>
+ */
+public final class GameJuiceManager {
+
+    /** 轻击近战顿帧时长（2 帧 @ 60Hz）。 */
+    public static final double HITSTOP_LIGHT = 2.0 / 60.0;
+    /** 范围大招重击顿帧时长（4 帧 @ 60Hz）。 */
+    public static final double HITSTOP_HEAVY = 4.0 / 60.0;
+    /** 触发「破！」双倍重击顿帧时长（6 帧 @ 60Hz）。 */
+    public static final double HITSTOP_BREAK = 6.0 / 60.0;
+
+    /** 顶部蓝尘 HUD 图标磁吸终点 X 坐标（逻辑分辨率 1280×720）。 */
+    public static final double HUD_DUST_TARGET_X = 355.0;
+    /** 顶部蓝尘 HUD 图标磁吸终点 Y 坐标（逻辑分辨率 1280×720）。 */
+    public static final double HUD_DUST_TARGET_Y = 36.0;
+
+    // 震屏、重力、飞球与手牌交互常量
+    private static final double MAX_SHAKE_OFFSET = 18.0;
+    private static final double TRAUMA_DECAY_PER_SEC = 1.9;
+    private static final double POPUP_GRAVITY = 520.0;
+    private static final double POPUP_LIFE_NORMAL = 0.78;
+    private static final double POPUP_LIFE_CRIT = 0.96;
+    private static final double STAMP_LIFE = 0.62;
+    private static final double DUST_SCATTER_DURATION = 0.16;
+    private static final double DUST_HOMING_DURATION = 0.42;
+    private static final double DUST_TOTAL_DURATION = DUST_SCATTER_DURATION + DUST_HOMING_DURATION;
+    private static final double DUST_HUD_POP_SCALE = 1.28;
+    private static final double AFTERIMAGE_LIFE = 0.22;
+    private static final int HAND_SLOT_COUNT = 6;
+    private static final double HAND_HOVER_LIFT = -14.0;
+    private static final double HAND_HOVER_SCALE = 1.14;
+    private static final double SQUASH_INIT_X = 0.80;
+    private static final double SQUASH_INIT_Y = 1.22;
+    private static final double SQUASH_FLASH_SEC = 0.07;
+    private static final double MAX_DT_STEP = 0.10;
+    private static final double SCREEN_CENTER_X = 640.0;
+    private static final double SCREEN_CENTER_Y = 360.0;
+
+    // 预缓存颜色常量
+    private static final Color COLOR_SHADOW = Color.rgb(0, 0, 0, 0.78);
+    private static final Color COLOR_PURE_WHITE = Color.rgb(255, 255, 255, 1.0);
+    private static final Color COLOR_CRIT_GOLD = Color.web("#FFD166");
+    private static final Color COLOR_CYAN_ACCENT = Color.web("#66E0D0");
+    private static final Color COLOR_PURIFY_AMBER = Color.web("#F3B05A");
+    private static final Color COLOR_SONIC_SKY = Color.web("#7DD3FC");
+    private static final Color COLOR_GALE_GOLD = Color.web("#FFD166");
+    private static final Color COLOR_DEFAULT_STEEL = Color.web("#E2F1F8");
+    private static final Color COLOR_DANGER_RED = Color.web("#EF6461");
+    private static final Color COLOR_DUST_CORE = Color.rgb(228, 255, 255, 1.0);
+    private static final Color COLOR_DUST_HALO = Color.rgb(102, 224, 208, 0.48);
+    private static final Color COLOR_DUST_TRAIL = Color.rgb(125, 211, 252, 0.36);
+    private static final Color COLOR_STAMP_BG_CYAN = Color.rgb(10, 26, 36, 0.92);
+    private static final Color COLOR_STAMP_BG_AMBER = Color.rgb(34, 18, 10, 0.92);
+    private static final Color COLOR_AFTERIMAGE_FILL = Color.rgb(94, 234, 212, 0.45);
+    private static final Color COLOR_AFTERIMAGE_VISOR = Color.rgb(230, 255, 255, 0.85);
+    private static final Color COLOR_AIM_FILL_PURIFY = Color.rgb(243, 176, 90, 0.14);
+    private static final Color COLOR_AIM_FILL_SPORE = Color.rgb(102, 224, 208, 0.14);
+    private static final Color COLOR_AIM_FILL_SONIC = Color.rgb(125, 211, 252, 0.14);
+    private static final Color COLOR_AIM_FILL_GALE = Color.rgb(255, 209, 102, 0.14);
+    private static final Color COLOR_LOCK_BRACKET = Color.web("#FFD166");
+
+    // 预缓存字体常量
+    private static final Font FONT_POPUP_NORMAL = Font.font("Microsoft YaHei UI", FontWeight.BOLD, 18);
+    private static final Font FONT_POPUP_CRIT = Font.font("Microsoft YaHei UI", FontWeight.EXTRA_BOLD, 24);
+    private static final Font FONT_BREAK_STAMP = Font.font("Microsoft YaHei UI", FontWeight.EXTRA_BOLD, 34);
+
+    // 预缓存瞄准虚线数组
+    private static final double[] AIM_ARC_DASH = {12.0, 8.0};
+    private static final double[] AIM_RING_DASH = {10.0, 7.0};
+
+    private final Random visualRandom;
+
+    // 1. 分层顿帧与 Trauma² 震屏状态
+    private double hitstopRemaining = 0.0;
+    private double trauma = 0.0;
+    private double shakeOffsetX = 0.0;
+    private double shakeOffsetY = 0.0;
+
+    // 2. 蓝尘 HUD 弹跳缩放
+    private double blueDustHudScale = 1.0;
+
+    // 3. 弹簧手牌悬停插值状态（6 槽）
+    private final double[] handSlotLift = new double[HAND_SLOT_COUNT];
+    private final double[] handSlotScale = new double[HAND_SLOT_COUNT];
+
+    // 4. 受击挤压拉伸 + 闪白计时表（经对象池复用 SquashState）
+    private final Map<Integer, SquashState> enemySquashes = new HashMap<>();
+    private final ObjectPool<SquashState> squashPool = new ObjectPool<>(
+            SquashState::new, SquashState::reset, 16, 128
+    );
+
+    // 5. 六类可复用特效对象池与活跃列表
+    private final ObjectPool<DamagePopup> popupPool = new ObjectPool<>(
+            DamagePopup::new, DamagePopup::reset, 24, 128
+    );
+    private final ObjectPool<BreakStamp> stampPool = new ObjectPool<>(
+            BreakStamp::new, BreakStamp::reset, 4, 16
+    );
+    private final ObjectPool<Shockwave> shockwavePool = new ObjectPool<>(
+            Shockwave::new, Shockwave::reset, 8, 32
+    );
+    private final ObjectPool<DustOrb> dustOrbPool = new ObjectPool<>(
+            DustOrb::new, DustOrb::reset, 24, 96
+    );
+    private final ObjectPool<MeleeSlash> slashPool = new ObjectPool<>(
+            MeleeSlash::new, MeleeSlash::reset, 8, 32
+    );
+    private final ObjectPool<DashAfterimage> afterimagePool = new ObjectPool<>(
+            DashAfterimage::new, DashAfterimage::reset, 8, 24
+    );
+
+    private final List<DamagePopup> activePopups = new ArrayList<>(32);
+    private final List<BreakStamp> activeStamps = new ArrayList<>(8);
+    private final List<Shockwave> activeShockwaves = new ArrayList<>(16);
+    private final List<DustOrb> activeDustOrbs = new ArrayList<>(32);
+    private final List<MeleeSlash> activeSlashes = new ArrayList<>(16);
+    private final List<DashAfterimage> activeAfterimages = new ArrayList<>(16);
+
+    /**
+     * 构造打击感与特效管理器。
+     *
+     * @param visualRandom 独立于模拟逻辑的表现层随机源；传入 {@code null} 时使用固定种子 {@code 0xC0FFEE2026L}
+     */
+    public GameJuiceManager(Random visualRandom) {
+        this.visualRandom = (visualRandom != null) ? visualRandom : new Random(0xC0FFEE2026L);
+        for (int i = 0; i < HAND_SLOT_COUNT; i++) {
+            handSlotLift[i] = 0.0;
+            handSlotScale[i] = 1.0;
+        }
+    }
+
+    // ==================== 1. 分层顿帧（Hitstop） ====================
+
+    /**
+     * 触发顿帧；仅在请求时长大于当前剩余顿帧时刷新，避免轻击覆盖重击。
+     */
+    public void triggerHitstop(double seconds) {
+        if (seconds > 0.0) {
+            hitstopRemaining = Math.max(hitstopRemaining, seconds);
+        }
+    }
+
+    /** 当前是否处于顿帧定格中。 */
+    public boolean isHitstopActive() {
+        return hitstopRemaining > 0.0;
+    }
+
+    /** 返回当前剩余顿帧秒数。 */
+    public double getHitstopRemaining() {
+        return hitstopRemaining;
+    }
+
+    // ==================== 2. Trauma² 衰减相机震屏 ====================
+
+    /**
+     * 叠加震屏创伤值（自动钳制到 {@code 0.0..1.0}）。
+     */
+    public void addTrauma(double delta) {
+        if (delta > 0.0) {
+            trauma = Math.min(1.0, trauma + delta);
+        }
+    }
+
+    /** 返回当前归一化震屏创伤值（0..1）。 */
+    public double getTrauma() {
+        return trauma;
+    }
+
+    /** 返回当前帧水平震屏偏移像素（幅值不超过 {@code 18 * trauma²}）。 */
+    public double getShakeOffsetX() {
+        return shakeOffsetX;
+    }
+
+    /** 返回当前帧垂直震屏偏移像素（幅值不超过 {@code 18 * trauma²}）。 */
+    public double getShakeOffsetY() {
+        return shakeOffsetY;
+    }
+
+    // ==================== 3. 受击弹性挤压拉伸 + 闪白计时 ====================
+
+    /**
+     * 触发指定敌人的受击挤压拉伸（{@code scaleX=0.80, scaleY=1.22}）与 {@code 0.07s} 闪白。
+     */
+    public void triggerEnemySquash(int enemyId) {
+        SquashState state = enemySquashes.get(enemyId);
+        if (state == null) {
+            state = squashPool.acquire();
+            enemySquashes.put(enemyId, state);
+        }
+        state.scaleX = SQUASH_INIT_X;
+        state.scaleY = SQUASH_INIT_Y;
+        state.flashRemaining = SQUASH_FLASH_SEC;
+    }
+
+    /** 获取指定敌人当前横向挤压缩放（无记录返回 {@code 1.0}）。 */
+    public double getEnemyScaleX(int enemyId) {
+        SquashState state = enemySquashes.get(enemyId);
+        return state != null ? state.scaleX : 1.0;
+    }
+
+    /** 获取指定敌人当前纵向拉伸缩放（无记录返回 {@code 1.0}）。 */
+    public double getEnemyScaleY(int enemyId) {
+        SquashState state = enemySquashes.get(enemyId);
+        return state != null ? state.scaleY : 1.0;
+    }
+
+    /** 判断指定敌人当前是否处于受击闪白帧。 */
+    public boolean isEnemyHitFlashing(int enemyId) {
+        SquashState state = enemySquashes.get(enemyId);
+        return state != null && state.flashRemaining > 0.0;
+    }
+
+    // ==================== 4. 飘字 / 「破！」印章 / 冲击波 ====================
+
+    /**
+     * 生成一条抛物线弹跳伤害飘字（对象池复用）。
+     */
+    public void spawnDamagePopup(double x, double y, String text, Color color, boolean crit) {
+        DamagePopup popup = popupPool.acquire();
+        popup.x = x;
+        popup.y = y;
+        popup.vx = (visualRandom.nextDouble() * 2.0 - 1.0) * (crit ? 62.0 : 42.0);
+        popup.vy = crit ? -(235.0 + visualRandom.nextDouble() * 45.0) : -(165.0 + visualRandom.nextDouble() * 40.0);
+        popup.text = (text == null) ? "" : text;
+        popup.color = (color != null) ? color : (crit ? COLOR_CRIT_GOLD : COLOR_PURE_WHITE);
+        popup.crit = crit;
+        popup.age = 0.0;
+        popup.life = crit ? POPUP_LIFE_CRIT : POPUP_LIFE_NORMAL;
+        activePopups.add(popup);
+    }
+
+    /**
+     * 生成倾斜 {@code -16°} 的「破！」爆发印章（对象池复用）。
+     */
+    public void spawnBreakStamp(double x, double y, boolean cyanAccent) {
+        BreakStamp stamp = stampPool.acquire();
+        stamp.x = x;
+        stamp.y = y;
+        stamp.cyanAccent = cyanAccent;
+        stamp.age = 0.0;
+        stamp.life = STAMP_LIFE;
+        activeStamps.add(stamp);
+    }
+
+    /**
+     * 生成径向扩散冲击波环（对象池复用）。
+     */
+    public void spawnShockwave(double x, double y, double maxRadius, Color color) {
+        Shockwave wave = shockwavePool.acquire();
+        wave.x = x;
+        wave.y = y;
+        wave.maxRadius = Math.max(16.0, maxRadius);
+        wave.color = (color != null) ? color : COLOR_CYAN_ACCENT;
+        wave.age = 0.0;
+        wave.life = (wave.maxRadius >= 260.0) ? 0.50 : 0.36;
+        activeShockwaves.add(wave);
+    }
+
+    // ==================== 5. 死亡磁吸贝塞尔蓝尘飞球 ====================
+
+    /**
+     * 生成死亡爆出的磁吸贝塞尔蓝尘飞球（前 0.16s 四散弹开，随后 0.42s 飞向 HUD 蓝尘位）。
+     */
+    public void spawnDustOrbs(double fromX, double fromY, int count) {
+        if (count <= 0) {
+            return;
+        }
+        double baseAngle = visualRandom.nextDouble() * Math.PI * 2.0;
+        for (int i = 0; i < count; i++) {
+            DustOrb orb = dustOrbPool.acquire();
+            double angle = baseAngle + (Math.PI * 2.0 * i) / count + (visualRandom.nextDouble() - 0.5) * 0.45;
+            double speed = 135.0 + visualRandom.nextDouble() * 95.0;
+            orb.startX = fromX;
+            orb.startY = fromY;
+            orb.x = fromX;
+            orb.y = fromY;
+            orb.prevX = fromX;
+            orb.prevY = fromY;
+            orb.scatterVx = Math.cos(angle) * speed;
+            orb.scatterVy = Math.sin(angle) * speed - 45.0;
+            orb.homingStartX = fromX;
+            orb.homingStartY = fromY;
+            orb.ctrlX = fromX;
+            orb.ctrlY = fromY;
+            orb.homingInitialized = false;
+            orb.age = 0.0;
+            orb.life = DUST_TOTAL_DURATION;
+            orb.radius = 5.5 + visualRandom.nextDouble() * 2.0;
+            activeDustOrbs.add(orb);
+        }
+    }
+
+    /** 返回蓝尘 HUD 图标当前弹跳缩放倍率（抵达时跳至 {@code 1.28} 后衰减回 {@code 1.0}）。 */
+    public double getBlueDustHudScale() {
+        return blueDustHudScale;
+    }
+
+    /** 返回当前飞行中的蓝尘飞球数量。 */
+    public int getActiveDustOrbCount() {
+        return activeDustOrbs.size();
+    }
+
+    // ==================== 6. 三段附魔弯月刀光 + 冲刺残影 ====================
+
+    /**
+     * 生成一段弯月附魔刀光（第 3 段范围自动放大 {@code 1.35x}）。
+     */
+    public void spawnMeleeSlash(double x, double y, int facing, int comboStep, Element enchant) {
+        MeleeSlash slash = slashPool.acquire();
+        slash.x = x;
+        slash.y = y;
+        slash.facing = (facing < 0) ? -1 : 1;
+        int clampedStep = Math.max(1, Math.min(3, comboStep));
+        slash.comboStep = clampedStep;
+        slash.color = colorForElement(enchant);
+        slash.radius = (clampedStep == 3 ? 66.0 * 1.35 : 64.0);
+        slash.age = 0.0;
+        slash.life = (clampedStep == 3) ? 0.24 : 0.18;
+        activeSlashes.add(slash);
+    }
+
+    /**
+     * 生成一个逐渐消散的青色冲刺残影。
+     */
+    public void spawnDashAfterimage(double x, double y, int facing) {
+        DashAfterimage ghost = afterimagePool.acquire();
+        ghost.x = x;
+        ghost.y = y;
+        ghost.facing = (facing < 0) ? -1 : 1;
+        ghost.age = 0.0;
+        ghost.life = AFTERIMAGE_LIFE;
+        activeAfterimages.add(ghost);
+    }
+
+    // ==================== 7. 弹簧手牌悬停 + 拖牌瞄准弧线 ====================
+
+    /**
+     * 平滑推进 6 个手牌槽的悬停抬升与放大倍率（{@code lift: 0..-14px, scale: 1.0..1.14}）。
+     */
+    public void updateHandHover(int hoveredSlot, double dt) {
+        if (dt <= 0.0) {
+            return;
+        }
+        double step = Math.min(dt, MAX_DT_STEP);
+        double blend = 1.0 - Math.exp(-16.0 * step);
+        for (int i = 0; i < HAND_SLOT_COUNT; i++) {
+            double targetLift = (i == hoveredSlot) ? HAND_HOVER_LIFT : 0.0;
+            double targetScale = (i == hoveredSlot) ? HAND_HOVER_SCALE : 1.0;
+            handSlotLift[i] += (targetLift - handSlotLift[i]) * blend;
+            handSlotScale[i] += (targetScale - handSlotScale[i]) * blend;
+        }
+    }
+
+    /** 获取指定手牌槽的垂直抬升像素（越界槽位返回 {@code 0.0}）。 */
+    public double getHandSlotLift(int slot) {
+        return (slot >= 0 && slot < HAND_SLOT_COUNT) ? handSlotLift[slot] : 0.0;
+    }
+
+    /** 获取指定手牌槽的悬停缩放倍率（越界槽位返回 {@code 1.0}）。 */
+    public double getHandSlotScale(int slot) {
+        return (slot >= 0 && slot < HAND_SLOT_COUNT) ? handSlotScale[slot] : 1.0;
+    }
+
+    /**
+     * 绘制拖牌二次贝塞尔脉冲瞄准弧线、落点范围圈及范围内所有存活敌人的四角预瞄锁定框。
+     */
+    public void renderCardDragAimArc(GraphicsContext g,
+                                     double startX,
+                                     double startY,
+                                     double targetX,
+                                     double targetY,
+                                     double radius,
+                                     Element element,
+                                     List<EnemyView> enemies,
+                                     double timeSec) {
+        if (g == null) {
+            return;
+        }
+        final Color accent = colorForElement(element);
+        final Color fill = fillColorForElement(element);
+        final double ctrlX = (startX + targetX) * 0.5;
+        final double ctrlY = Math.min(startY, targetY) - Math.max(64.0, Math.abs(targetX - startX) * 0.22);
+
+        g.save();
+
+        // 1. 底层柔和实体弧线
+        g.setStroke(accent);
+        g.setGlobalAlpha(0.28);
+        g.setLineWidth(6.0);
+        g.beginPath();
+        g.moveTo(startX, startY);
+        g.quadraticCurveTo(ctrlX, ctrlY, targetX, targetY);
+        g.stroke();
+
+        // 2. 脉冲虚线主弧线
+        g.setGlobalAlpha(0.95);
+        g.setLineWidth(3.0);
+        g.setLineDashes(AIM_ARC_DASH);
+        g.setLineDashOffset(-timeSec * 96.0);
+        g.beginPath();
+        g.moveTo(startX, startY);
+        g.quadraticCurveTo(ctrlX, ctrlY, targetX, targetY);
+        g.stroke();
+
+        // 3. 落点范围圈与准心刻度
+        if (radius > 0.0) {
+            g.setLineDashes((double[]) null);
+            g.setGlobalAlpha(1.0);
+            g.setFill(fill);
+            g.fillOval(targetX - radius, targetY - radius, radius * 2.0, radius * 2.0);
+
+            g.setStroke(accent);
+            g.setLineWidth(2.4);
+            g.setLineDashes(AIM_RING_DASH);
+            g.setLineDashOffset(timeSec * 42.0);
+            g.strokeOval(targetX - radius, targetY - radius, radius * 2.0, radius * 2.0);
+
+            // 十字微刻度
+            g.setLineDashes((double[]) null);
+            g.setLineWidth(1.6);
+            g.strokeLine(targetX - 10.0, targetY, targetX + 10.0, targetY);
+            g.strokeLine(targetX, targetY - 10.0, targetX, targetY + 10.0);
+        }
+
+        // 起点与终点发光锚点
+        g.setLineDashes((double[]) null);
+        g.setFill(accent);
+        g.fillOval(startX - 5.0, startY - 5.0, 10.0, 10.0);
+        g.fillOval(targetX - 4.5, targetY - 4.5, 9.0, 9.0);
+
+        // 4. 为范围内所有存活敌人绘制四角预瞄锁定框
+        if (enemies != null && !enemies.isEmpty() && radius >= 0.0) {
+            double pulse = Math.sin(timeSec * 10.0) * 2.5;
+            g.setStroke(COLOR_LOCK_BRACKET);
+            g.setLineWidth(2.6);
+            for (int i = 0; i < enemies.size(); i++) {
+                EnemyView enemy = enemies.get(i);
+                if (enemy == null || enemy.hp() <= 0) {
+                    continue;
+                }
+                double dx = enemy.x() - targetX;
+                double dy = enemy.y() - targetY;
+                double hitRange = radius + enemy.radius();
+                if (dx * dx + dy * dy <= hitRange * hitRange) {
+                    drawCornerLockBox(g, enemy.x(), enemy.y(), enemy.radius() + 10.0 + pulse);
+                }
+            }
+        }
+
+        g.restore();
+    }
+
+    private static void drawCornerLockBox(GraphicsContext g, double cx, double cy, double halfSize) {
+        double arm = Math.max(7.0, Math.min(14.0, halfSize * 0.42));
+        double left = cx - halfSize;
+        double right = cx + halfSize;
+        double top = cy - halfSize;
+        double bottom = cy + halfSize;
+
+        // 左上
+        g.strokeLine(left, top, left + arm, top);
+        g.strokeLine(left, top, left, top + arm);
+        // 右上
+        g.strokeLine(right, top, right - arm, top);
+        g.strokeLine(right, top, right, top + arm);
+        // 左下
+        g.strokeLine(left, bottom, left + arm, bottom);
+        g.strokeLine(left, bottom, left, bottom - arm);
+        // 右下
+        g.strokeLine(right, bottom, right - arm, bottom);
+        g.strokeLine(right, bottom, right, bottom - arm);
+    }
+
+    // ==================== 8. 事件总线一键绑定 ====================
+
+    /**
+     * 订阅战斗事件总线，自动将伤害、AOE、破绽、击杀与 Boss 转阶段转化为全套视听打击感反馈。
+     */
+    public void bindToEventBus(EventBus bus) {
+        if (bus == null) {
+            return;
+        }
+
+        bus.subscribe(GameEvent.DamageRequest.class, e -> {
+            if (e.fromMelee()) {
+                triggerHitstop(HITSTOP_LIGHT);
+                addTrauma(0.14);
+            } else {
+                addTrauma(0.06);
+            }
+            triggerEnemySquash(e.targetEnemyId());
+        });
+
+        bus.subscribe(GameEvent.AreaEffectRequest.class, e -> {
+            Color color = colorForElement(e.element());
+            if (e.radius() >= 1500.0) {
+                triggerHitstop(HITSTOP_HEAVY);
+                addTrauma(0.55);
+                spawnShockwave(e.centerX(), e.centerY(), 460.0, color);
+                spawnShockwave(e.centerX(), e.centerY(), 720.0, COLOR_PURE_WHITE);
+            } else {
+                addTrauma(0.28);
+                spawnShockwave(e.centerX(), e.centerY(), Math.max(48.0, Math.min(e.radius(), 420.0)), color);
+            }
+        });
+
+        bus.subscribe(GameEvent.BreakStrikeTriggered.class, e -> {
+            triggerHitstop(HITSTOP_BREAK);
+            addTrauma(0.55);
+            spawnDamagePopup(e.x(), e.y() - 18.0, "-" + e.finalDamage(), COLOR_CRIT_GOLD, true);
+            spawnBreakStamp(e.x(), e.y() - 28.0, true);
+            spawnShockwave(e.x(), e.y(), 120.0, COLOR_CYAN_ACCENT);
+        });
+
+        bus.subscribe(GameEvent.EnemyKilled.class, e -> {
+            if (e.enemyId() >= 0) {
+                spawnDustOrbs(e.x(), e.y(), 3);
+                addTrauma(0.16);
+            }
+        });
+
+        bus.subscribe(GameEvent.WaveOrBossChanged.class, e -> {
+            if (e.bossPhaseChanged() && e.bossPhase() > 0) {
+                addTrauma(0.45);
+                spawnShockwave(SCREEN_CENTER_X, SCREEN_CENTER_Y, 420.0, COLOR_DANGER_RED);
+            }
+        });
+    }
+
+    // ==================== 9. 帧更新与分层渲染 ====================
+
+    /**
+     * 推进全部打击感子系统计时器与对象池活跃特效（使用真实帧耗时）。
+     */
+    public void update(double realDt) {
+        if (realDt <= 0.0) {
+            return;
+        }
+        double dt = Math.min(realDt, MAX_DT_STEP);
+
+        // 1. 顿帧递减
+        if (hitstopRemaining > 0.0) {
+            hitstopRemaining = Math.max(0.0, hitstopRemaining - dt);
+        }
+
+        // 2. Trauma² 衰减震屏与偏移重算
+        if (trauma > 0.0) {
+            trauma = Math.max(0.0, trauma - TRAUMA_DECAY_PER_SEC * dt);
+        }
+        if (trauma > 0.0) {
+            double shake = trauma * trauma;
+            double noiseX = visualRandom.nextDouble() * 2.0 - 1.0;
+            double noiseY = visualRandom.nextDouble() * 2.0 - 1.0;
+            shakeOffsetX = MAX_SHAKE_OFFSET * shake * noiseX;
+            shakeOffsetY = MAX_SHAKE_OFFSET * shake * noiseY;
+        } else {
+            shakeOffsetX = 0.0;
+            shakeOffsetY = 0.0;
+        }
+
+        // 3. 蓝尘 HUD 弹跳衰减回 1.0
+        if (blueDustHudScale > 1.0) {
+            blueDustHudScale = 1.0 + (blueDustHudScale - 1.0) * Math.exp(-12.0 * dt);
+            if (blueDustHudScale < 1.002) {
+                blueDustHudScale = 1.0;
+            }
+        }
+
+        // 4. 敌人受击挤压拉伸与闪白计时回弹（稳定后归还对象池避免内存增长）
+        if (!enemySquashes.isEmpty()) {
+            double recover = 1.0 - Math.exp(-15.0 * dt);
+            Iterator<Map.Entry<Integer, SquashState>> it = enemySquashes.entrySet().iterator();
+            while (it.hasNext()) {
+                SquashState s = it.next().getValue();
+                if (s.flashRemaining > 0.0) {
+                    s.flashRemaining = Math.max(0.0, s.flashRemaining - dt);
+                }
+                s.scaleX += (1.0 - s.scaleX) * recover;
+                s.scaleY += (1.0 - s.scaleY) * recover;
+                if (s.flashRemaining <= 0.0
+                        && Math.abs(s.scaleX - 1.0) < 0.005
+                        && Math.abs(s.scaleY - 1.0) < 0.005) {
+                    it.remove();
+                    squashPool.release(s);
+                }
+            }
+        }
+
+        // 5. 更新活跃抛物线伤害飘字（O(1) 交换删除）
+        for (int i = activePopups.size() - 1; i >= 0; i--) {
+            DamagePopup p = activePopups.get(i);
+            p.age += dt;
+            if (p.age >= p.life) {
+                swapRemove(activePopups, i, popupPool);
+                continue;
+            }
+            p.vy += POPUP_GRAVITY * dt;
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+        }
+
+        // 6. 更新活跃「破！」印章
+        for (int i = activeStamps.size() - 1; i >= 0; i--) {
+            BreakStamp s = activeStamps.get(i);
+            s.age += dt;
+            if (s.age >= s.life) {
+                swapRemove(activeStamps, i, stampPool);
+            }
+        }
+
+        // 7. 更新活跃冲击波环
+        for (int i = activeShockwaves.size() - 1; i >= 0; i--) {
+            Shockwave w = activeShockwaves.get(i);
+            w.age += dt;
+            if (w.age >= w.life) {
+                swapRemove(activeShockwaves, i, shockwavePool);
+            }
+        }
+
+        // 8. 更新活跃磁吸二次贝塞尔蓝尘飞球
+        for (int i = activeDustOrbs.size() - 1; i >= 0; i--) {
+            DustOrb o = activeDustOrbs.get(i);
+            o.prevX = o.x;
+            o.prevY = o.y;
+            o.age += dt;
+            if (o.age >= o.life) {
+                swapRemove(activeDustOrbs, i, dustOrbPool);
+                blueDustHudScale = DUST_HUD_POP_SCALE;
+                continue;
+            }
+            if (o.age < DUST_SCATTER_DURATION) {
+                double drag = Math.exp(-5.0 * dt);
+                o.scatterVx *= drag;
+                o.scatterVy *= drag;
+                o.x += o.scatterVx * dt;
+                o.y += o.scatterVy * dt;
+            } else {
+                if (!o.homingInitialized) {
+                    o.homingInitialized = true;
+                    o.homingStartX = o.x;
+                    o.homingStartY = o.y;
+                    o.ctrlX = (o.homingStartX + HUD_DUST_TARGET_X) * 0.5
+                            + (o.homingStartX - o.startX) * 0.85;
+                    o.ctrlY = Math.min(o.homingStartY, HUD_DUST_TARGET_Y) - 110.0;
+                }
+                double t = clamp01((o.age - DUST_SCATTER_DURATION) / DUST_HOMING_DURATION);
+                double u = t * t;
+                double inv = 1.0 - u;
+                o.x = inv * inv * o.homingStartX + 2.0 * inv * u * o.ctrlX + u * u * HUD_DUST_TARGET_X;
+                o.y = inv * inv * o.homingStartY + 2.0 * inv * u * o.ctrlY + u * u * HUD_DUST_TARGET_Y;
+            }
+        }
+
+        // 9. 更新活跃弯月刀光
+        for (int i = activeSlashes.size() - 1; i >= 0; i--) {
+            MeleeSlash s = activeSlashes.get(i);
+            s.age += dt;
+            if (s.age >= s.life) {
+                swapRemove(activeSlashes, i, slashPool);
+            }
+        }
+
+        // 10. 更新活跃冲刺残影
+        for (int i = activeAfterimages.size() - 1; i >= 0; i--) {
+            DashAfterimage g = activeAfterimages.get(i);
+            g.age += dt;
+            if (g.age >= g.life) {
+                swapRemove(activeAfterimages, i, afterimagePool);
+            }
+        }
+    }
+
+    /**
+     * 渲染世界空间特效层（随相机震屏偏移）：冲刺残影 → 冲击波 → 弯月刀光 → 抛物线飘字 → 「破！」印章。
+     */
+    public void renderWorldEffects(GraphicsContext g) {
+        if (g == null) {
+            return;
+        }
+        g.save();
+        renderAfterimages(g);
+        renderShockwaves(g);
+        renderMeleeSlashes(g);
+        renderDamagePopups(g);
+        renderBreakStamps(g);
+        g.restore();
+    }
+
+    /**
+     * 渲染屏幕空间特效层（不受相机震屏影响）：磁吸贝塞尔蓝尘飞球。
+     */
+    public void renderScreenEffects(GraphicsContext g) {
+        if (g == null || activeDustOrbs.isEmpty()) {
+            return;
+        }
+        g.save();
+        for (int i = 0; i < activeDustOrbs.size(); i++) {
+            DustOrb o = activeDustOrbs.get(i);
+            double progress = o.age / o.life;
+            double alpha = (progress < 0.85) ? 1.0 : clamp01((1.0 - progress) / 0.15);
+
+            // 尾迹点
+            g.setGlobalAlpha(alpha * 0.65);
+            g.setFill(COLOR_DUST_TRAIL);
+            double tr = o.radius * 0.9;
+            g.fillOval(o.prevX - tr, o.prevY - tr, tr * 2.0, tr * 2.0);
+
+            // 外光晕
+            g.setGlobalAlpha(alpha * 0.85);
+            g.setFill(COLOR_DUST_HALO);
+            double hr = o.radius * 1.95;
+            g.fillOval(o.x - hr, o.y - hr, hr * 2.0, hr * 2.0);
+
+            // 高亮核心
+            g.setGlobalAlpha(alpha);
+            g.setFill(COLOR_DUST_CORE);
+            g.fillOval(o.x - o.radius * 0.72, o.y - o.radius * 0.72, o.radius * 1.44, o.radius * 1.44);
+        }
+        g.restore();
+    }
+
+    private void renderAfterimages(GraphicsContext g) {
+        for (int i = 0; i < activeAfterimages.size(); i++) {
+            DashAfterimage ghost = activeAfterimages.get(i);
+            double t = clamp01(ghost.age / ghost.life);
+            double alpha = (1.0 - t) * 0.55;
+            g.save();
+            g.translate(ghost.x, ghost.y);
+            g.scale(ghost.facing, 1.0);
+            g.setGlobalAlpha(alpha);
+
+            g.setFill(COLOR_AFTERIMAGE_FILL);
+            g.fillRoundRect(-16.0, -34.0, 32.0, 54.0, 12.0, 12.0);
+            g.fillOval(-12.0, -52.0, 24.0, 24.0);
+            g.setFill(COLOR_AFTERIMAGE_VISOR);
+            g.fillRect(0.0, -44.0, 11.0, 5.0);
+
+            g.restore();
+        }
+    }
+
+    private void renderShockwaves(GraphicsContext g) {
+        for (int i = 0; i < activeShockwaves.size(); i++) {
+            Shockwave w = activeShockwaves.get(i);
+            double t = clamp01(w.age / w.life);
+            double ease = 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t);
+            double r = w.maxRadius * (0.10 + 0.90 * ease);
+            double alpha = 1.0 - t;
+
+            g.setGlobalAlpha(alpha * 0.50);
+            g.setStroke(w.color);
+            g.setLineWidth(Math.max(2.0, 12.0 * (1.0 - t * 0.78)));
+            g.strokeOval(w.x - r, w.y - r, r * 2.0, r * 2.0);
+
+            g.setGlobalAlpha(alpha * 0.95);
+            g.setStroke(COLOR_PURE_WHITE);
+            g.setLineWidth(Math.max(1.0, 3.2 * (1.0 - t * 0.65)));
+            double innerR = r * 0.92;
+            g.strokeOval(w.x - innerR, w.y - innerR, innerR * 2.0, innerR * 2.0);
+        }
+        g.setGlobalAlpha(1.0);
+    }
+
+    private void renderMeleeSlashes(GraphicsContext g) {
+        for (int i = 0; i < activeSlashes.size(); i++) {
+            MeleeSlash s = activeSlashes.get(i);
+            double t = clamp01(s.age / s.life);
+            double alpha = 1.0 - t * t;
+            double r = s.radius * (0.90 + 0.22 * t);
+
+            g.save();
+            g.translate(s.x, s.y);
+            g.scale(s.facing, 1.0);
+            double tilt = switch (s.comboStep) {
+                case 1 -> -18.0;
+                case 2 -> 24.0;
+                default -> 0.0;
+            };
+            g.rotate(tilt);
+
+            double startAngle = -68.0 + t * 18.0;
+            double extent = (s.comboStep == 3) ? 168.0 : 136.0;
+
+            // 外层元素光弧
+            g.setGlobalAlpha(alpha * 0.58);
+            g.setStroke(s.color);
+            g.setLineWidth((s.comboStep == 3 ? 22.0 : 15.0) * (1.0 - t * 0.55));
+            g.strokeArc(-r, -r * 0.76, r * 2.0, r * 1.52, startAngle, extent, ArcType.OPEN);
+
+            // 内层锐利刀锋弧
+            g.setGlobalAlpha(alpha);
+            g.setStroke(COLOR_PURE_WHITE);
+            g.setLineWidth((s.comboStep == 3 ? 7.5 : 5.0) * (1.0 - t * 0.50));
+            double innerR = r * 0.96;
+            g.strokeArc(-innerR, -innerR * 0.74, innerR * 2.0, innerR * 1.48, startAngle + 6.0, extent - 12.0, ArcType.OPEN);
+
+            g.restore();
+        }
+    }
+
+    private void renderDamagePopups(GraphicsContext g) {
+        g.setTextAlign(TextAlignment.CENTER);
+        for (int i = 0; i < activePopups.size(); i++) {
+            DamagePopup p = activePopups.get(i);
+            double t = clamp01(p.age / p.life);
+            double alpha = (t < 0.65) ? 1.0 : clamp01((1.0 - t) / 0.35);
+
+            double scale;
+            if (p.crit) {
+                scale = (t < 0.16) ? 1.60 - 0.35 * (t / 0.16) : 1.25 - 0.20 * ((t - 0.16) / 0.84);
+            } else {
+                scale = (t < 0.14) ? 1.18 - 0.18 * (t / 0.14) : 1.0;
+            }
+
+            g.save();
+            g.translate(p.x, p.y);
+            g.scale(scale, scale);
+            g.setGlobalAlpha(alpha);
+            g.setFont(p.crit ? FONT_POPUP_CRIT : FONT_POPUP_NORMAL);
+
+            g.setFill(COLOR_SHADOW);
+            g.fillText(p.text, 1.8, 1.8);
+            g.setFill(p.color);
+            g.fillText(p.text, 0.0, 0.0);
+
+            g.restore();
+        }
+    }
+
+    private void renderBreakStamps(GraphicsContext g) {
+        g.setTextAlign(TextAlignment.CENTER);
+        for (int i = 0; i < activeStamps.size(); i++) {
+            BreakStamp s = activeStamps.get(i);
+            double t = clamp01(s.age / s.life);
+            double alpha = (t < 0.68) ? 1.0 : clamp01((1.0 - t) / 0.32);
+            double slamT = clamp01(t / 0.14);
+            double scale = 2.10 - 1.10 * easeOutCubic(slamT);
+            double microJitter = (t < 0.28) ? Math.sin(s.age * 160.0) * 2.0 : 0.0;
+
+            Color accent = s.cyanAccent ? COLOR_CYAN_ACCENT : COLOR_PURIFY_AMBER;
+            Color bg = s.cyanAccent ? COLOR_STAMP_BG_CYAN : COLOR_STAMP_BG_AMBER;
+
+            g.save();
+            g.translate(s.x + microJitter, s.y);
+            g.rotate(-16.0);
+            g.scale(scale, scale);
+            g.setGlobalAlpha(alpha);
+
+            g.setFill(bg);
+            g.fillRoundRect(-36.0, -28.0, 72.0, 56.0, 8.0, 8.0);
+            g.setStroke(accent);
+            g.setLineWidth(4.0);
+            g.strokeRoundRect(-36.0, -28.0, 72.0, 56.0, 8.0, 8.0);
+            g.setStroke(COLOR_PURE_WHITE);
+            g.setLineWidth(1.4);
+            g.strokeRoundRect(-30.0, -22.0, 60.0, 44.0, 5.0, 5.0);
+
+            g.setFont(FONT_BREAK_STAMP);
+            g.setFill(COLOR_SHADOW);
+            g.fillText("破！", 4.0, 14.0);
+            g.setFill(accent);
+            g.fillText("破！", 2.0, 12.0);
+
+            g.restore();
+        }
+    }
+
+    // ==================== 10. 诊断 Getter 与工具方法 ====================
+
+    /** 当前活跃伤害飘字数量。 */
+    public int getActivePopupCount() {
+        return activePopups.size();
+    }
+
+    /** 当前活跃「破！」印章数量。 */
+    public int getActiveStampCount() {
+        return activeStamps.size();
+    }
+
+    /** 当前活跃冲击波环数量。 */
+    public int getActiveShockwaveCount() {
+        return activeShockwaves.size();
+    }
+
+    /** 当前活跃弯月刀光数量。 */
+    public int getActiveSlashCount() {
+        return activeSlashes.size();
+    }
+
+    /** 当前活跃冲刺残影数量。 */
+    public int getActiveAfterimageCount() {
+        return activeAfterimages.size();
+    }
+
+    /** 返回蓝尘飞球对象池（供 F3 / 单测读取复用率）。 */
+    public ObjectPool<DustOrb> getDustOrbPool() {
+        return dustOrbPool;
+    }
+
+    /** 返回伤害飘字对象池（供 F3 / 单测读取复用率）。 */
+    public ObjectPool<DamagePopup> getPopupPool() {
+        return popupPool;
+    }
+
+    private static <T> void swapRemove(List<T> list, int index, ObjectPool<T> pool) {
+        int last = list.size() - 1;
+        T removed = list.get(index);
+        if (index != last) {
+            list.set(index, list.get(last));
+        }
+        list.remove(last);
+        pool.release(removed);
+    }
+
+    private static Color colorForElement(Element element) {
+        if (element == null) {
+            return COLOR_DEFAULT_STEEL;
+        }
+        return switch (element) {
+            case PURIFY_HEAT -> COLOR_PURIFY_AMBER;
+            case SPORE_SLOW -> COLOR_CYAN_ACCENT;
+            case SONIC_STUN -> COLOR_SONIC_SKY;
+            case GALE_KNOCKBACK -> COLOR_GALE_GOLD;
+        };
+    }
+
+    private static Color fillColorForElement(Element element) {
+        if (element == null) {
+            return COLOR_AIM_FILL_SPORE;
+        }
+        return switch (element) {
+            case PURIFY_HEAT -> COLOR_AIM_FILL_PURIFY;
+            case SPORE_SLOW -> COLOR_AIM_FILL_SPORE;
+            case SONIC_STUN -> COLOR_AIM_FILL_SONIC;
+            case GALE_KNOCKBACK -> COLOR_AIM_FILL_GALE;
+        };
+    }
+
+    private static double easeOutCubic(double t) {
+        double inv = 1.0 - clamp01(t);
+        return 1.0 - inv * inv * inv;
+    }
+
+    private static double clamp01(double value) {
+        if (value <= 0.0) {
+            return 0.0;
+        }
+        if (value >= 1.0) {
+            return 1.0;
+        }
+        return value;
+    }
+
+    // ==================== 池化特效实体定义 ====================
+
+    private static final class SquashState {
+        double scaleX = 1.0;
+        double scaleY = 1.0;
+        double flashRemaining = 0.0;
+
+        void reset() {
+            scaleX = 1.0;
+            scaleY = 1.0;
+            flashRemaining = 0.0;
+        }
+    }
+
+    /** 池化抛物线伤害飘字实体。 */
+    public static final class DamagePopup {
+        double x;
+        double y;
+        double vx;
+        double vy;
+        String text = "";
+        Color color = COLOR_PURE_WHITE;
+        boolean crit;
+        double age;
+        double life = POPUP_LIFE_NORMAL;
+
+        void reset() {
+            x = 0.0;
+            y = 0.0;
+            vx = 0.0;
+            vy = 0.0;
+            text = "";
+            color = COLOR_PURE_WHITE;
+            crit = false;
+            age = 0.0;
+            life = POPUP_LIFE_NORMAL;
+        }
+    }
+
+    private static final class BreakStamp {
+        double x;
+        double y;
+        boolean cyanAccent = true;
+        double age;
+        double life = STAMP_LIFE;
+
+        void reset() {
+            x = 0.0;
+            y = 0.0;
+            cyanAccent = true;
+            age = 0.0;
+            life = STAMP_LIFE;
+        }
+    }
+
+    private static final class Shockwave {
+        double x;
+        double y;
+        double maxRadius = 64.0;
+        Color color = COLOR_CYAN_ACCENT;
+        double age;
+        double life = 0.36;
+
+        void reset() {
+            x = 0.0;
+            y = 0.0;
+            maxRadius = 64.0;
+            color = COLOR_CYAN_ACCENT;
+            age = 0.0;
+            life = 0.36;
+        }
+    }
+
+    /** 池化死亡磁吸二次贝塞尔蓝尘飞球实体。 */
+    public static final class DustOrb {
+        double startX;
+        double startY;
+        double x;
+        double y;
+        double prevX;
+        double prevY;
+        double scatterVx;
+        double scatterVy;
+        double homingStartX;
+        double homingStartY;
+        double ctrlX;
+        double ctrlY;
+        boolean homingInitialized;
+        double age;
+        double life = DUST_TOTAL_DURATION;
+        double radius = 6.0;
+
+        void reset() {
+            startX = 0.0;
+            startY = 0.0;
+            x = 0.0;
+            y = 0.0;
+            prevX = 0.0;
+            prevY = 0.0;
+            scatterVx = 0.0;
+            scatterVy = 0.0;
+            homingStartX = 0.0;
+            homingStartY = 0.0;
+            ctrlX = 0.0;
+            ctrlY = 0.0;
+            homingInitialized = false;
+            age = 0.0;
+            life = DUST_TOTAL_DURATION;
+            radius = 6.0;
+        }
+    }
+
+    private static final class MeleeSlash {
+        double x;
+        double y;
+        int facing = 1;
+        int comboStep = 1;
+        Color color = COLOR_DEFAULT_STEEL;
+        double radius = 64.0;
+        double age;
+        double life = 0.18;
+
+        void reset() {
+            x = 0.0;
+            y = 0.0;
+            facing = 1;
+            comboStep = 1;
+            color = COLOR_DEFAULT_STEEL;
+            radius = 64.0;
+            age = 0.0;
+            life = 0.18;
+        }
+    }
+
+    private static final class DashAfterimage {
+        double x;
+        double y;
+        int facing = 1;
+        double age;
+        double life = AFTERIMAGE_LIFE;
+
+        void reset() {
+            x = 0.0;
+            y = 0.0;
+            facing = 1;
+            age = 0.0;
+            life = AFTERIMAGE_LIFE;
+        }
+    }
+}

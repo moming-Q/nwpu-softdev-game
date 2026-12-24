@@ -114,6 +114,32 @@ public final class AuthService {
         }
     }
 
+    /**
+     * 答辩演示快捷登录：仅允许内置演示账号 {@code pioneer07} 或 {@code admin}。
+     * 不在源码中保存任何明文口令，直接从 SQLite 加载真实账号与 RBAC 权限集合。
+     */
+    public UserSession loginDemoAccount(String username) {
+        String normalized = normalizeUsername(username);
+        if (!"pioneer07".equals(normalized) && !"admin".equals(normalized)) {
+            throw new AuthException("仅支持内置演示账号快捷登录");
+        }
+        ensureDefaultAccounts();
+        try {
+            UserDao.DbUser user = userDao.findByUsername(normalized)
+                    .orElseThrow(() -> new AuthException("演示账号不存在: " + normalized));
+            if (!user.active()) {
+                throw new AuthException("演示账号已停用");
+            }
+            Set<String> permissions = userDao.loadPermissions(user.id());
+            UserSession session = new UserSession(
+                    user.id(), user.username(), user.roleCode(), user.roleName(), permissions);
+            this.currentSession = session;
+            return session;
+        } catch (SQLException ex) {
+            throw new AuthException("快捷登录失败，请检查数据库后重试", ex);
+        }
+    }
+
     public void logout() {
         currentSession = null;
     }

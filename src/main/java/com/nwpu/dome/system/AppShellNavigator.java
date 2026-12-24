@@ -7,6 +7,8 @@ import javafx.stage.Stage;
 
 import java.nio.file.Path;
 import java.util.Objects;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /**
  * M4 非战斗界面导航器。
@@ -16,6 +18,8 @@ import java.util.Objects;
  * 页面之间不互相 new，路由守卫统一走 {@link PermissionService}。</p>
  */
 public final class AppShellNavigator {
+
+    private static final Logger LOGGER = Logger.getLogger(AppShellNavigator.class.getName());
 
     private final Stage stage;
     private final DatabaseBootstrap database;
@@ -77,12 +81,35 @@ public final class AppShellNavigator {
         return session;
     }
 
+    public SQLiteConfigRepository configRepository() {
+        return configRepository;
+    }
+
+    public AuthService authService() {
+        return authService;
+    }
+
+    /**
+     * 安全释放外壳关联的战斗循环与音频资源（供主程序 stop 生命周期调用）。
+     */
+    public void dispose() {
+        if (battleStarter instanceof AutoCloseable closeable) {
+            try {
+                closeable.close();
+            } catch (Exception ex) {
+                LOGGER.log(Level.FINE, "关闭战斗启动器资源时跳过异常", ex);
+            }
+        }
+    }
+
     private void showLogin() {
+        stopBattleAndPlayMenuBgm();
         session = null;
         showPage(new LoginPane(authService, this::onAuthenticated, this::showRegister), "登入");
     }
 
     private void showRegister() {
+        stopBattleAndPlayMenuBgm();
         session = null;
         showPage(new RegisterPane(authService, this::onAuthenticated, this::showLogin), "注册");
     }
@@ -93,6 +120,7 @@ public final class AppShellNavigator {
     }
 
     private void showMainMenu() {
+        stopBattleAndPlayMenuBgm();
         if (session == null) {
             showLogin();
             return;
@@ -208,6 +236,13 @@ public final class AppShellNavigator {
                 },
                 this::showMainMenu);
         showPage(pane, "战后结算");
+    }
+
+    private void stopBattleAndPlayMenuBgm() {
+        if (battleStarter instanceof EngineBattleStarter engineStarter) {
+            engineStarter.stopActiveBattle();
+            engineStarter.playMenuBgm();
+        }
     }
 
     private void logout() {

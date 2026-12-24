@@ -141,6 +141,8 @@ public final class BattleCanvasView extends Pane {
     private final StoryOverlay storyOverlay;
     private final SandboxTargetBridge targetBridge;
     private final AudioEngine audioEngine;
+    private final P5CutInOverlay cutInOverlay;
+    private final GameJuiceManager juiceManager;
 
     private final int ashResonanceThreshold;
     private final int ashCriticalThreshold;
@@ -210,6 +212,23 @@ public final class BattleCanvasView extends Pane {
         this.storyOverlay = storyOverlay;
         this.audioEngine = audioEngine;
         this.targetBridge = findTargetBridge(session.getSystems());
+        this.cutInOverlay = new P5CutInOverlay(this.assetManager);
+        this.juiceManager = new GameJuiceManager(session.getVisualRandom());
+        if (session.getEventBus() != null) {
+            this.juiceManager.bindToEventBus(session.getEventBus());
+            session.getEventBus().subscribe(GameEvent.AreaEffectRequest.class, e -> {
+                if (e.radius() >= 1500.0 && Math.abs(e.centerY() - 360.0) < 1.0) {
+                    cutInOverlay.trigger(session.getWorld().ashMark(), () -> {
+                        juiceManager.addTrauma(0.85);
+                        juiceManager.spawnShockwave(LOGICAL_WIDTH * 0.5, LOGICAL_HEIGHT * 0.5, 920.0, ACCENT_SYMBIOSIS);
+                        juiceManager.spawnShockwave(LOGICAL_WIDTH * 0.5, LOGICAL_HEIGHT * 0.5, 680.0, ACCENT_GOLD);
+                    });
+                    if (this.audioEngine != null) {
+                        this.audioEngine.playUltimateCutInSfx();
+                    }
+                }
+            });
+        }
 
         ConfigRepository cfg = session.getConfig();
         this.ashResonanceThreshold = parseIntCfg(cfg, "ash_mark.resonance_threshold", 40);
@@ -521,15 +540,22 @@ public final class BattleCanvasView extends Pane {
                 boolean storyBlocking = storyOverlay != null && storyOverlay.isVisible();
                 long logicStart = System.nanoTime();
                 if (!session.getLoop().isPaused() && !storyBlocking) {
-                    double scaledDt = clampedDt * session.getLoop().getTimeScale();
-                    elapsedSeconds += scaledDt;
-                    parallaxRenderer.update(scaledDt, 0.0);
-                    stressRunner.update(scaledDt);
-                    if (fixedSonicSkill != null) {
-                        fixedSonicSkill.update(scaledDt);
+                    cutInOverlay.update(clampedDt);
+                    juiceManager.update(clampedDt);
+                    juiceManager.updateHandHover(findHandSlotAt(lastMouseX, lastMouseY), clampedDt);
+
+                    boolean freezeWorld = cutInOverlay.isWorldFrozen() || juiceManager.isHitstopActive();
+                    if (!freezeWorld) {
+                        double scaledDt = clampedDt * session.getLoop().getTimeScale();
+                        elapsedSeconds += scaledDt;
+                        parallaxRenderer.update(scaledDt, 0.0);
+                        stressRunner.update(scaledDt);
+                        if (fixedSonicSkill != null) {
+                            fixedSonicSkill.update(scaledDt);
+                        }
+                        updateAshOverloadWarning(scaledDt);
+                        session.advance(rawDt);
                     }
-                    updateAshOverloadWarning(scaledDt);
-                    session.advance(rawDt);
                 }
                 lastLogicMs = (System.nanoTime() - logicStart) / 1_000_000.0;
 
@@ -601,21 +627,36 @@ public final class BattleCanvasView extends Pane {
         return cachedScale;
     }
 
+    public P5CutInOverlay getCutInOverlay() {
+        return cutInOverlay;
+    }
+
+    public GameJuiceManager getJuiceManager() {
+        return juiceManager;
+    }
+
     private void renderFrame() {
         GraphicsContext g = canvas.getGraphicsContext2D();
         BattleWorld world = session.getWorld();
 
+        // 世界层：统一应用 Trauma² 相机震屏偏移
+        g.save();
+        g.translate(juiceManager.getShakeOffsetX(), juiceManager.getShakeOffsetY());
+
         // Layer 0: 固定单屏前哨阵地背景与柔和飘尘
         parallaxRenderer.render(g, world, elapsedSeconds);
 
-        // Layer 1: 前哨信标、拓荒者 07 高台剪影、阿锈与敌人剪影/贴图（支持受击闪白帧）
+        // Layer 1: 前哨信标、拓荒者 07 高台剪影、阿锈与敌人剪影/贴图（受击闪白 + 弹性挤压拉伸）
         spriteRenderer.renderBeaconTower(g, BEACON_X, BEACON_Y,
                 world.beaconHp(), world.beaconMaxHp(), world.isBeaconInvincible(), elapsedSeconds);
         spriteRenderer.renderUpperCaptain(g, CAPTAIN_X, CAPTAIN_Y, elapsedSeconds);
         spriteRenderer.renderLowerVanguard(g, world.lower(), elapsedSeconds);
         boolean enemyFlash = targetBridge != null && targetBridge.getLastHitFlashRemaining() > 0.0;
         for (EnemyView enemy : world.enemies()) {
-            spriteRenderer.renderEnemy(g, enemy, enemyFlash, elapsedSeconds);
+            boolean flash = enemyFlash || juiceManager.isEnemyHitFlashing(enemy.id());
+            double sx = juiceManager.getEnemyScaleX(enemy.id());
+            double sy = juiceManager.getEnemyScaleY(enemy.id());
+            spriteRenderer.renderEnemy(g, enemy, flash, sx, sy, elapsedSeconds);
         }
 
         // Layer 2: 各业务子系统叠加层（M3 靶场特效 -> M2 底部手牌托盘）
@@ -623,9 +664,13 @@ public final class BattleCanvasView extends Pane {
             system.render(g, world);
         }
 
-        // Layer 3: 左右战术操作按钮、左键拖牌预览/合成高亮、可点击 3 级分支弹窗
+        // Layer 2.5: 世界空间 Game Juice（刀光、残影、冲击波、抛物线飘字、「破！」印章）
+        juiceManager.renderWorldEffects(g);
+
+        // Layer 3: 左右战术操作按钮、悬停发光框、左键拖牌贝塞尔弧线/合成高亮、可点击 3 级分支弹窗
         renderLeftActionDock(g, world);
         renderRightStatusDock(g, world);
+        renderHandHoverAccent(g, world);
         if (leftDraggingCard && draggingCardView != null) {
             renderLeftCardDragFeedback(g, world, draggingCardView, lastMouseX, lastMouseY);
         } else if (rightDragging) {
@@ -638,6 +683,11 @@ public final class BattleCanvasView extends Pane {
 
         // Layer 4: F4 压测实体群与脉冲粒子批绘制
         stressRunner.render(g);
+
+        g.restore();
+
+        // Layer 4.5: 屏幕空间磁吸贝塞尔蓝尘光球（不受相机震屏影响）
+        juiceManager.renderScreenEffects(g);
 
         // Layer 5: 灰纹 40/80/100 屏幕边缘警示、慢放框、顶栏、回放条、Toast 与暂停标
         renderAshEdgeWarning(g, world.ashMark());
@@ -676,9 +726,34 @@ public final class BattleCanvasView extends Pane {
         );
         hud.render(g, metrics);
 
-        // Layer 7: 静态剧情弹窗（最顶层）
+        // Layer 7: P5 式大招特写 Cut-in（最顶层演出，低于静态剧情框）
+        cutInOverlay.render(g);
+
+        // Layer 8: 静态剧情弹窗（最顶层）
         if (storyOverlay != null) {
             storyOverlay.render(g);
+        }
+    }
+
+    private void renderHandHoverAccent(GraphicsContext g, BattleWorld world) {
+        if (leftDraggingCard || session.isReplaying()) {
+            return;
+        }
+        for (CardView card : world.handCards()) {
+            int slot = card.slotIndex();
+            double lift = juiceManager.getHandSlotLift(slot);
+            double scale = juiceManager.getHandSlotScale(slot);
+            if (Math.abs(lift) <= 0.3 && Math.abs(scale - 1.0) <= 0.005) {
+                continue;
+            }
+            double cx = CARD_START_X + slot * (CARD_WIDTH + CARD_GAP) + CARD_WIDTH * 0.5;
+            double cy = CARD_Y + CARD_HEIGHT * 0.5 + lift;
+            double w = CARD_WIDTH * scale;
+            double h = CARD_HEIGHT * scale;
+            g.setStroke(ACCENT_SYMBIOSIS);
+            g.setLineWidth(2.2);
+            g.strokeRoundRect(cx - w * 0.5, cy - h * 0.5, w, h, 10, 10);
+            g.setLineWidth(1.0);
         }
     }
 
@@ -835,24 +910,9 @@ public final class BattleCanvasView extends Pane {
                 case SONIC_STUN -> 130.0;
                 case GALE_KNOCKBACK -> 230.0;
             } + Math.max(0, card.level() - 1) * 15.0;
-            Color fill = switch (card.element()) {
-                case PURIFY_HEAT -> HEAT_FILL;
-                case SPORE_SLOW -> SPORE_FILL;
-                case SONIC_STUN -> SONIC_FILL;
-                case GALE_KNOCKBACK -> GALE_FILL;
-            };
-            Color stroke = switch (card.element()) {
-                case PURIFY_HEAT -> ACCENT_PURIFY;
-                case SPORE_SLOW -> ACCENT_SYMBIOSIS;
-                case SONIC_STUN -> ACCENT_SONIC;
-                case GALE_KNOCKBACK -> ACCENT_GOLD;
-            };
-            g.setFill(fill);
-            g.fillOval(mx - r, my - r, r * 2, r * 2);
-            g.setStroke(stroke);
-            g.setLineWidth(2.0);
-            g.strokeOval(mx - r, my - r, r * 2, r * 2);
-            g.setLineWidth(1.0);
+            double startX = CARD_START_X + card.slotIndex() * (CARD_WIDTH + CARD_GAP) + CARD_WIDTH * 0.5;
+            double startY = CARD_Y + CARD_HEIGHT * 0.5;
+            juiceManager.renderCardDragAimArc(g, startX, startY, mx, my, r, card.element(), world.enemies(), elapsedSeconds);
             if (isEnchantingLower(mx, my)) {
                 g.setFont(FONT_HUD_SMALL);
                 g.setFill(ACCENT_GOLD);
@@ -960,9 +1020,15 @@ public final class BattleCanvasView extends Pane {
         String modeLabel = session.isReplaying() ? "回放 REPLAY" : world.mode().name();
         g.fillText(String.format("波次 %d/%d  |  %s", world.currentWave(), world.totalWaves(), modeLabel), 36, 52);
 
+        double dustScale = juiceManager.getBlueDustHudScale();
+        g.save();
+        g.translate(355.0, 38.0);
+        g.scale(dustScale, dustScale);
+        g.translate(-355.0, -38.0);
         g.setFont(FONT_HUD_BODY);
-        g.setFill(ACCENT_SONIC);
+        g.setFill(dustScale > 1.04 ? ACCENT_GOLD : ACCENT_SONIC);
         g.fillText("蓝尘: " + world.blueDust(), 320, 42);
+        g.restore();
 
         g.setFill(world.isBeaconInvincible() ? ACCENT_GOLD : ACCENT_HP);
         String beaconText = world.isBeaconInvincible()

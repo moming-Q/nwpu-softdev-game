@@ -7,7 +7,10 @@ import com.nwpu.dome.api.WorldView;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Optional;
+import java.util.function.Predicate;
 
 /**
  * 本地键鼠输入指令源（实现 {@link CommandSource}）。
@@ -28,7 +31,14 @@ import java.util.List;
  */
 public final class LocalInputCommandSource implements CommandSource {
 
+    public static final double DEFAULT_BUFFER_WINDOW_SECONDS = 0.12;
+    private static final int MAX_BUFFERED_ACTIONS = 8;
+
+    private record BufferedCommand(Command command, long enqueuedTick) {}
+
     private final Deque<Command> commandQueue = new ArrayDeque<>();
+    private final Deque<BufferedCommand> actionBuffer = new ArrayDeque<>();
+    private double bufferWindowSeconds = DEFAULT_BUFFER_WINDOW_SECONDS;
 
     private boolean moveLeftPressed = false;
     private boolean moveRightPressed = false;
@@ -44,6 +54,57 @@ public final class LocalInputCommandSource implements CommandSource {
         if (cmd != null) {
             commandQueue.addLast(cmd);
         }
+    }
+
+    /** 将动作指令写入输入缓冲队列（忽略 null；超过上限时移除最旧条目再入尾）。 */
+    public void bufferActionAtTick(Command cmd, long currentTick) {
+        if (cmd == null) {
+            return;
+        }
+        while (actionBuffer.size() >= MAX_BUFFERED_ACTIONS) {
+            actionBuffer.pollFirst();
+        }
+        actionBuffer.addLast(new BufferedCommand(cmd, currentTick));
+    }
+
+    /**
+     * 先清理过期缓冲指令，再从队头查找首条满足 {@code canExecute} 的未过期指令并移除返回。
+     * {@code canExecute} 为 null 时视为全部可执行。
+     */
+    public Optional<Command> consumeBufferedAction(long currentTick, Predicate<Command> canExecute) {
+        purgeExpiredBufferedActions(currentTick);
+        Iterator<BufferedCommand> it = actionBuffer.iterator();
+        while (it.hasNext()) {
+            BufferedCommand item = it.next();
+            if (canExecute == null || canExecute.test(item.command())) {
+                it.remove();
+                return Optional.of(item.command());
+            }
+        }
+        return Optional.empty();
+    }
+
+    /** 清理超过当前缓冲时间窗口的过期指令。 */
+    public void purgeExpiredBufferedActions(long currentTick) {
+        long maxAgeTicks = Math.max(1L, Math.round(bufferWindowSeconds / FixedStepLoop.FIXED_DT));
+        actionBuffer.removeIf(item -> currentTick - item.enqueuedTick() > maxAgeTicks);
+    }
+
+    public int getBufferedActionCount() {
+        return actionBuffer.size();
+    }
+
+    public double getBufferWindowSeconds() {
+        return bufferWindowSeconds;
+    }
+
+    /** 设置输入缓冲窗口时长（秒）；非法或小于等于 0 时回退默认 {@value #DEFAULT_BUFFER_WINDOW_SECONDS}。 */
+    public void setBufferWindowSeconds(double seconds) {
+        if (Double.isNaN(seconds) || Double.isInfinite(seconds) || seconds <= 0.0) {
+            this.bufferWindowSeconds = DEFAULT_BUFFER_WINDOW_SECONDS;
+            return;
+        }
+        this.bufferWindowSeconds = seconds;
     }
 
     /** 更新左移键按下状态。 */
@@ -104,9 +165,10 @@ public final class LocalInputCommandSource implements CommandSource {
         return dragY;
     }
 
-    /** 清空待执行指令队列、移动按键状态与手牌拖拽状态。 */
+    /** 清空待执行指令队列、输入缓冲、移动按键状态与手牌拖拽状态。 */
     public void clear() {
         commandQueue.clear();
+        actionBuffer.clear();
         moveLeftPressed = false;
         moveRightPressed = false;
         lastMoveDir = 0;

@@ -1,45 +1,81 @@
 package com.nwpu.dome.system;
 
-import com.nwpu.dome.api.Command;
-import com.nwpu.dome.api.ConfigRepository;
-import com.nwpu.dome.api.EventBus;
-import com.nwpu.dome.api.GameEvent;
-import com.nwpu.dome.combat.CombatArenaStub;
-import com.nwpu.dome.engine.AssetManager;
-import com.nwpu.dome.engine.BattleCanvasView;
-import com.nwpu.dome.engine.BattleSession;
-import com.nwpu.dome.engine.BattleWorld;
-import com.nwpu.dome.engine.LocalInputCommandSource;
-import com.nwpu.dome.engine.SimpleEventBus;
-import com.nwpu.dome.engine.StressBenchmarkRunner;
+import com.nwpu.dome.api.*;
+import com.nwpu.dome.engine.*;
+import com.nwpu.dome.replay.ReplayCommandSource;
 import com.nwpu.dome.replay.ReplayLog;
 import com.nwpu.dome.replay.ReplayRecorder;
-import com.nwpu.dome.strategy.UpperStrategyStub;
+import com.nwpu.dome.strategy.RuleBasedAiCommandSource;
+import com.nwpu.dome.strategy.UpperStrategySystem;
 import javafx.application.Platform;
 import javafx.scene.Scene;
 import javafx.scene.input.KeyCode;
 import javafx.stage.Stage;
 
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 /**
- * 用当前 M1 战斗引擎装配一局游戏，并在 MatchEnded 时向 M4 返回 MatchResult 与 ReplayLog。
+ * M1 × M2 × M4 统一实战装配器（实现 {@link BattleStarter} 与 {@link AutoCloseable}）。
  *
- * <p>本类位于 M4 包中，但只读取公共 api/engine/replay，不修改 M1/M2/M3 的代码。
- * 等 M2/M3 的实现替换掉占位 Stub 后，结算事件即可自动进入 M4 的结果页与单事务持久化。</p>
+ * <p><b>职责：</b>
+ * <ul>
+ *     <li>直接消费 M4 {@link SQLiteConfigRepository} 实时快照，管理员后台改数值后下一局开战立即生效；</li>
+ *     <li>完整装配 M1 引擎（60Hz {@link BattleSession} + {@link BattleCanvasView} + {@link FixedSonicSkill}
+ *         + {@link StoryOverlay} + {@link AudioEngine} + {@link ReplayRecorder} + {@link StressBenchmarkRunner}
+ *         + {@link MatchStatsCollector}）与 M2 {@link UpperStrategySystem}（及 {@code AI_ASSIST_UPPER} 托管 AI）
+ *         和 M1 热插拔靶场 {@link SandboxTargetBridge}；</li>
+ *     <li>在 {@link GameEvent.MatchEnded} 触发（或答辩热键 {@code F12} 一键结算）时自动封存 {@link ReplayLog}
+ *         并回调 M4 {@link AppShellNavigator} 完成单事务落库与 {@link ResultPane} 展示；</li>
+ *     <li>支持 {@code F2} 局内确定性回放切换与 {@code F3–F12} 全套压测/演示热键。</li>
+ * </ul>
+ * </p>
+ *
+ * <p><b>答辩怎么讲：</b>“EngineBattleStarter 是 M4 外壳与 M1/M2 战斗内核之间的唯一‘插座’。
+ * 以后王雨柔 M3 合入时，只需在这里把 {@code SandboxTargetBridge} 一行换成 {@code CombatArenaSystem}，
+ * 登录、配置热更新、单事务写库、统计看板和回放全部自动贯通。”</p>
  */
-public final class EngineBattleStarter implements BattleStarter {
+public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
 
     private static final long DEFAULT_SEED = 20261223L;
+    private static final Path BENCHMARK_CSV_PATH = Path.of("target", "benchmarks", "stress-benchmark.csv");
 
     private final ConfigRepository configRepository;
     private final AssetManager assetManager = new AssetManager();
+    private final AudioEngine audioEngine = new AudioEngine();
+
+    private BattleCanvasView activeBattleView;
+    private ReplayRecorder activeRecorder;
+    private javafx.beans.value.ChangeListener<Boolean> iconifiedListener;
+    private Stage boundStage;
 
     public EngineBattleStarter(ConfigRepository configRepository) {
         this.configRepository = Objects.requireNonNull(configRepository, "configRepository");
+        this.assetManager.preloadAllKnownSprites();
+    }
+
+    /** 切换回主菜单背景音乐。 */
+    public void playMenuBgm() {
+        audioEngine.setBossIntensity(false);
+        audioEngine.playBgm(AssetKeys.BGM_UNDERGROUND_MENU);
+    }
+
+    /** 停止当前活跃战斗画布并解绑最小化监听。 */
+    public void stopActiveBattle() {
+        if (boundStage != null && iconifiedListener != null) {
+            boundStage.iconifiedProperty().removeListener(iconifiedListener);
+            iconifiedListener = null;
+            boundStage = null;
+        }
+        if (activeBattleView != null) {
+            activeBattleView.stop();
+            activeBattleView = null;
+        }
+        activeRecorder = null;
     }
 
     @Override
@@ -50,92 +86,351 @@ public final class EngineBattleStarter implements BattleStarter {
         Objects.requireNonNull(stage, "stage");
         Objects.requireNonNull(request, "request");
         Objects.requireNonNull(onFinished, "onFinished");
-        EventBus eventBus = new SimpleEventBus();
-        CombatArenaStub combat = new CombatArenaStub(eventBus, configRepository);
-        UpperStrategyStub strategy = new UpperStrategyStub(eventBus, configRepository);
-        BattleWorld world = new BattleWorld(configRepository, eventBus, request.levelId(), request.mode());
-        world.bindEnemies(combat::snapshotEnemies);
-        world.bindLowerPlayer(() -> combat.snapshotLowerPlayer(request.mode()));
-        world.bindHandCards(strategy::snapshotHandCards);
+        launchBattleSession(stage, request, DEFAULT_SEED, null, onCancelled, onFinished);
+    }
 
-        LocalInputCommandSource input = new LocalInputCommandSource();
-        ReplayRecorder recorder = new ReplayRecorder(input, request.levelId(), DEFAULT_SEED, request.mode());
+    private void launchBattleSession(Stage stage,
+                                     BattleRequest request,
+                                     long seed,
+                                     ReplayLog replayLog,
+                                     Runnable onCancelled,
+                                     Consumer<BattleOutcome> onFinished) {
+        stopActiveBattle();
+
+        final int levelId = request.levelId();
+        final GameMode requestedMode = request.mode();
+        final boolean isReplaying = replayLog != null;
+        final GameMode gameplayMode = requestedMode == GameMode.REPLAY ? GameMode.UPPER_ONLY : requestedMode;
+
+        EventBus eventBus = new SimpleEventBus();
+        audioEngine.setBossIntensity(false);
+        audioEngine.bindToEventBus(eventBus);
+        audioEngine.playBgm(levelId == 3 ? AssetKeys.BGM_BOSS_TIDE_THROAT : AssetKeys.BGM_ASH_PLAIN_BATTLE);
+
+        // 实时配置源（SQLiteConfigRepository）直接注入 M2 与靶场
+        UpperStrategySystem strategySystem = new UpperStrategySystem(eventBus, configRepository, seed, levelId);
+        SandboxTargetBridge targetBridge = new SandboxTargetBridge(eventBus, configRepository, levelId, gameplayMode);
+        MatchStatsCollector statsCollector = new MatchStatsCollector(eventBus);
+
+        BattleWorld world = new BattleWorld(configRepository, eventBus, levelId, gameplayMode);
+        world.bindEnemies(targetBridge::snapshotEnemies);
+        world.bindLowerPlayer(targetBridge::snapshotLowerPlayer);
+        world.bindHandCards(strategySystem::snapshotHandCards);
+        world.bindBlueDust(strategySystem::blueDust);
+        world.bindNextDrawCost(strategySystem::nextDrawCost);
+        world.bindAshMark(strategySystem::ashMark);
+        world.bindUltimatePoints(strategySystem::ultimatePoints);
+        world.bindSuppressorCount(strategySystem::suppressorCount);
+
+        LocalInputCommandSource localInput = null;
+        CommandSource commandSource;
+        if (isReplaying) {
+            activeRecorder = null;
+            commandSource = new ReplayCommandSource(replayLog);
+        } else {
+            localInput = new LocalInputCommandSource();
+            CommandSource effectiveInput = localInput;
+            if (gameplayMode == GameMode.AI_ASSIST_UPPER) {
+                RuleBasedAiCommandSource upperAi = new RuleBasedAiCommandSource(configRepository, true, false);
+                LocalInputCommandSource playerInput = localInput;
+                effectiveInput = (w, tick) -> combineCommands(playerInput.poll(w, tick), upperAi.poll(w, tick));
+            }
+            activeRecorder = new ReplayRecorder(effectiveInput, levelId, seed, gameplayMode);
+            commandSource = activeRecorder;
+        }
+
+        // statsCollector 放在 strategySystem 之前，确保在手牌变动前采集出牌与合成记录
         BattleSession session = new BattleSession(
-                request.levelId(),
-                DEFAULT_SEED,
-                request.mode(),
-                false,
+                levelId,
+                seed,
+                gameplayMode,
+                isReplaying,
                 configRepository,
                 eventBus,
                 world,
-                List.of(combat, strategy),
-                recorder);
-        assetManager.preloadAllKnownSprites();
-        BattleCanvasView view = new BattleCanvasView(session, input, assetManager, new StressBenchmarkRunner());
+                List.of(statsCollector, targetBridge, strategySystem),
+                commandSource
+        );
+
+        FixedSonicSkill fixedSonicSkill = new FixedSonicSkill(configRepository);
+        StoryOverlay storyOverlay = new StoryOverlay();
+        if (!isReplaying) {
+            StoryOverlay.forLevelIntro(levelId).ifPresent(storyOverlay::show);
+        }
+
+        StressBenchmarkRunner stressRunner = new StressBenchmarkRunner();
+        BattleCanvasView view = new BattleCanvasView(
+                session,
+                localInput,
+                assetManager,
+                stressRunner,
+                strategySystem,
+                fixedSonicSkill,
+                storyOverlay,
+                audioEngine
+        );
+        this.activeBattleView = view;
+
+        this.boundStage = stage;
+        this.iconifiedListener = (obs, oldVal, minimized) -> view.getLoop().setPaused(minimized);
+        stage.iconifiedProperty().addListener(iconifiedListener);
 
         Scene scene = new Scene(view, 1280, 720);
         SystemStyles.apply(scene);
 
         AtomicBoolean resolved = new AtomicBoolean(false);
         eventBus.subscribe(GameEvent.MatchEnded.class, event -> {
-            if (!resolved.compareAndSet(false, true)) {
+            if (isReplaying || !resolved.compareAndSet(false, true)) {
                 return;
             }
-            ReplayLog replay = recorder.finish(world.tick(), session.computeDeterministicHash());
+            ReplayLog finishedReplay = activeRecorder != null && activeRecorder.isRecording()
+                    ? activeRecorder.finish(world.tick(), session.computeDeterministicHash())
+                    : new ReplayLog(levelId, seed, gameplayMode);
+            if (!finishedReplay.isCompleted()) {
+                finishedReplay.markCompleted(world.tick(), session.computeDeterministicHash());
+            }
             Platform.runLater(() -> {
-                view.stop();
-                onFinished.accept(new BattleOutcome(event.result(), replay));
+                stopActiveBattle();
+                onFinished.accept(new BattleOutcome(event.result(), finishedReplay));
             });
         });
 
-        scene.setOnKeyPressed(event -> {
-            KeyCode code = event.getCode();
-            if (code == KeyCode.ESCAPE) {
-                if (resolved.compareAndSet(false, true)) {
-                    view.stop();
-                    if (onCancelled != null) {
-                        onCancelled.run();
-                    }
+        bindBattleKeys(scene, stage, request, seed, session, localInput, stressRunner,
+                strategySystem, statsCollector, storyOverlay, view, resolved, onCancelled, onFinished);
+
+        stage.setTitle(isReplaying
+                ? "地穹之上 · 确定性回放 REPLAY"
+                : "地穹之上 · " + world.getLevelName() + " (" + gameplayMode.name() + ")");
+        stage.setScene(scene);
+        view.start();
+    }
+
+    private void bindBattleKeys(Scene scene,
+                                Stage stage,
+                                BattleRequest request,
+                                long seed,
+                                BattleSession session,
+                                LocalInputCommandSource localInput,
+                                StressBenchmarkRunner stressRunner,
+                                UpperStrategySystem strategySystem,
+                                MatchStatsCollector statsCollector,
+                                StoryOverlay storyOverlay,
+                                BattleCanvasView view,
+                                AtomicBoolean resolved,
+                                Runnable onCancelled,
+                                Consumer<BattleOutcome> onFinished) {
+        scene.setOnKeyPressed(e -> {
+            KeyCode code = e.getCode();
+
+            if (storyOverlay.isVisible()) {
+                if (code == KeyCode.SPACE || code == KeyCode.ENTER) {
+                    storyOverlay.dismiss();
+                    return;
+                }
+                if (code == KeyCode.ESCAPE) {
+                    cancelToMenu(resolved, onCancelled);
+                    return;
                 }
                 return;
             }
+
             if (resolved.get()) {
                 return;
             }
+
             switch (code) {
-                case SPACE -> view.togglePause();
-                case F3 -> view.togglePerformanceHud();
-                case A, LEFT -> input.setMoveLeft(true);
-                case D, RIGHT -> input.setMoveRight(true);
-                case W, UP -> input.enqueue(new Command.Jump());
-                case K, SHIFT -> input.enqueue(new Command.Dash());
-                case J -> input.enqueue(new Command.Attack());
-                case Q -> input.enqueue(new Command.DrawCard());
-                case E -> input.enqueue(new Command.UseSuppressor());
-                case R -> input.enqueue(new Command.CastUltimate());
-                case DIGIT1 -> input.enqueue(new Command.CastCard(0, view.getLastMouseX(), view.getLastMouseY(), false));
-                case DIGIT2 -> input.enqueue(new Command.CastCard(1, view.getLastMouseX(), view.getLastMouseY(), false));
-                case DIGIT3 -> input.enqueue(new Command.CastCard(2, view.getLastMouseX(), view.getLastMouseY(), false));
-                case DIGIT4 -> input.enqueue(new Command.CastCard(3, view.getLastMouseX(), view.getLastMouseY(), false));
-                case DIGIT5 -> input.enqueue(new Command.CastCard(4, view.getLastMouseX(), view.getLastMouseY(), false));
-                case DIGIT6 -> input.enqueue(new Command.CastCard(5, view.getLastMouseX(), view.getLastMouseY(), false));
+                case F2 -> {
+                    if (!session.isReplaying() && activeRecorder != null && activeRecorder.isRecording()) {
+                        ReplayLog log = activeRecorder.finish(
+                                session.getWorld().tick(),
+                                session.computeDeterministicHash());
+                        activeRecorder = null;
+                        launchBattleSession(stage,
+                                new BattleRequest(log.getLevelId(), log.getMode()),
+                                log.getRandomSeed(),
+                                log,
+                                onCancelled,
+                                onFinished);
+                    }
+                    return;
+                }
+                case F3 -> {
+                    view.togglePerformanceHud();
+                    return;
+                }
+                case F4 -> {
+                    int tier = stressRunner.cycleEntityTier();
+                    session.getWorld().showToast("F4 压测实体档位: " + tier, 2.0);
+                    return;
+                }
+                case F5 -> {
+                    session.triggerMaxBlueDust();
+                    int missing = 999 - strategySystem.blueDust();
+                    if (missing > 0) {
+                        session.getEventBus().publish(
+                                new GameEvent.EnemyKilled(-1, 0, -100.0, -100.0, missing, 0, false));
+                    }
+                    return;
+                }
+                case F6 -> {
+                    session.triggerJumpToBoss();
+                    return;
+                }
+                case F7 -> {
+                    session.toggleBeaconInvincible();
+                    return;
+                }
+                case F8 -> {
+                    boolean slow = !session.isDragSlowMotion();
+                    session.setDragSlowMotion(slow);
+                    session.getWorld().showToast(slow ? "F8 战术慢放: 0.2x" : "F8 恢复原速: 1.0x", 1.8);
+                    return;
+                }
+                case F9 -> {
+                    stressRunner.toggleSpatialHash();
+                    session.getWorld().showToast(
+                            "F9 SpatialHashGrid: " + (stressRunner.isSpatialHashEnabled() ? "ON" : "OFF"), 1.8);
+                    return;
+                }
+                case F10 -> {
+                    stressRunner.toggleObjectPool();
+                    session.getWorld().showToast(
+                            "F10 ObjectPool: " + (stressRunner.isObjectPoolEnabled() ? "ON" : "OFF"), 1.8);
+                    return;
+                }
+                case F11 -> {
+                    triggerAsyncBenchmarkCsvExport(session.getWorld());
+                    return;
+                }
+                case F12 -> {
+                    if (!session.isReplaying()) {
+                        MatchResult demoResult = statsCollector.buildMatchResult(
+                                session.getWorld(), configRepository, seed, true);
+                        session.getEventBus().publish(new GameEvent.MatchEnded(demoResult));
+                    }
+                    return;
+                }
+                case T -> {
+                    view.triggerFixedSonicSkill();
+                    return;
+                }
+                case SPACE -> {
+                    view.togglePause();
+                    return;
+                }
+                case ESCAPE -> {
+                    if (session.isReplaying()) {
+                        launchBattleSession(stage, request, seed, null, onCancelled, onFinished);
+                    } else {
+                        cancelToMenu(resolved, onCancelled);
+                    }
+                    return;
+                }
+                default -> {
+                    // 继续分发给本地键鼠指令源
+                }
+            }
+
+            if (localInput == null || session.isReplaying()) {
+                return;
+            }
+
+            int pendingSlot = view.getPendingBranchSlot();
+            if (pendingSlot >= 0) {
+                if (code == KeyCode.DIGIT1) {
+                    localInput.enqueue(new Command.SelectBranch(pendingSlot, 0));
+                    return;
+                } else if (code == KeyCode.DIGIT2) {
+                    localInput.enqueue(new Command.SelectBranch(pendingSlot, 1));
+                    return;
+                }
+            }
+
+            switch (code) {
+                case A, LEFT -> localInput.setMoveLeft(true);
+                case D, RIGHT -> localInput.setMoveRight(true);
+                case W, UP -> localInput.enqueue(new Command.Jump());
+                case K, SHIFT -> localInput.enqueue(new Command.Dash());
+                case J -> localInput.enqueue(new Command.Attack());
+                case Q -> localInput.enqueue(new Command.DrawCard());
+                case E -> localInput.enqueue(new Command.UseSuppressor());
+                case R -> localInput.enqueue(new Command.CastUltimate());
+                case DIGIT1 -> enqueueQuickCast(localInput, view, 0);
+                case DIGIT2 -> enqueueQuickCast(localInput, view, 1);
+                case DIGIT3 -> enqueueQuickCast(localInput, view, 2);
+                case DIGIT4 -> enqueueQuickCast(localInput, view, 3);
+                case DIGIT5 -> enqueueQuickCast(localInput, view, 4);
+                case DIGIT6 -> enqueueQuickCast(localInput, view, 5);
                 default -> {
                     // 忽略未绑定键
                 }
             }
         });
-        scene.setOnKeyReleased(event -> {
-            switch (event.getCode()) {
-                case A, LEFT -> input.setMoveLeft(false);
-                case D, RIGHT -> input.setMoveRight(false);
+
+        scene.setOnKeyReleased(e -> {
+            if (localInput == null) {
+                return;
+            }
+            switch (e.getCode()) {
+                case A, LEFT -> localInput.setMoveLeft(false);
+                case D, RIGHT -> localInput.setMoveRight(false);
                 default -> {
                     // 忽略
                 }
             }
         });
+    }
 
-        stage.setTitle("地穹之上 · " + request.mode().name());
-        stage.setScene(scene);
-        view.start();
+    private void cancelToMenu(AtomicBoolean resolved, Runnable onCancelled) {
+        if (resolved.compareAndSet(false, true)) {
+            stopActiveBattle();
+            if (onCancelled != null) {
+                onCancelled.run();
+            }
+        }
+    }
+
+    private static List<Command> combineCommands(List<Command> playerCmds, List<Command> aiCmds) {
+        boolean pEmpty = playerCmds == null || playerCmds.isEmpty();
+        boolean aEmpty = aiCmds == null || aiCmds.isEmpty();
+        if (pEmpty && aEmpty) {
+            return List.of();
+        }
+        if (pEmpty) {
+            return aiCmds;
+        }
+        if (aEmpty) {
+            return playerCmds;
+        }
+        List<Command> merged = new ArrayList<>(playerCmds.size() + aiCmds.size());
+        merged.addAll(playerCmds);
+        merged.addAll(aiCmds);
+        return List.copyOf(merged);
+    }
+
+    private static void enqueueQuickCast(LocalInputCommandSource localInput, BattleCanvasView view, int slotIndex) {
+        localInput.enqueue(new Command.CastCard(slotIndex, view.getLastMouseX(), view.getLastMouseY(), false));
+    }
+
+    private static void triggerAsyncBenchmarkCsvExport(BattleWorld world) {
+        world.showToast("正在后台跑 12 组全矩阵压测并导出 CSV...", 2.5);
+        Thread worker = new Thread(() -> {
+            try {
+                StressBenchmarkRunner runner = new StressBenchmarkRunner();
+                var rows = runner.runFullBenchmarkMatrix();
+                Path out = runner.exportBenchmarkCsv(BENCHMARK_CSV_PATH, rows);
+                Platform.runLater(() -> world.showToast("CSV 导出完成: " + out.getFileName(), 3.2));
+            } catch (Exception ex) {
+                Platform.runLater(() -> world.showToast("CSV 导出失败: " + ex.getMessage(), 3.2));
+            }
+        }, "dome-csv-export");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    @Override
+    public void close() {
+        stopActiveBattle();
+        audioEngine.dispose();
     }
 }

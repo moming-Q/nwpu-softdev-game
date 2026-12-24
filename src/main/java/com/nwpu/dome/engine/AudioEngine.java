@@ -12,6 +12,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Random;
 import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -40,9 +41,13 @@ public final class AudioEngine {
     private static final String ASSET_PREFIX = "/assets/";
     private static final double NORMAL_INTENSITY_FACTOR = 0.78;
     private static final double BOSS_INTENSITY_FACTOR = 1.00;
+    public static final double JITTER_MIN = 0.92;
+    public static final double JITTER_MAX = 1.05;
+    public static final String ULTIMATE_CUTIN_SFX_KEY = "audio/sfx_ultimate_cutin.wav";
 
     private final Map<String, AudioClip> sfxCache = new HashMap<>();
     private final Set<String> missingAudioKeys = new HashSet<>();
+    private final Random sfxJitterRandom = new Random(0xA0D102026L);
 
     private MediaPlayer activeBgmPlayer;
     private String currentBgmKey;
@@ -54,6 +59,8 @@ public final class AudioEngine {
     private double sfxVolume = 0.85;
     private boolean muted = false;
     private boolean bossIntensity = false;
+    private boolean sfxVolumeJitterEnabled = true;
+    private double lastEffectiveSfxVolume = 0.0;
 
     /**
      * 播放循环背景音乐。若目标曲目与当前正在播放曲目一致，则平滑维持不重启。
@@ -116,6 +123,8 @@ public final class AudioEngine {
         }
         sfxTriggerCount++;
         lastPlayedSfxKey = assetKey;
+        double effective = computeEffectiveSfxVolume();
+        lastEffectiveSfxVolume = effective;
 
         if (muted || missingAudioKeys.contains(assetKey)) {
             return;
@@ -136,9 +145,20 @@ public final class AudioEngine {
             }
         }
         try {
-            clip.play(computeEffectiveSfxVolume());
+            clip.play(effective);
         } catch (Throwable t) {
             LOGGER.log(Level.FINE, "音频播放设备不可用，跳过音效: " + assetKey, t);
+        }
+    }
+
+    /**
+     * 播放大招切入音效；若尚未提供专属切入音频资源，则回退播放音爆打断音效。
+     */
+    public void playUltimateCutInSfx() {
+        if (getClass().getResource(ASSET_PREFIX + ULTIMATE_CUTIN_SFX_KEY) != null) {
+            playSfx(ULTIMATE_CUTIN_SFX_KEY);
+        } else {
+            playSfx(AssetKeys.SFX_SONIC_INTERRUPT);
         }
     }
 
@@ -184,6 +204,18 @@ public final class AudioEngine {
 
     public double getSfxVolume() {
         return sfxVolume;
+    }
+
+    public void setSfxVolumeJitterEnabled(boolean enabled) {
+        this.sfxVolumeJitterEnabled = enabled;
+    }
+
+    public boolean isSfxVolumeJitterEnabled() {
+        return sfxVolumeJitterEnabled;
+    }
+
+    public double getLastEffectiveSfxVolume() {
+        return lastEffectiveSfxVolume;
     }
 
     public String getCurrentBgmKey() {
@@ -247,7 +279,11 @@ public final class AudioEngine {
         if (muted) {
             return 0.0;
         }
-        return masterVolume * sfxVolume;
+        double base = masterVolume * sfxVolume;
+        if (sfxVolumeJitterEnabled) {
+            base *= JITTER_MIN + sfxJitterRandom.nextDouble() * (JITTER_MAX - JITTER_MIN);
+        }
+        return clampVolume(base);
     }
 
     private static double clampVolume(double value) {

@@ -5,6 +5,8 @@ import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.PasswordField;
 import javafx.scene.control.TextField;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
@@ -60,14 +62,44 @@ public final class LoginPane extends StackPane {
             }
         });
 
-        VBox form = new VBox(9, label("用户名"), username, label("口令"), password, error, login, register);
+        Button demoPlayer = UiSupport.secondaryButton("快捷演示：玩家 (pioneer07)");
+        demoPlayer.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(demoPlayer, Priority.ALWAYS);
+        demoPlayer.setOnAction(event -> handleDemoLogin(authService, "pioneer07", error, onSuccess));
+
+        Button demoAdmin = UiSupport.secondaryButton("快捷演示：管理员 (admin)");
+        demoAdmin.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(demoAdmin, Priority.ALWAYS);
+        demoAdmin.setOnAction(event -> handleDemoLogin(authService, "admin", error, onSuccess));
+
+        HBox demoRow = new HBox(8, demoPlayer, demoAdmin);
+        demoRow.setMaxWidth(Double.MAX_VALUE);
+        Label demoHint = UiSupport.muted("演示可直接点下方 1 秒进场，亦可在上方手工输入账密验证 PBKDF2 登录。");
+        demoHint.setWrapText(true);
+
+        VBox form = new VBox(9, label("用户名"), username, label("口令"), password, error, login, register, demoHint, demoRow);
         form.setAlignment(Pos.CENTER_LEFT);
         VBox card = new VBox(8, kicker, title, subtitle, form);
         card.getStyleClass().add("m4-card");
-        card.setMaxWidth(420);
-        card.setPrefWidth(420);
+        card.setMaxWidth(460);
+        card.setPrefWidth(460);
         card.setMaxHeight(Region.USE_PREF_SIZE);
         getChildren().add(card);
+    }
+
+    private static void handleDemoLogin(AuthService authService,
+                                        String demoUsername,
+                                        Label error,
+                                        Consumer<UserSession> onSuccess) {
+        error.setText("");
+        try {
+            UserSession session = authService.loginDemoAccount(demoUsername);
+            if (onSuccess != null) {
+                onSuccess.accept(session);
+            }
+        } catch (AuthException ex) {
+            error.setText(ex.getMessage());
+        }
     }
 
     private static Label label(String text) {

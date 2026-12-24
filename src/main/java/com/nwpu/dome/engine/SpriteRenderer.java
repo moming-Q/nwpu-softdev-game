@@ -346,6 +346,14 @@ public final class SpriteRenderer {
      * 渲染单个敌人或 Boss《潮喉》（含贴图/受击闪白帧、分层剪影、血条、护盾条及眩晕/减速标识）。
      */
     public void renderEnemy(GraphicsContext g, EnemyView enemy, boolean hitFlash, double timeSec) {
+        renderEnemy(g, enemy, hitFlash, 1.0, 1.0, timeSec);
+    }
+
+    /**
+     * 渲染单个敌人或 Boss《潮喉》，支持围绕敌人锚点 {@code (enemy.x(), enemy.y())} 施加弹性挤压拉伸缩放。
+     */
+    public void renderEnemy(GraphicsContext g, EnemyView enemy, boolean hitFlash,
+                            double scaleX, double scaleY, double timeSec) {
         if (enemy == null) {
             return;
         }
@@ -356,6 +364,11 @@ public final class SpriteRenderer {
         String key = resolveEnemyAssetKey(defId);
 
         g.save();
+        if (Math.abs(scaleX - 1.0) > 0.001 || Math.abs(scaleY - 1.0) > 0.001) {
+            g.translate(x, y);
+            g.scale(scaleX, scaleY);
+            g.translate(-x, -y);
+        }
         // 落地阴影
         g.setFill(SHADOW_COLOR);
         double shadowY = enemy.airborne() ? y + r * 1.45 : y + r * 0.72;

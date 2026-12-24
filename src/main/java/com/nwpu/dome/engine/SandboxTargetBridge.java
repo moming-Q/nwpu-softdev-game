@@ -113,6 +113,7 @@ public final class SandboxTargetBridge implements GameSystem {
     private double enemyX;
     private double enemyY;
     private double currentEnemyRadius;
+    private double moveSpeed = MITE_SPEED;
     private int hp;
     private int maxHp;
     private int blueDustReward;
@@ -303,16 +304,34 @@ public final class SandboxTargetBridge implements GameSystem {
         }
     }
 
+    private ConfigRepository.EnemyDef findEnemyDef(int targetId) {
+        if (configRepository == null) {
+            return null;
+        }
+        List<ConfigRepository.EnemyDef> defs = configRepository.loadEnemies();
+        if (defs == null) {
+            return null;
+        }
+        for (ConfigRepository.EnemyDef def : defs) {
+            if (def != null && def.id() == targetId) {
+                return def;
+            }
+        }
+        return null;
+    }
+
     private void configureAsMite(double startX) {
+        ConfigRepository.EnemyDef def = findEnemyDef(1);
         this.currentEnemyDefId = 1;
-        this.currentEnemyName = "灰螨(联调靶)";
-        this.maxHp = 60;
-        this.hp = 60;
+        this.currentEnemyName = (def != null && def.name() != null && !def.name().isBlank() ? def.name() : "灰螨") + "(联调靶)";
+        this.maxHp = def != null ? Math.max(1, def.hp()) : 60;
+        this.hp = this.maxHp;
         this.currentEnemyRadius = 20.0;
+        this.moveSpeed = def != null ? Math.max(10.0, def.speed()) : MITE_SPEED;
         this.boss = false;
         this.bossPhase = 0;
-        this.blueDustReward = 12;
-        this.scoreReward = 100;
+        this.blueDustReward = def != null ? Math.max(1, def.blueDustReward()) : 12;
+        this.scoreReward = def != null ? Math.max(0, def.scoreReward()) : 100;
         this.enemyX = startX;
         this.enemyY = NORMAL_Y;
         this.alive = true;
@@ -321,15 +340,17 @@ public final class SandboxTargetBridge implements GameSystem {
     }
 
     private void configureAsBoss(int phase, double startX) {
+        ConfigRepository.EnemyDef def = findEnemyDef(5);
         this.currentEnemyDefId = 5;
-        this.currentEnemyName = "潮喉(联调靶)";
-        this.maxHp = 420;
-        this.hp = 420;
+        this.currentEnemyName = (def != null && def.name() != null && !def.name().isBlank() ? def.name() : "潮喉") + "(联调靶)";
+        this.maxHp = def != null ? Math.max(1, def.hp()) : 420;
+        this.hp = this.maxHp;
         this.currentEnemyRadius = 46.0;
+        this.moveSpeed = def != null ? Math.max(10.0, def.speed()) : BOSS_SPEED;
         this.boss = true;
         this.bossPhase = Math.max(1, phase);
-        this.blueDustReward = 50;
-        this.scoreReward = 2000;
+        this.blueDustReward = def != null ? Math.max(1, def.blueDustReward()) : 50;
+        this.scoreReward = def != null ? Math.max(0, def.scoreReward()) : 2000;
         this.enemyX = startX;
         this.enemyY = BOSS_Y;
         this.alive = true;
@@ -378,7 +399,7 @@ public final class SandboxTargetBridge implements GameSystem {
             }
         } else {
             if (stunRemaining <= 0.0) {
-                double speed = boss ? BOSS_SPEED : MITE_SPEED;
+                double speed = moveSpeed;
                 if (slowRemaining > 0.0) {
                     speed *= SLOW_MULTIPLIER;
                 }

@@ -225,6 +225,33 @@ public final class EnemyCombatSystem implements GameSystem {
     }
 
     /**
+     * 让指定孢鼠进入自爆状态。重复调用或对死亡实体调用均不会成功。
+     */
+    public boolean beginExplosion(int enemyId) {
+        EnemyEntity enemy = enemies.get(enemyId);
+        if (enemy == null || !enemy.isAlive()
+                || enemy.getEnemyDefId() != 3
+                || !"RUSH_EXPLODE".equals(enemy.getBehavior())
+                || enemy.getState() == EnemyState.EXPLODING) {
+            return false;
+        }
+        stateMachine.beginExplosion(enemy);
+        return enemy.getState() == EnemyState.EXPLODING;
+    }
+
+    /**
+     * 通过统一伤害入口结束指定敌人，确保正常发布 EnemyKilled 奖励事件。
+     */
+    public boolean destroyEnemy(int enemyId) {
+        EnemyEntity enemy = enemies.get(enemyId);
+        if (enemy == null || !enemy.isAlive()) {
+            return false;
+        }
+        applyDamage(enemy, enemy.getHp(), false);
+        return !enemy.isAlive();
+    }
+
+    /**
      * 获取当前存活敌人的数量。
      */
     public int getAliveEnemyCount() {

@@ -9,6 +9,10 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.IntConsumer;
 
 public final class CombatArenaStub implements GameSystem {
 
@@ -28,7 +32,20 @@ public final class CombatArenaStub implements GameSystem {
     private static final double TEST_ENEMY_Y = 512.0;
     private static final double TEST_ENEMY_RADIUS = 18.0;
 
+    private final EventBus eventBus;
     private final EnemyCombatSystem enemyCombatSystem;
+
+    private final RushExplodeBehavior rushExplodeBehavior =
+            new RushExplodeBehavior();
+
+    private final Map<Integer, Double> rushExplosionFuses =
+            new HashMap<>();
+
+    private final List<DustExplosionEffect> rushExplosionEffects =
+            new ArrayList<>();
+
+    /** 下层控制器接入后设置；当前只读 WorldView 无法直接修改玩家生命值。 */
+    private IntConsumer playerDamageHandler = ignored -> { };
 
     private final SwarmMovementBehavior swarmMovementBehavior =
             new SwarmMovementBehavior();
@@ -50,6 +67,7 @@ public final class CombatArenaStub implements GameSystem {
             EventBus eventBus,
             ConfigRepository configRepository
     ) {
+        this.eventBus = Objects.requireNonNull(eventBus, "eventBus must not be null");
         enemyCombatSystem = new EnemyCombatSystem(
                 eventBus,
                 configRepository
@@ -70,6 +88,7 @@ public final class CombatArenaStub implements GameSystem {
     }
 
     private void onEnemyKilled(GameEvent.EnemyKilled event) {
+        rushExplosionFuses.remove(event.enemyId());
         if (event.enemyDefId() != GRAY_MITE_DEF_ID) {
             return;
         }
@@ -93,10 +112,12 @@ public final class CombatArenaStub implements GameSystem {
 
         updateSwarmMovement(dt);
 
-        // 更新闪蛾飞行
+        // 更新闪蛾飞行与孢鼠冲锋/自爆。
         updateFlashMothFlight(dt);
+        updateRushExploders(dt, world);
 
         updateDustExplosions(dt);
+        updateRushExplosionEffects(dt);
     }
 
     /**
@@ -125,6 +146,116 @@ public final class CombatArenaStub implements GameSystem {
                     BEACON_Y,
                     dt
             );
+        }
+    }
+
+    /**
+     * 更新孢鼠冲锋、自爆引信和爆炸结算。
+     * 孢鼠固定以信标为冲锋目标；爆炸时分别检测信标与下层玩家。
+     */
+    private void updateRushExploders(double dt, WorldView world) {
+        if (dt == 0.0) {
+            return;
+        }
+
+        for (EnemyView view : enemyCombatSystem.snapshotEnemies()) {
+            EnemyEntity rat = enemyCombatSystem.getEnemy(view.id());
+            if (rat == null || !rat.isAlive()
+                    || rat.getEnemyDefId() != 3
+                    || !"RUSH_EXPLODE".equals(rat.getBehavior())) {
+                continue;
+            }
+
+            if (rat.getState() == EnemyState.EXPLODING) {
+                Double remaining = rushExplosionFuses.get(rat.getId());
+                if (remaining == null) {
+                    continue;
+                }
+
+                double nextRemaining = remaining - dt;
+                if (nextRemaining <= 1e-9) {
+                    rushExplosionFuses.remove(rat.getId());
+                    detonateRat(rat, world);
+                } else {
+                    rushExplosionFuses.put(rat.getId(), nextRemaining);
+                }
+                continue;
+            }
+
+            if (rat.isStunned()) {
+                continue;
+            }
+
+            RushExplodeBehavior.Movement movement =
+                    rushExplodeBehavior.moveToward(
+                            rat,
+                            BEACON_X,
+                            BEACON_Y,
+                            dt
+                    );
+
+            if (movement.shouldExplode()
+                    && enemyCombatSystem.beginExplosion(rat.getId())) {
+                rushExplosionFuses.put(
+                        rat.getId(),
+                        RushExplodeBehavior.TEMP_FUSE_SECONDS
+                );
+            }
+        }
+    }
+
+    /** 执行一次性爆炸结算，并通过 EnemyCombatSystem 正常处理孢鼠死亡。 */
+    private void detonateRat(EnemyEntity rat, WorldView world) {
+        if (rat == null || !rat.isAlive()) {
+            return;
+        }
+
+        double explosionX = rat.getX();
+        double explosionY = rat.getY();
+        int damage = rat.getDamage();
+
+        rushExplosionEffects.add(
+                new DustExplosionEffect(explosionX, explosionY)
+        );
+
+        if (rushExplodeBehavior.isWithinExplosionRadius(
+                explosionX, explosionY, BEACON_X, BEACON_Y
+        )) {
+            int remainingHp = world == null
+                    ? 0
+                    : Math.max(0, world.beaconHp() - damage);
+            eventBus.publish(new GameEvent.BeaconDamaged(damage, remainingHp));
+        }
+
+        PlayerView lower = world == null ? PlayerView.inactive() : world.lower();
+        if (lower != null && lower.active() && !lower.downed()
+                && rushExplodeBehavior.isWithinExplosionRadius(
+                        explosionX, explosionY, lower.x(), lower.y()
+                )) {
+            // PlayerView 是冻结 API 提供的只读快照；由下层控制器接入实际扣血回调。
+            playerDamageHandler.accept(damage);
+        }
+
+        enemyCombatSystem.destroyEnemy(rat.getId());
+    }
+
+    /** 由下层控制器接入玩家受伤结算，不修改冻结的 PlayerView/GameEvent API。 */
+    public void setPlayerDamageHandler(IntConsumer handler) {
+        playerDamageHandler = Objects.requireNonNull(
+                handler,
+                "player damage handler must not be null"
+        );
+    }
+
+    private void updateRushExplosionEffects(double dt) {
+        Iterator<DustExplosionEffect> iterator =
+                rushExplosionEffects.iterator();
+        while (iterator.hasNext()) {
+            DustExplosionEffect effect = iterator.next();
+            effect.update(dt);
+            if (effect.isFinished()) {
+                iterator.remove();
+            }
         }
     }
 
@@ -278,7 +409,27 @@ public final class CombatArenaStub implements GameSystem {
             }
         }
 
+        // 绘制孢鼠自爆粒子（暖橙色，与灰螨尘爆区分）。
+        for (DustExplosionEffect effect : rushExplosionEffects) {
+            for (DustExplosionEffect.Particle particle : effect.getParticles()) {
+                g.setFill(Color.color(1.0, 0.48, 0.12, particle.opacity()));
+                g.fillOval(
+                        particle.x() - particle.radius(),
+                        particle.y() - particle.radius(),
+                        particle.radius() * 2.0,
+                        particle.radius() * 2.0
+                );
+            }
+        }
+
         g.restore();
+    }
+
+    /**
+     * 供同包 WaveSpawner 使用的敌人生成入口。
+     */
+    EnemyEntity spawnEnemy(int enemyDefId, double x, double y, double radius) {
+        return enemyCombatSystem.spawnEnemy(enemyDefId, x, y, radius);
     }
 
     public List<EnemyView> snapshotEnemies() {
@@ -287,6 +438,10 @@ public final class CombatArenaStub implements GameSystem {
 
     int activeDustExplosionCount() {
         return dustExplosions.size();
+    }
+
+    int activeRushExplosionCount() {
+        return rushExplosionEffects.size();
     }
 
     public PlayerView snapshotLowerPlayer(GameMode mode) {

@@ -447,6 +447,11 @@ public final class EnemyCombatSystem implements GameSystem {
             return;
         }
 
+        // 非近战命中代表上层攻击；闪蛾被命中后落地 3 秒。
+        if (!fromMelee && enemy.getEnemyDefId() == 2 && enemy.isAirborne()) {
+            stateMachine.knockDown(enemy);
+        }
+
         // 近战攻击可以破除锈犬护盾。
         if (fromMelee && enemy.isShielded()) {
             stateMachine.breakArmor(enemy);

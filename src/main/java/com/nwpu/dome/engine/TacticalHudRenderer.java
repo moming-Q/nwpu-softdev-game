@@ -357,11 +357,11 @@ public final class TacticalHudRenderer {
         g.setFont(FONT_CAPSULE_BODY);
         drawOutlinedText(g, hp + "/" + maxHp, 576.0, 29.0, hpColor, 2.4);
 
-        // 信标 10s 自动恢复防流弹蓝盾微标
+        // 信标 10s 自动恢复防流弹蓝盾微标（左移 6px 避免紧贴血量数字）
         if (beaconShieldReady) {
-            drawPillTag(g, 488.0, 15.0, 36.0, 15.0, BADGE_PILL_BG, ACCENT_TEAL, "盾✓", FONT_MICRO, ACCENT_TEAL);
+            drawPillTag(g, 482.0, 15.0, 36.0, 15.0, BADGE_PILL_BG, ACCENT_TEAL, "盾✓", FONT_MICRO, ACCENT_TEAL);
         } else if (beaconShieldCooldown > 0.05) {
-            drawPillTag(g, 488.0, 15.0, 38.0, 15.0, BADGE_PILL_BG, TEXT_MUTED,
+            drawPillTag(g, 482.0, 15.0, 38.0, 15.0, BADGE_PILL_BG, TEXT_MUTED,
                     formatOneDecimal(beaconShieldCooldown, "", "s"), FONT_MICRO, CAPSULE_RIM_SUBTLE);
         }
 
@@ -1027,7 +1027,7 @@ public final class TacticalHudRenderer {
         String ashDesc;
         if (ash >= 100) {
             ashLabel = "灰纹 100 · 暴走过载";
-            ashDesc = "快用抑制剂 [E] 或白垩牌降温";
+            ashDesc = "快用抑制剂 [X] 或白垩牌降温";
         } else if (ash >= ashCriticalThreshold) {
             ashLabel = "灰纹 " + ash + " · 临界态";
             ashDesc = "高收益高风险 · 警惕暴走";
@@ -1036,7 +1036,7 @@ public final class TacticalHudRenderer {
             ashDesc = "苔庭牌增幅 · 听兽预警激活";
         } else {
             ashLabel = "灰纹 " + ash + " · 稳定态";
-            ashDesc = "拖牌施放 · 叠放同名合成";
+            ashDesc = "左键放牌 · 右键附魔 · [F]合成";
         }
 
         double pulse = 0.55 + 0.45 * Math.sin(elapsedSeconds * 5.0);
@@ -1206,7 +1206,7 @@ public final class TacticalHudRenderer {
             drawPillTag(g, x, py, 146.0, ph, BADGE_PILL_BG, ACCENT_GOLD,
                     form + " " + formatOneDecimal(status.enchantRemaining(), "", "s"), FONT_MICRO, ACCENT_GOLD);
         } else {
-            drawPillTag(g, x, py, 146.0, ph, BADGE_PILL_BG, TEXT_DIM, "拖牌附魔可变形武器", FONT_MICRO, CAPSULE_RIM_SUBTLE);
+            drawPillTag(g, x, py, 146.0, ph, BADGE_PILL_BG, TEXT_DIM, "右键附魔变形武器", FONT_MICRO, CAPSULE_RIM_SUBTLE);
         }
         x += 152.0;
 
@@ -1589,20 +1589,20 @@ public final class TacticalHudRenderer {
             }
             double cx = CARD_START_X + slot * (CARD_WIDTH + CARD_GAP) - 4.0;
             double cw = CARD_WIDTH + 8.0;
-            double ch = 128.0;
-            double cy = CARD_Y - ch - 18.0;
+            double ch = 116.0;
+            double cy = 394.0;
             Color accent = elementColor(c.element());
             drawCapsule(g, cx, cy, cw, ch, GHOST_CARD_BG, slot == selectedSlot ? ACCENT_GOLD : accent,
                     slot == selectedSlot ? 2.2 : 1.3, 1.0);
             g.setTextAlign(TextAlignment.LEFT);
             g.setFont(FONT_MICRO);
             g.setFill(accent);
-            g.fillText("L" + c.level() + " #" + (slot + 1), cx + 8.0, cy + 16.0);
+            g.fillText("L" + c.level() + " #" + (slot + 1), cx + 8.0, cy + 15.0);
             g.setFill(TEXT_MAIN);
             String[] lines = wrapCardNameLines(c.name());
-            g.fillText(lines[0], cx + 8.0, cy + 34.0);
+            g.fillText(lines[0], cx + 8.0, cy + 31.0);
             if (lines.length > 1) {
-                g.fillText(lines[1], cx + 8.0, cy + 48.0);
+                g.fillText(lines[1], cx + 8.0, cy + 44.0);
             }
             g.setFill(TEXT_SOFT);
             String eff = switch (c.element()) {
@@ -1611,7 +1611,7 @@ public final class TacticalHudRenderer {
                 case SONIC_STUN -> "眩晕消弹";
                 case GALE_KNOCKBACK -> "击退反圆弹";
             };
-            g.fillText("效果:" + eff, cx + 8.0, cy + 68.0);
+            g.fillText("效果:" + eff, cx + 8.0, cy + 61.0);
             String morph = switch (c.element()) {
                 case PURIFY_HEAT -> "烈焰宽刃";
                 case SPORE_SLOW -> "菌丝吸血";
@@ -1619,9 +1619,9 @@ public final class TacticalHudRenderer {
                 case GALE_KNOCKBACK -> "旋风突刺";
             };
             g.setFill(ACCENT_GOLD);
-            g.fillText("附魔:" + morph, cx + 8.0, cy + 86.0);
+            g.fillText("附魔:" + morph, cx + 8.0, cy + 78.0);
             g.setFill(TEXT_MUTED);
-            g.fillText(c.awaitingBranchChoice() ? "待选分支!" : "右键直接附魔", cx + 8.0, cy + 108.0);
+            g.fillText(c.awaitingBranchChoice() ? "待选分支!" : "右键直接附魔", cx + 8.0, cy + 100.0);
         }
         g.restore();
     }

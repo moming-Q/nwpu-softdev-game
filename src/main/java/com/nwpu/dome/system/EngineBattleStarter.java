@@ -173,7 +173,7 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
                     ? new RuleBasedAiCommandSource(configRepository, true, false)
                     : null;
             CommandSource effectiveInput = (w, tick) -> {
-                if (activeBattleView != null && activeBattleView.getSession().isTacticalPaused()) {
+                if (activeBattleView != null && activeBattleView.getSession().isAnyTacticalFreezeActive()) {
                     return playerInput.pollTacticalPauseCommands();
                 }
                 List<Command> pCmds = playerInput.poll(w, tick);
@@ -232,7 +232,7 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
         this.boundStage = stage;
         final LocalInputCommandSource inputRefForFocus = localInput;
         this.iconifiedListener = (obs, oldVal, minimized) -> view.getLoop().setPaused(
-                minimized || session.isUserPaused() || session.isTacticalPaused());
+                minimized || session.isUserPaused() || session.isAnyTacticalFreezeActive());
         stage.iconifiedProperty().addListener(iconifiedListener);
         this.focusedListener = (obs, oldVal, focused) -> {
             if (!focused) {
@@ -295,6 +295,8 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
                                 Consumer<BattleOutcome> onFinished) {
         scene.addEventFilter(KeyEvent.KEY_PRESSED, e -> {
             KeyCode code = e.getCode();
+            boolean isGuideKey = code == KeyCode.H
+                    || (code == KeyCode.UNDEFINED && "h".equalsIgnoreCase(e.getText()));
             if (code == KeyCode.TAB || code == KeyCode.SPACE) {
                 // 吞掉 TAB 与 SPACE，防止 JavaFX 焦点漂移到按钮
                 e.consume();
@@ -306,8 +308,12 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
                     view.requestCanvasFocus();
                     return;
                 }
-                if (code == KeyCode.H) {
+                if (isGuideKey) {
+                    e.consume();
                     storyOverlay.dismiss();
+                    if (localInput != null) {
+                        localInput.releaseHeldKeys();
+                    }
                     view.toggleGuideOverlay();
                     return;
                 }
@@ -324,11 +330,16 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
                     case DIGIT2 -> view.getGuideOverlay().setActiveTab(1);
                     case DIGIT3 -> view.getGuideOverlay().setActiveTab(2);
                     case H, ESCAPE, SPACE, ENTER -> {
+                        e.consume();
                         view.getGuideOverlay().dismiss();
                         view.requestCanvasFocus();
                     }
                     default -> {
-                        // 指南打开期间忽略战斗键
+                        if (isGuideKey) {
+                            e.consume();
+                            view.getGuideOverlay().dismiss();
+                            view.requestCanvasFocus();
+                        }
                     }
                 }
                 return;
@@ -338,8 +349,13 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
                 return;
             }
 
-            if (code == KeyCode.H) {
+            if (isGuideKey) {
+                e.consume();
+                if (localInput != null) {
+                    localInput.releaseHeldKeys();
+                }
                 view.toggleGuideOverlay();
+                view.requestCanvasFocus();
                 return;
             }
 

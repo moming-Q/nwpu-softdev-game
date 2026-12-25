@@ -420,4 +420,46 @@ class V03FinalPolishTest {
         assertEquals(recordedHash, replaySession.computeDeterministicHash(),
                 "指挥官模式 600 tick 确定性回放哈希必须 100% 一致");
     }
+
+    @Test
+    void v031ModalChoiceFreezePausesWorldAtZeroSpeedAndFlushesSelectBranch() {
+        ConfigRepository config = new InMemoryConfigRepository();
+        SimpleEventBus bus = new SimpleEventBus();
+        UpperStrategySystem strategy = new UpperStrategySystem(bus, config, 808L, 1);
+        strategy.setAutoSortEnabled(true);
+        strategy.setEnhancedPacingEnabled(true);
+
+        BattleWorld world = new BattleWorld(config, bus, 1, GameMode.UPPER_ONLY);
+        world.bindHandCards(strategy::snapshotHandCards);
+        world.bindBlueDust(strategy::blueDust);
+
+        LocalInputCommandSource input = new LocalInputCommandSource();
+        ReplayRecorder recorder = new ReplayRecorder((w, tick) -> input.pollTacticalPauseCommands(),
+                1, 808L, GameMode.UPPER_ONLY);
+        BattleSession session = new BattleSession(1, 808L, GameMode.UPPER_ONLY, false,
+                config, bus, world, List.of(strategy), recorder);
+
+        session.stepOnce();
+        long tickBeforeModal = world.tick();
+        session.setModalChoicePaused(true);
+        assertTrue(session.isModalChoicePaused());
+        assertTrue(session.isAnyTacticalFreezeActive());
+        assertTrue(session.getLoop().isPaused());
+
+        // 弹窗 0.0x 冻结期间，无论经过多少帧，逻辑 tick 与世界时间都不再前进
+        assertEquals(0, session.advance(0.25));
+        assertEquals(tickBeforeModal, world.tick());
+
+        // 冻结期间允许即时执行上层抽卡/合成/选分支策略指令，且不推进物理 tick
+        input.enqueue(new Command.DrawCard());
+        assertEquals(1, session.flushTacticalPauseCommands());
+        assertEquals(tickBeforeModal, world.tick());
+        assertEquals(1, strategy.handSize());
+
+        // 弹窗关闭后恢复运行
+        session.setModalChoicePaused(false);
+        assertFalse(session.isAnyTacticalFreezeActive());
+        assertFalse(session.getLoop().isPaused());
+        assertTrue(session.advance(FixedStepLoop.FIXED_DT) >= 1);
+    }
 }

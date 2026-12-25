@@ -480,12 +480,16 @@ public final class BattleCanvasView extends Pane {
                 }
                 return;
             }
-            // 顶栏右上 [H] 指南徽标点击
+            // 顶栏右上 [H] 指南徽标点击（微扩 4-6px 命中容差，切换后释放按住键并保持画布焦点）
             if (e.getButton() == MouseButton.PRIMARY
                     && hitRect(lastMouseX, lastMouseY,
-                    TacticalHudRenderer.GUIDE_BTN_X, TacticalHudRenderer.GUIDE_BTN_Y,
-                    TacticalHudRenderer.GUIDE_BTN_W, TacticalHudRenderer.GUIDE_BTN_H)) {
+                    TacticalHudRenderer.GUIDE_BTN_X - 4.0, TacticalHudRenderer.GUIDE_BTN_Y - 6.0,
+                    TacticalHudRenderer.GUIDE_BTN_W + 8.0, TacticalHudRenderer.GUIDE_BTN_H + 12.0)) {
+                if (localInput != null) {
+                    localInput.releaseHeldKeys();
+                }
                 guideOverlay.toggle();
+                canvas.requestFocus();
                 return;
             }
             if (session.isReplaying() || localInput == null) {
@@ -874,6 +878,7 @@ public final class BattleCanvasView extends Pane {
             return false;
         }
         session.setAugmentChoiceSlowMotion(false);
+        session.setModalChoicePaused(findPendingBranchCard(session.getWorld()) != null);
         session.getWorld().showToast("获得战地增幅：【" + chosen.title + "】" + chosen.description, 2.4);
         if (audioEngine != null) {
             audioEngine.playSfx(AssetKeys.SFX_CARD_MERGE);
@@ -971,15 +976,22 @@ public final class BattleCanvasView extends Pane {
                         activeBannerElapsed = 0.0;
                     }
                 }
-                if (session.isTacticalPaused() && !overlayBlocking && !session.isReplaying()) {
+                if (!overlayBlocking && !session.isReplaying()) {
+                    boolean modalChoiceOpen = hasPendingWaveAugment()
+                            || findPendingBranchCard(session.getWorld()) != null;
+                    session.setModalChoicePaused(modalChoiceOpen);
+                    if (modalChoiceOpen) {
+                        session.setBranchChoiceSlowMotion(false);
+                        session.setAugmentChoiceSlowMotion(false);
+                    }
+                }
+                if (session.isAnyTacticalFreezeActive() && !overlayBlocking && !session.isReplaying()) {
                     session.flushTacticalPauseCommands();
                     if (combatSystem != null) {
                         combatSystem.drainVisualCues(juiceManager);
                     }
                     juiceManager.update(clampedDt);
                 } else if (!session.getLoop().isPaused() && !overlayBlocking) {
-                    session.syncBranchChoiceSlowMotion();
-                    session.setAugmentChoiceSlowMotion(hasPendingWaveAugment());
                     cutInOverlay.update(clampedDt);
                     juiceManager.update(clampedDt);
                     juiceManager.updateHandHover(findHandSlotAt(lastMouseX, lastMouseY), clampedDt);
@@ -1038,7 +1050,7 @@ public final class BattleCanvasView extends Pane {
         if (ash >= 100) {
             if (overloadVisualRemaining <= 0.0) {
                 overloadVisualRemaining = ashOverloadLockSeconds;
-                session.getWorld().showToast("灰纹暴走过载！请立即用抑制剂 [E] 或白垩牌降温", 3.0);
+                session.getWorld().showToast("灰纹暴走过载！请立即用抑制剂 [X] 或白垩牌降温", 3.0);
             }
         } else if (overloadVisualRemaining > 0.0) {
             overloadVisualRemaining = Math.max(0.0, overloadVisualRemaining - dt);
@@ -1061,6 +1073,7 @@ public final class BattleCanvasView extends Pane {
             session.setDragSlowMotion(false);
         }
         session.setTacticalPaused(false);
+        session.setModalChoicePaused(false);
         session.setTacticalSlowMotion(false);
         session.setBranchChoiceSlowMotion(false);
         session.setAugmentChoiceSlowMotion(false);
@@ -1279,7 +1292,7 @@ public final class BattleCanvasView extends Pane {
 
         g.setFont(FONT_HUD_TITLE);
         g.setFill(ACCENT_GOLD);
-        g.fillText(combatSystem.getAugmentTriggerTitle() + "  （点击或按 [1] / [2] / [3] 选取，时间已 0.15x 慢放）",
+        g.fillText(combatSystem.getAugmentTriggerTitle() + "  （点击或按 [1] / [2] / [3] 选取，时间已 0.0x 暂停）",
                 AUG_START_X, AUG_CARD_Y - 38.0);
         g.setFont(FONT_HUD_SMALL);
         g.setFill(TEXT_MUTED);
@@ -1480,7 +1493,7 @@ public final class BattleCanvasView extends Pane {
     private void renderToastBanner(GraphicsContext g, String message) {
         double w = Math.max(280, Math.min(720, message.length() * 14.0 + 48.0));
         double x = (LOGICAL_WIDTH - w) / 2.0;
-        double y = 112.0;
+        double y = session.isTacticalPaused() ? 154.0 : 112.0;
         g.setFill(TOAST_BG);
         g.fillRoundRect(x, y, w, 34, 8, 8);
         g.setStroke(ACCENT_GOLD);

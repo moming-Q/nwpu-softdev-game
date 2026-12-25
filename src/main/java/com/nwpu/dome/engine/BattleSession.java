@@ -64,6 +64,7 @@ public final class BattleSession {
     private boolean augmentChoiceSlowMotion = false;
     private boolean userPaused = false;
     private boolean tacticalPaused = false;
+    private boolean modalChoicePaused = false;
     private long dispatchedCommandCount = 0L;
 
     /**
@@ -183,10 +184,10 @@ public final class BattleSession {
         return dragSlowMotion || tacticalSlowMotion || branchChoiceSlowMotion || augmentChoiceSlowMotion;
     }
 
-    /** 设置常规 [P] 暂停状态，并与 Tab 0.0x 战术冻结暂停合并驱动 loop.paused。 */
+    /** 设置常规 [P] 暂停状态，并与 Tab / 弹窗 0.0x 冻结暂停合并驱动 loop.paused。 */
     public void setUserPaused(boolean paused) {
         this.userPaused = paused;
-        this.loop.setPaused(this.userPaused || this.tacticalPaused);
+        this.loop.setPaused(this.userPaused || this.tacticalPaused || this.modalChoicePaused);
     }
 
     public boolean isUserPaused() {
@@ -201,7 +202,7 @@ public final class BattleSession {
     /** 设置 Tab 0.0x 战术冻结暂停状态（世界零推进、零卡顿、零回放漂移）。 */
     public void setTacticalPaused(boolean paused) {
         this.tacticalPaused = paused;
-        this.loop.setPaused(this.userPaused || this.tacticalPaused);
+        this.loop.setPaused(this.userPaused || this.tacticalPaused || this.modalChoicePaused);
     }
 
     public boolean isTacticalPaused() {
@@ -213,12 +214,27 @@ public final class BattleSession {
         return this.tacticalPaused;
     }
 
+    /** 设置波间三选一词条或 3 级二选一分支弹窗引发的 0.0x 暂停（防读字时被敌怪拆信标）。 */
+    public void setModalChoicePaused(boolean paused) {
+        this.modalChoicePaused = paused;
+        this.loop.setPaused(this.userPaused || this.tacticalPaused || this.modalChoicePaused);
+    }
+
+    public boolean isModalChoicePaused() {
+        return modalChoicePaused;
+    }
+
+    /** 是否处于任意 0.0x 战术冻结状态（Tab 冻结或弹窗选择冻结）。 */
+    public boolean isAnyTacticalFreezeActive() {
+        return tacticalPaused || modalChoicePaused;
+    }
+
     /**
-     * 在 Tab 0.0x 战术冻结暂停期间即时消费上层策略指令（合成 / 选分支 / 抽卡 / 抑制剂），
+     * 在 Tab / 弹窗 0.0x 冻结暂停期间即时消费上层策略指令（合成 / 选分支 / 抽卡 / 抑制剂），
      * 不推进物理时间或逻辑 tick；通过当前 tick 的 {@link CommandSource#poll} 写入回放日志确保零漂移。
      */
     public int flushTacticalPauseCommands() {
-        if (!tacticalPaused || replaying) {
+        if (!isAnyTacticalFreezeActive() || replaying) {
             return 0;
         }
         long currentTick = loop.getTickCount();

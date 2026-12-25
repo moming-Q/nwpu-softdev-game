@@ -232,7 +232,7 @@ public final class ArenaHazardZone {
         g.setTextAlign(TextAlignment.CENTER);
         g.setFont(FONT_LABEL);
         g.setFill(LABEL_MUTED);
-        g.fillText("上升气流区 · 起跳滞空对空", (UPDRAFT_MIN_X + UPDRAFT_MAX_X) * 0.5, 545.0);
+        g.fillText("上升气流区 · 起跳滞空对空", (UPDRAFT_MIN_X + UPDRAFT_MAX_X) * 0.5, 286.0);
     }
 
     private void renderGlassZone(GraphicsContext g, PlayerView lower) {
@@ -261,7 +261,7 @@ public final class ArenaHazardZone {
         g.setTextAlign(TextAlignment.CENTER);
         g.setFont(FONT_LABEL);
         g.setFill(LABEL_MUTED);
-        g.fillText("玻璃化滑面 · 冲刺滑行 +35%", (GLASS_MIN_X + GLASS_MAX_X) * 0.5, 545.0);
+        g.fillText("玻璃化滑面 · 冲刺滑行 +35%", (GLASS_MIN_X + GLASS_MAX_X) * 0.5, 472.0);
     }
 
     private void renderSandtideWarning(GraphicsContext g, double elapsedSeconds) {

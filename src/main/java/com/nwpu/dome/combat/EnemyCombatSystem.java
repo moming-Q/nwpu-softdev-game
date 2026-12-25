@@ -11,6 +11,7 @@ import com.nwpu.dome.api.WorldView;
 import com.nwpu.dome.engine.SpatialHashGrid;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -36,6 +37,40 @@ import java.util.Objects;
  */
 public final class EnemyCombatSystem implements GameSystem {
 
+    /**
+     * 包内扩展钩子接口：仅在 {@link CombatArenaSystem} 装配时启用。
+     * 未设置时 {@link EnemyCombatSystem} 保持 100% 原始逻辑，确保既有单测零影响。
+     */
+    interface CombatHooks {
+        record DamageDecision(int hpDamage, boolean breakStrike, boolean breakStrikeAlreadyPublished) {
+        }
+
+        default void onBeforeStatus(EnemyEntity enemy, Element element, double seconds) {
+        }
+
+        default boolean overridesDefaultStatus(EnemyEntity enemy, Element element) {
+            return false;
+        }
+
+        default DamageDecision resolveDamage(EnemyEntity enemy, int baseAmount, Element element, boolean fromMelee) {
+            return null;
+        }
+
+        default void onAfterDamage(EnemyEntity enemy, int actualDamage, Element element, boolean fromMelee) {
+        }
+
+        default void onEnemyDied(EnemyEntity enemy, boolean byMelee) {
+        }
+
+        default int getShieldHp(EnemyEntity enemy) {
+            return 0;
+        }
+
+        default int getBossPhase(EnemyEntity enemy) {
+            return 0;
+        }
+    }
+
     /** 默认空间网格单元边长。 */
     private static final double DEFAULT_CELL_SIZE = 128.0;
 
@@ -55,6 +90,8 @@ public final class EnemyCombatSystem implements GameSystem {
     /** 范围查询使用的复用列表。 */
     private final List<EnemyEntity> queryBuffer =
             new ArrayList<>();
+
+    private CombatHooks combatHooks;
 
     private int nextEnemyId = 1;
 
@@ -162,6 +199,75 @@ public final class EnemyCombatSystem implements GameSystem {
                 GameEvent.AreaEffectRequest.class,
                 this::handleAreaEffectRequest
         );
+    }
+
+    /**
+     * 挂载包内战斗扩展钩子（传 null 恢复默认行为）。
+     */
+    void setCombatHooks(CombatHooks hooks) {
+        this.combatHooks = hooks;
+    }
+
+    /**
+     * 对外提供显式空间哈希重建入口，供总控在批量移动实体后同步索引。
+     */
+    void refreshSpatialIndex() {
+        rebuildSpatialIndex();
+    }
+
+    /**
+     * 按实体 ID 升序返回全部存活敌人列表，保证确定性遍历顺序。
+     */
+    List<EnemyEntity> getAliveEnemiesSorted() {
+        List<EnemyEntity> alive = new ArrayList<>();
+        for (EnemyEntity enemy : enemies.values()) {
+            if (enemy.isAlive()) {
+                alive.add(enemy);
+            }
+        }
+        alive.sort(Comparator.comparingInt(EnemyEntity::getId));
+        return alive;
+    }
+
+    /**
+     * 直接结算破防/打断等附加伤害（不重复套用护盾减伤或破绽倍率），确保击杀正常走死亡与奖励事件管线。
+     */
+    int applyDirectBonusDamage(int enemyId, int amount, Element element, boolean fromMelee) {
+        if (amount <= 0) {
+            return 0;
+        }
+        EnemyEntity enemy = enemies.get(enemyId);
+        if (enemy == null || !enemy.isAlive()) {
+            return 0;
+        }
+        double deathX = enemy.getX();
+        double deathY = enemy.getY();
+        int actualDamage = enemy.takeDamage(amount);
+        if (actualDamage <= 0) {
+            return 0;
+        }
+        if (combatHooks != null) {
+            combatHooks.onAfterDamage(enemy, actualDamage, element, fromMelee);
+        }
+        if (!enemy.isAlive()) {
+            stateMachine.remove(enemy);
+            if (combatHooks != null) {
+                combatHooks.onEnemyDied(enemy, fromMelee);
+            }
+            eventBus.publish(
+                    new GameEvent.EnemyKilled(
+                            enemy.getId(),
+                            enemy.getEnemyDefId(),
+                            deathX,
+                            deathY,
+                            enemy.getBlueDustReward(),
+                            enemy.getScoreReward(),
+                            fromMelee
+                    )
+            );
+            rebuildSpatialIndex();
+        }
+        return actualDamage;
     }
 
     /**
@@ -337,10 +443,12 @@ public final class EnemyCombatSystem implements GameSystem {
             );
         }
 
-        Objects.requireNonNull(
-                request.element(),
-                "damage element must not be null"
-        );
+        if (combatHooks == null && !request.fromMelee()) {
+            Objects.requireNonNull(
+                    request.element(),
+                    "damage element must not be null"
+            );
+        }
 
         EnemyEntity enemy = enemies.get(
                 request.targetEnemyId()
@@ -353,6 +461,7 @@ public final class EnemyCombatSystem implements GameSystem {
         applyDamage(
                 enemy,
                 request.baseAmount(),
+                request.element(),
                 request.fromMelee()
         );
     }
@@ -400,11 +509,12 @@ public final class EnemyCombatSystem implements GameSystem {
 
         validateDuration(seconds);
 
-        List<EnemyEntity> targets = queryEnemies(
+        List<EnemyEntity> targets = new ArrayList<>(queryEnemies(
                 request.centerX(),
                 request.centerY(),
                 request.radius()
-        );
+        ));
+        targets.sort(Comparator.comparingInt(EnemyEntity::getId));
 
         for (EnemyEntity enemy : targets) {
 
@@ -419,6 +529,7 @@ public final class EnemyCombatSystem implements GameSystem {
             applyDamage(
                     enemy,
                     request.baseAmount(),
+                    element,
                     false
             );
         }
@@ -434,6 +545,13 @@ public final class EnemyCombatSystem implements GameSystem {
     ) {
         if (!enemy.isAlive()) {
             return;
+        }
+
+        if (combatHooks != null) {
+            combatHooks.onBeforeStatus(enemy, element, seconds);
+            if (combatHooks.overridesDefaultStatus(enemy, element)) {
+                return;
+            }
         }
 
         switch (element) {
@@ -470,6 +588,15 @@ public final class EnemyCombatSystem implements GameSystem {
             int baseAmount,
             boolean fromMelee
     ) {
+        applyDamage(enemy, baseAmount, null, fromMelee);
+    }
+
+    private void applyDamage(
+            EnemyEntity enemy,
+            int baseAmount,
+            Element element,
+            boolean fromMelee
+    ) {
         if (!enemy.isAlive() || baseAmount == 0) {
             return;
         }
@@ -477,6 +604,51 @@ public final class EnemyCombatSystem implements GameSystem {
         // 非近战命中代表上层攻击；闪蛾被命中后落地 3 秒。
         if (!fromMelee && enemy.getEnemyDefId() == 2 && enemy.isAirborne()) {
             stateMachine.knockDown(enemy);
+        }
+
+        if (combatHooks != null) {
+            CombatHooks.DamageDecision decision =
+                    combatHooks.resolveDamage(enemy, baseAmount, element, fromMelee);
+            int hpDamage = decision != null ? Math.max(0, decision.hpDamage()) : baseAmount;
+            boolean breakStrike = decision != null && decision.breakStrike();
+            boolean breakAlreadyPublished = decision != null && decision.breakStrikeAlreadyPublished();
+
+            double deathX = enemy.getX();
+            double deathY = enemy.getY();
+            int actualDamage = hpDamage > 0 ? enemy.takeDamage(hpDamage) : 0;
+
+            if (breakStrike && !breakAlreadyPublished && actualDamage > 0) {
+                eventBus.publish(
+                        new GameEvent.BreakStrikeTriggered(
+                                enemy.getId(),
+                                deathX,
+                                deathY,
+                                actualDamage
+                        )
+                );
+            }
+
+            if (actualDamage > 0) {
+                combatHooks.onAfterDamage(enemy, actualDamage, element, fromMelee);
+            }
+
+            if (!enemy.isAlive()) {
+                stateMachine.remove(enemy);
+                combatHooks.onEnemyDied(enemy, fromMelee);
+                eventBus.publish(
+                        new GameEvent.EnemyKilled(
+                                enemy.getId(),
+                                enemy.getEnemyDefId(),
+                                deathX,
+                                deathY,
+                                enemy.getBlueDustReward(),
+                                enemy.getScoreReward(),
+                                fromMelee
+                        )
+                );
+                rebuildSpatialIndex();
+            }
+            return;
         }
 
         // 近战攻击可以破除锈犬护盾。
@@ -672,14 +844,12 @@ public final class EnemyCombatSystem implements GameSystem {
      * 因此暂时使用 0，不在此处伪造运行时数据。
      */
     public List<EnemyView> snapshotEnemies() {
+        List<EnemyEntity> sorted = getAliveEnemiesSorted();
+        List<EnemyView> snapshots = new ArrayList<>(sorted.size());
 
-        List<EnemyView> snapshots = new ArrayList<>();
-
-        for (EnemyEntity enemy : enemies.values()) {
-
-            if (!enemy.isAlive()) {
-                continue;
-            }
+        for (EnemyEntity enemy : sorted) {
+            int shieldHp = combatHooks != null ? combatHooks.getShieldHp(enemy) : 0;
+            int bossPhase = combatHooks != null ? combatHooks.getBossPhase(enemy) : 0;
 
             snapshots.add(
                     new EnemyView(
@@ -696,11 +866,11 @@ public final class EnemyCombatSystem implements GameSystem {
                             enemy.getMaxHp(),
                             enemy.isAirborne(),
                             enemy.isShielded(),
-                            0,
+                            shieldHp,
                             enemy.isStunned(),
                             enemy.isSlowed(),
                             enemy.isBoss(),
-                            0
+                            bossPhase
                     )
             );
         }

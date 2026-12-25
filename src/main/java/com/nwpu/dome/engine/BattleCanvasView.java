@@ -75,41 +75,25 @@ public final class BattleCanvasView extends Pane {
     private static final double ULT_BTN_W = 290.0;
     private static final double ULT_BTN_H = 68.0;
 
-    // 右下 Boss 固定声波与灰纹态势卡坐标
+    // 右下 Boss 固定声波按钮坐标
     private static final double SONIC_BTN_X = 968.0;
     private static final double SONIC_BTN_Y = 556.0;
     private static final double SONIC_BTN_W = 288.0;
     private static final double SONIC_BTN_H = 72.0;
 
-    private static final double ASH_CARD_X = 968.0;
-    private static final double ASH_CARD_Y = 636.0;
-    private static final double ASH_CARD_W = 288.0;
-    private static final double ASH_CARD_H = 68.0;
-
     // 预缓存全部颜色与字体常量（零每帧分配）
-    private static final Color TOP_BAR_BG = Color.rgb(10, 16, 22, 0.78);
-    private static final Color TOP_BAR_BORDER = Color.rgb(94, 234, 212, 0.30);
     private static final Color PANEL_BG = Color.rgb(12, 20, 28, 0.90);
     private static final Color PANEL_BG_HOVER = Color.rgb(24, 38, 52, 0.95);
-    private static final Color PANEL_BG_DISABLED = Color.rgb(16, 22, 28, 0.72);
     private static final Color MODAL_BG = Color.rgb(9, 16, 22, 0.97);
     private static final Color TEXT_MAIN = Color.web("#EDF2F4");
     private static final Color TEXT_MUTED = Color.web("#9BB0C1");
-    private static final Color TEXT_DIM = Color.rgb(155, 176, 193, 0.55);
     private static final Color ACCENT_PURIFY = Color.web("#f2a65a");
     private static final Color ACCENT_SYMBIOSIS = Color.web("#5eead4");
-    private static final Color ACCENT_SONIC = Color.web("#7dd3fc");
     private static final Color ACCENT_HP = Color.web("#2ee59d");
     private static final Color ACCENT_DANGER = Color.web("#ef6461");
     private static final Color ACCENT_GOLD = Color.web("#ffd166");
-    private static final Color ASH_BAR_TRACK = Color.rgb(255, 255, 255, 0.14);
-    private static final Color SLOW_MO_FRAME = Color.rgb(94, 234, 212, 0.55);
     private static final Color AIM_RING_FILL = Color.rgb(94, 234, 212, 0.16);
     private static final Color AIM_RING_STROKE = Color.rgb(94, 234, 212, 0.85);
-    private static final Color HEAT_FILL = Color.rgb(242, 166, 90, 0.16);
-    private static final Color SPORE_FILL = Color.rgb(94, 234, 212, 0.16);
-    private static final Color SONIC_FILL = Color.rgb(125, 211, 252, 0.16);
-    private static final Color GALE_FILL = Color.rgb(255, 209, 102, 0.16);
     private static final Color MERGE_OK_FILL = Color.rgb(255, 209, 102, 0.24);
     private static final Color MERGE_BAD_FILL = Color.rgb(239, 100, 97, 0.22);
     private static final Color TOAST_BG = Color.rgb(12, 20, 28, 0.88);
@@ -118,15 +102,11 @@ public final class BattleCanvasView extends Pane {
     private static final Color WARN_AMBER_BORDER = Color.rgb(245, 158, 11, 0.72);
     private static final Color WARN_RED_BORDER = Color.rgb(239, 68, 68, 0.88);
     private static final Color WARN_RED_FILL = Color.rgb(127, 29, 29, 0.26);
-    private static final Color DRAG_CARD_GHOST = Color.rgb(15, 25, 36, 0.86);
-    private static final Color COOLDOWN_MASK = Color.rgb(6, 10, 14, 0.58);
-    private static final Color BORDER_SUBTLE = Color.rgb(155, 176, 193, 0.30);
 
     private static final Font FONT_HUD_TITLE = Font.font("Microsoft YaHei UI", FontWeight.BOLD, 14);
     private static final Font FONT_HUD_BODY = Font.font("Microsoft YaHei UI", 13);
     private static final Font FONT_HUD_SMALL = Font.font("Microsoft YaHei UI", 11);
     private static final Font FONT_BTN_TITLE = Font.font("Microsoft YaHei UI", FontWeight.BOLD, 14);
-    private static final Font FONT_BADGE = Font.font("Consolas", FontWeight.BOLD, 12);
 
     private final Canvas canvas = new Canvas(LOGICAL_WIDTH, LOGICAL_HEIGHT);
     private final PerformanceHud hud = new PerformanceHud();
@@ -143,6 +123,7 @@ public final class BattleCanvasView extends Pane {
     private final AudioEngine audioEngine;
     private final P5CutInOverlay cutInOverlay;
     private final GameJuiceManager juiceManager;
+    private final TacticalHudRenderer tacticalHudRenderer;
 
     private final int ashResonanceThreshold;
     private final int ashCriticalThreshold;
@@ -236,6 +217,13 @@ public final class BattleCanvasView extends Pane {
         this.ashOverloadLockSeconds = parseDoubleCfg(cfg, "ash_mark.overload_lock_seconds", 5.0);
         this.ultimatePointsRequired = Math.max(1, parseIntCfg(cfg, "ultimate.points_required", 5));
         this.ultimateDustCost = Math.max(0, parseIntCfg(cfg, "ultimate.dust_cost", 30));
+        this.tacticalHudRenderer = new TacticalHudRenderer(
+                this.assetManager,
+                this.ashResonanceThreshold,
+                this.ashCriticalThreshold,
+                this.ultimatePointsRequired,
+                this.ultimateDustCost
+        );
 
         this.recordingMode = !session.isReplaying()
                 && session.getCommandSource() instanceof com.nwpu.dome.replay.ReplayRecorder;
@@ -659,18 +647,27 @@ public final class BattleCanvasView extends Pane {
             spriteRenderer.renderEnemy(g, enemy, flash, sx, sy, elapsedSeconds);
         }
 
-        // Layer 2: 各业务子系统叠加层（M3 靶场特效 -> M2 底部手牌托盘）
+        // Layer 2: 各业务子系统叠加层（跳过旧版 UpperStrategySystem 黑盒手牌框，改由商业级金属手牌托盘绘制，零双层重影）
         for (GameSystem system : session.getSystems()) {
+            if (system instanceof UpperStrategySystem) {
+                continue;
+            }
             system.render(g, world);
         }
+        tacticalHudRenderer.renderHandTray(
+                g, world, juiceManager,
+                leftDraggingCard ? draggingSlotIndex : -1,
+                session.isReplaying(),
+                elapsedSeconds
+        );
 
         // Layer 2.5: 世界空间 Game Juice（刀光、残影、冲击波、抛物线飘字、「破！」印章）
         juiceManager.renderWorldEffects(g);
 
-        // Layer 3: 左右战术操作按钮、悬停发光框、左键拖牌贝塞尔弧线/合成高亮、可点击 3 级分支弹窗
-        renderLeftActionDock(g, world);
-        renderRightStatusDock(g, world);
-        renderHandHoverAccent(g, world);
+        // Layer 3: 左右磨砂岩青战术操作坞、左键拖牌贝塞尔弧线/合成高亮、可点击 3 级分支弹窗
+        tacticalHudRenderer.renderLeftActionDock(g, world, session.isReplaying(), lastMouseX, lastMouseY, elapsedSeconds);
+        tacticalHudRenderer.renderRightStatusDock(g, world, fixedSonicSkill, session.getLevelId(),
+                session.isReplaying(), lastMouseX, lastMouseY, elapsedSeconds);
         if (leftDraggingCard && draggingCardView != null) {
             renderLeftCardDragFeedback(g, world, draggingCardView, lastMouseX, lastMouseY);
         } else if (rightDragging) {
@@ -689,12 +686,15 @@ public final class BattleCanvasView extends Pane {
         // Layer 4.5: 屏幕空间磁吸贝塞尔蓝尘光球（不受相机震屏影响）
         juiceManager.renderScreenEffects(g);
 
-        // Layer 5: 灰纹 40/80/100 屏幕边缘警示、慢放框、顶栏、回放条、Toast 与暂停标
+        // Layer 5: 灰纹 40/80/100 屏幕边缘警示、慢放暗角、悬浮顶栏胶囊、回放条、Toast 与暂停标
         renderAshEdgeWarning(g, world.ashMark());
-        renderTopStatusBar(g, world);
         if (session.isDragSlowMotion()) {
-            renderSlowMotionOverlay(g);
+            tacticalHudRenderer.renderSlowMotionVignette(g, session.getLoop().getTimeScale(), elapsedSeconds);
         }
+        tacticalHudRenderer.renderTopFloatingHud(
+                g, world, session.isReplaying(), hud.isVisible(),
+                juiceManager.getBlueDustHudScale(), elapsedSeconds
+        );
         if (session.isReplaying()) {
             renderReplayProgressBar(g, world);
         }
@@ -733,152 +733,6 @@ public final class BattleCanvasView extends Pane {
         if (storyOverlay != null) {
             storyOverlay.render(g);
         }
-    }
-
-    private void renderHandHoverAccent(GraphicsContext g, BattleWorld world) {
-        if (leftDraggingCard || session.isReplaying()) {
-            return;
-        }
-        for (CardView card : world.handCards()) {
-            int slot = card.slotIndex();
-            double lift = juiceManager.getHandSlotLift(slot);
-            double scale = juiceManager.getHandSlotScale(slot);
-            if (Math.abs(lift) <= 0.3 && Math.abs(scale - 1.0) <= 0.005) {
-                continue;
-            }
-            double cx = CARD_START_X + slot * (CARD_WIDTH + CARD_GAP) + CARD_WIDTH * 0.5;
-            double cy = CARD_Y + CARD_HEIGHT * 0.5 + lift;
-            double w = CARD_WIDTH * scale;
-            double h = CARD_HEIGHT * scale;
-            g.setStroke(ACCENT_SYMBIOSIS);
-            g.setLineWidth(2.2);
-            g.strokeRoundRect(cx - w * 0.5, cy - h * 0.5, w, h, 10, 10);
-            g.setLineWidth(1.0);
-        }
-    }
-
-    private void renderLeftActionDock(GraphicsContext g, BattleWorld world) {
-        int dust = world.blueDust();
-        int drawCost = world.nextDrawCost();
-        boolean handFull = world.handCards().size() >= MAX_HAND_SLOTS;
-        boolean canDraw = !handFull && dust >= drawCost && !session.isReplaying();
-
-        // 抽卡按钮
-        boolean drawHover = hitRect(lastMouseX, lastMouseY, DRAW_BTN_X, DRAW_BTN_Y, DRAW_BTN_W, DRAW_BTN_H);
-        g.setFill(canDraw ? (drawHover ? PANEL_BG_HOVER : PANEL_BG) : PANEL_BG_DISABLED);
-        g.fillRoundRect(DRAW_BTN_X, DRAW_BTN_Y, DRAW_BTN_W, DRAW_BTN_H, 10, 10);
-        g.setStroke(canDraw ? ACCENT_SONIC : BORDER_SUBTLE);
-        g.setLineWidth(canDraw && drawHover ? 2.0 : 1.2);
-        g.strokeRoundRect(DRAW_BTN_X, DRAW_BTN_Y, DRAW_BTN_W, DRAW_BTN_H, 10, 10);
-        g.setLineWidth(1.0);
-        g.setFont(FONT_BTN_TITLE);
-        g.setFill(canDraw ? TEXT_MAIN : TEXT_DIM);
-        g.fillText("抽卡 [Q]", DRAW_BTN_X + 16, DRAW_BTN_Y + 30);
-        g.setFont(FONT_HUD_SMALL);
-        g.setFill(canDraw ? ACCENT_SONIC : ACCENT_DANGER);
-        g.fillText(handFull ? "手牌已满" : ("消耗 " + drawCost + " 蓝尘"), DRAW_BTN_X + 16, DRAW_BTN_Y + 52);
-
-        // 抑制剂按钮
-        int suppCount = world.suppressorCount();
-        boolean canSupp = suppCount > 0 && !session.isReplaying();
-        boolean suppHover = hitRect(lastMouseX, lastMouseY, SUPP_BTN_X, SUPP_BTN_Y, SUPP_BTN_W, SUPP_BTN_H);
-        g.setFill(canSupp ? (suppHover ? PANEL_BG_HOVER : PANEL_BG) : PANEL_BG_DISABLED);
-        g.fillRoundRect(SUPP_BTN_X, SUPP_BTN_Y, SUPP_BTN_W, SUPP_BTN_H, 10, 10);
-        g.setStroke(canSupp ? ACCENT_SYMBIOSIS : BORDER_SUBTLE);
-        g.setLineWidth(canSupp && suppHover ? 2.0 : 1.2);
-        g.strokeRoundRect(SUPP_BTN_X, SUPP_BTN_Y, SUPP_BTN_W, SUPP_BTN_H, 10, 10);
-        g.setLineWidth(1.0);
-        g.setFont(FONT_BTN_TITLE);
-        g.setFill(canSupp ? TEXT_MAIN : TEXT_DIM);
-        g.fillText("抑制剂 [E]", SUPP_BTN_X + 16, SUPP_BTN_Y + 30);
-        g.setFont(FONT_HUD_SMALL);
-        g.setFill(canSupp ? ACCENT_SYMBIOSIS : TEXT_DIM);
-        g.fillText("剩余 " + suppCount + " · 降温", SUPP_BTN_X + 16, SUPP_BTN_Y + 52);
-
-        // 共鸣大招按钮
-        int pts = world.ultimatePoints();
-        boolean canUlt = pts >= ultimatePointsRequired && dust >= ultimateDustCost && !session.isReplaying();
-        boolean ultHover = hitRect(lastMouseX, lastMouseY, ULT_BTN_X, ULT_BTN_Y, ULT_BTN_W, ULT_BTN_H);
-        g.setFill(canUlt ? (ultHover ? PANEL_BG_HOVER : PANEL_BG) : PANEL_BG_DISABLED);
-        g.fillRoundRect(ULT_BTN_X, ULT_BTN_Y, ULT_BTN_W, ULT_BTN_H, 10, 10);
-        g.setStroke(canUlt ? ACCENT_GOLD : BORDER_SUBTLE);
-        g.setLineWidth(canUlt ? 2.2 : 1.2);
-        g.strokeRoundRect(ULT_BTN_X, ULT_BTN_Y, ULT_BTN_W, ULT_BTN_H, 10, 10);
-        g.setLineWidth(1.0);
-        g.setFont(FONT_BTN_TITLE);
-        g.setFill(canUlt ? ACCENT_GOLD : TEXT_DIM);
-        g.fillText("灰纹共鸣爆发 [R]", ULT_BTN_X + 16, ULT_BTN_Y + 28);
-        g.setFont(FONT_HUD_SMALL);
-        g.setFill(canUlt ? TEXT_MAIN : TEXT_MUTED);
-        g.fillText(String.format("共鸣点数 %d/%d · 需 %d 蓝尘", pts, ultimatePointsRequired, ultimateDustCost),
-                ULT_BTN_X + 16, ULT_BTN_Y + 50);
-    }
-
-    private void renderRightStatusDock(GraphicsContext g, BattleWorld world) {
-        // Boss 固定 12s 冷却声波打断按钮
-        boolean available = fixedSonicSkill != null && fixedSonicSkill.isAvailableForBattle(session.getLevelId(), world);
-        boolean ready = available && fixedSonicSkill.isReady();
-        boolean hover = hitRect(lastMouseX, lastMouseY, SONIC_BTN_X, SONIC_BTN_Y, SONIC_BTN_W, SONIC_BTN_H);
-
-        g.setFill(ready ? (hover ? PANEL_BG_HOVER : PANEL_BG) : PANEL_BG_DISABLED);
-        g.fillRoundRect(SONIC_BTN_X, SONIC_BTN_Y, SONIC_BTN_W, SONIC_BTN_H, 10, 10);
-        if (available && !ready) {
-            double ratio = fixedSonicSkill.getCooldownRatio();
-            g.setFill(COOLDOWN_MASK);
-            g.fillRoundRect(SONIC_BTN_X, SONIC_BTN_Y, SONIC_BTN_W * ratio, SONIC_BTN_H, 10, 10);
-        }
-        g.setStroke(ready ? ACCENT_SONIC : (available ? ACCENT_PURIFY : BORDER_SUBTLE));
-        g.setLineWidth(ready ? 2.0 : 1.2);
-        g.strokeRoundRect(SONIC_BTN_X, SONIC_BTN_Y, SONIC_BTN_W, SONIC_BTN_H, 10, 10);
-        g.setLineWidth(1.0);
-
-        g.setFont(FONT_BTN_TITLE);
-        g.setFill(ready ? ACCENT_SONIC : (available ? TEXT_MAIN : TEXT_DIM));
-        g.fillText("声波打断 [T] (12s 固定)", SONIC_BTN_X + 16, SONIC_BTN_Y + 30);
-        g.setFont(FONT_HUD_SMALL);
-        if (!available) {
-            g.setFill(TEXT_DIM);
-            g.fillText("1-3 Boss 关或按 F6 跳 Boss 解锁", SONIC_BTN_X + 16, SONIC_BTN_Y + 52);
-        } else if (ready) {
-            g.setFill(ACCENT_HP);
-            g.fillText("已就绪 · 点击或按 T 强打断蓄力", SONIC_BTN_X + 16, SONIC_BTN_Y + 52);
-        } else {
-            g.setFill(ACCENT_PURIFY);
-            g.fillText(String.format(Locale.ROOT, "冷却中 · 剩余 %.1f 秒",
-                    fixedSonicSkill.getCooldownRemaining()), SONIC_BTN_X + 16, SONIC_BTN_Y + 52);
-        }
-
-        // 灰纹四段态势卡
-        int ash = world.ashMark();
-        Color ashColor = ash >= 100 ? ACCENT_DANGER
-                : (ash >= ashCriticalThreshold ? ACCENT_PURIFY
-                : (ash >= ashResonanceThreshold ? ACCENT_SYMBIOSIS : ACCENT_HP));
-        String ashLabel;
-        String ashDesc;
-        if (ash >= 100) {
-            ashLabel = "灰纹 100 · 暴走过载";
-            ashDesc = "快用抑制剂 [E] 或白垩牌降温";
-        } else if (ash >= ashCriticalThreshold) {
-            ashLabel = "灰纹 " + ash + " · 临界态";
-            ashDesc = "高收益高风险 · 警惕暴走";
-        } else if (ash >= ashResonanceThreshold) {
-            ashLabel = "灰纹 " + ash + " · 共鸣态";
-            ashDesc = "苔庭牌增幅 · 听兽预警激活";
-        } else {
-            ashLabel = "灰纹 " + ash + " · 稳定态";
-            ashDesc = "左键拖牌施放 / 叠放同名合成";
-        }
-
-        g.setFill(PANEL_BG);
-        g.fillRoundRect(ASH_CARD_X, ASH_CARD_Y, ASH_CARD_W, ASH_CARD_H, 10, 10);
-        g.setStroke(ashColor);
-        g.strokeRoundRect(ASH_CARD_X, ASH_CARD_Y, ASH_CARD_W, ASH_CARD_H, 10, 10);
-        g.setFont(FONT_BTN_TITLE);
-        g.setFill(ashColor);
-        g.fillText(ashLabel, ASH_CARD_X + 16, ASH_CARD_Y + 28);
-        g.setFont(FONT_HUD_SMALL);
-        g.setFill(TEXT_MUTED);
-        g.fillText(ashDesc, ASH_CARD_X + 16, ASH_CARD_Y + 50);
     }
 
     private void renderLeftCardDragFeedback(GraphicsContext g,
@@ -920,16 +774,8 @@ public final class BattleCanvasView extends Pane {
             }
         }
 
-        // 跟随光标的卡牌迷你缩影
-        g.setFill(DRAG_CARD_GHOST);
-        g.fillRoundRect(mx - 42, my - 26, 84, 48, 8, 8);
-        g.setStroke(ACCENT_SYMBIOSIS);
-        g.strokeRoundRect(mx - 42, my - 26, 84, 48, 8, 8);
-        g.setFont(FONT_HUD_SMALL);
-        g.setFill(TEXT_MAIN);
-        String name = card.name();
-        String shortText = name.length() <= 5 ? name : name.substring(0, 5) + "…";
-        g.fillText("L" + card.level() + " " + shortText, mx - 35, my + 2);
+        // 跟随光标的完整卡名幽灵卡（零截断）
+        tacticalHudRenderer.renderDragGhostCard(g, card, mx, my);
     }
 
     private void renderInteractiveBranchModal(GraphicsContext g, CardView pending) {
@@ -1003,79 +849,6 @@ public final class BattleCanvasView extends Pane {
             g.strokeRect(1.5, 1.5, LOGICAL_WIDTH - 3, LOGICAL_HEIGHT - 3);
             g.setLineWidth(1.0);
         }
-    }
-
-    private void renderTopStatusBar(GraphicsContext g, BattleWorld world) {
-        g.setFill(TOP_BAR_BG);
-        g.fillRoundRect(16, 14, 1248, 46, 10, 10);
-        g.setStroke(TOP_BAR_BORDER);
-        g.strokeRoundRect(16, 14, 1248, 46, 10, 10);
-
-        g.setFont(FONT_HUD_TITLE);
-        g.setFill(TEXT_MAIN);
-        g.fillText(world.getLevelName(), 36, 36);
-
-        g.setFont(FONT_HUD_SMALL);
-        g.setFill(TEXT_MUTED);
-        String modeLabel = session.isReplaying() ? "回放 REPLAY" : world.mode().name();
-        g.fillText(String.format("波次 %d/%d  |  %s", world.currentWave(), world.totalWaves(), modeLabel), 36, 52);
-
-        double dustScale = juiceManager.getBlueDustHudScale();
-        g.save();
-        g.translate(355.0, 38.0);
-        g.scale(dustScale, dustScale);
-        g.translate(-355.0, -38.0);
-        g.setFont(FONT_HUD_BODY);
-        g.setFill(dustScale > 1.04 ? ACCENT_GOLD : ACCENT_SONIC);
-        g.fillText("蓝尘: " + world.blueDust(), 320, 42);
-        g.restore();
-
-        g.setFill(world.isBeaconInvincible() ? ACCENT_GOLD : ACCENT_HP);
-        String beaconText = world.isBeaconInvincible()
-                ? String.format("信标: %d/%d [无敌]", world.beaconHp(), world.beaconMaxHp())
-                : String.format("信标: %d/%d", world.beaconHp(), world.beaconMaxHp());
-        g.fillText(beaconText, 445, 42);
-
-        int ash = world.ashMark();
-        g.setFont(FONT_HUD_SMALL);
-        g.setFill(ash >= ashCriticalThreshold ? ACCENT_DANGER
-                : (ash >= ashResonanceThreshold ? ACCENT_SYMBIOSIS : ACCENT_PURIFY));
-        String ashTag = ash >= 100 ? "暴走" : (ash >= ashCriticalThreshold ? "临界" : (ash >= ashResonanceThreshold ? "共鸣" : "稳定"));
-        g.fillText("灰纹 " + ash + "/100 [" + ashTag + "]", 645, 32);
-
-        double barX = 645;
-        double barY = 39;
-        double barW = 240;
-        double barH = 10;
-        g.setFill(ASH_BAR_TRACK);
-        g.fillRoundRect(barX, barY, barW, barH, 5, 5);
-        g.setFill(ash >= ashCriticalThreshold ? ACCENT_DANGER
-                : (ash >= ashResonanceThreshold ? ACCENT_SYMBIOSIS : ACCENT_PURIFY));
-        g.fillRoundRect(barX, barY, barW * (clamp(ash, 0, 100) / 100.0), barH, 5, 5);
-        // 40 / 80 阈值刻度线
-        g.setStroke(TEXT_MAIN);
-        g.strokeLine(barX + barW * 0.4, barY - 1, barX + barW * 0.4, barY + barH + 1);
-        g.strokeLine(barX + barW * 0.8, barY - 1, barX + barW * 0.8, barY + barH + 1);
-
-        g.setFont(FONT_HUD_BODY);
-        g.setFill(TEXT_MAIN);
-        g.fillText("得分: " + world.getScore(), 925, 42);
-        g.setFont(FONT_HUD_SMALL);
-        g.setFill(TEXT_MUTED);
-        g.fillText("[F3]性能面板 · 左键拖牌=0.2x慢放 · [T]声波", 1020, 42);
-    }
-
-    private void renderSlowMotionOverlay(GraphicsContext g) {
-        g.setStroke(SLOW_MO_FRAME);
-        g.setLineWidth(4.0);
-        g.strokeRect(2.0, 2.0, LOGICAL_WIDTH - 4.0, LOGICAL_HEIGHT - 4.0);
-        g.setLineWidth(1.0);
-
-        g.setFill(TOP_BAR_BG);
-        g.fillRoundRect(540, 72, 200, 28, 8, 8);
-        g.setFont(FONT_BADGE);
-        g.setFill(ACCENT_SYMBIOSIS);
-        g.fillText(String.format(Locale.ROOT, "SLOW MOTION  %.1fx", session.getLoop().getTimeScale()), 566, 91);
     }
 
     private void renderAimReticle(GraphicsContext g, double x, double y) {

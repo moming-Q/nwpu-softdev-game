@@ -201,10 +201,10 @@ public final class PerformanceHud {
         // 右侧 60 帧耗时折线图
         renderFrameGraph(g, graphX, graphY, graphW, graphH);
 
-        // 底部单行热键提示条
+        // 底部双行热键与演示说明条（默认隐藏，全部调试/展示热键集中收纳于 F3 面板）
         final double barY = y + panelH + 6.0;
-        final double barW = 796.0;
-        final double barH = 24.0;
+        final double barW = 876.0;
+        final double barH = 42.0;
         g.setFill(BG_HOTKEY_BAR);
         g.fillRoundRect(x, barY, barW, barH, 6, 6);
         g.setStroke(BORDER_GRAPH);
@@ -212,8 +212,11 @@ public final class PerformanceHud {
 
         g.setFont(FONT_SMALL);
         g.setFill(TEXT_MUTED);
-        g.fillText("[F2]回放 [F3]显隐 [F4]压测档位 [F5]满蓝尘 [F6]跳Boss [F7]无敌 [F8]慢放 [F9]哈希开关 [F10]对象池 [F11]导出CSV",
+        g.fillText("[F2]回放 [F3]显隐 [F4]压测档位 [F5]满蓝尘 [F6]跳Boss [F7]无敌 [F8]慢放 [F9]哈希 [F10]对象池 [F11]导出CSV [F12]快捷结算",
                 x + 10, barY + 16);
+        g.setFill(TEXT_ACCENT);
+        g.fillText("[Q]抽卡 [E]抑制剂 [R]大招 [T]声波 · [1-6]出牌/分支 · [Space]暂停 · [左键拖牌]施放/合成(0.2x慢放)",
+                x + 10, barY + 34);
 
         g.restore();
     }

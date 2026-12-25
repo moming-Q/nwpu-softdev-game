@@ -39,6 +39,25 @@ public final class SpriteRenderer {
     // 通用预缓存颜色与字体（零每帧分配）
     private static final Color FLASH_WHITE = Color.WHITE;
     private static final Color SHADOW_COLOR = Color.rgb(4, 8, 12, 0.36);
+    private static final Color SHADOW_SOFT = Color.rgb(4, 8, 12, 0.22);
+    private static final Color DUST_PUFF_OUTER = Color.rgb(184, 174, 160, 0.32);
+    private static final Color DUST_PUFF_CORE = Color.rgb(220, 212, 198, 0.44);
+
+    // 水平精灵表资源键与帧数常量（三级降级：精灵表 -> 单图 -> 分层矢量剪影）
+    private static final String SHEET_VANGUARD_ATTACK = "sprites/pioneer_vanguard_attack_sheet.png";
+    private static final int SHEET_VANGUARD_ATTACK_FRAMES = 3;
+    private static final String SHEET_VANGUARD_RUN = "sprites/pioneer_vanguard_run_sheet.png";
+    private static final int SHEET_VANGUARD_RUN_FRAMES = 4;
+    private static final String SHEET_ENEMY_ASH_MITE = "sprites/enemy_ash_mite_sheet.png";
+    private static final String SHEET_ENEMY_FLASH_MOTH = "sprites/enemy_flash_moth_sheet.png";
+    private static final String SHEET_ENEMY_SPORE_RAT = "sprites/enemy_spore_rat_sheet.png";
+    private static final String SHEET_ENEMY_RUST_HOUND = "sprites/enemy_rust_hound_sheet.png";
+    private static final String SHEET_BOSS_TIDE_THROAT = "sprites/boss_tide_throat_3frame_sheet.png";
+    private static final int ENEMY_SHEET_FRAMES = 3;
+
+    private static final double VANGUARD_SHEET_FPS = 8.5;
+    private static final double ENEMY_SHEET_FPS = 7.5;
+    private static final double BOSS_SHEET_FPS = 4.5;
 
     private static final Color BAR_BG = Color.rgb(10, 15, 22, 0.80);
     private static final Color BAR_BORDER = Color.rgb(210, 228, 236, 0.28);
@@ -204,15 +223,46 @@ public final class SpriteRenderer {
     }
 
     /**
+     * 将数据库怪物定义 ID 映射为水平精灵表逻辑键名。
+     */
+    private static String resolveEnemySheetKey(int enemyDefId) {
+        return switch (enemyDefId) {
+            case 1 -> SHEET_ENEMY_ASH_MITE;
+            case 2 -> SHEET_ENEMY_FLASH_MOTH;
+            case 3 -> SHEET_ENEMY_SPORE_RAT;
+            case 4 -> SHEET_ENEMY_RUST_HOUND;
+            case 5 -> SHEET_BOSS_TIDE_THROAT;
+            default -> SHEET_ENEMY_ASH_MITE;
+        };
+    }
+
+    /**
+     * 按 {@code timeSec} 与帧率确定性地选择精灵表当前帧（安全处理任意时间戳）。
+     */
+    private static Image selectFrame(Image[] frames, double timeSec, double fps, int phaseOffset) {
+        int idx = Math.floorMod((int) (timeSec * fps) + phaseOffset, frames.length);
+        return frames[idx];
+    }
+
+    /**
      * 渲染上层高台指挥者“拓荒者 07”（坐标 {@code (x, y)} 为脚底中心）。
      */
     public void renderUpperCaptain(GraphicsContext g, double x, double y, double timeSec) {
         double bob = Math.sin(timeSec * 2.2) * 2.2;
         double pulse = 0.55 + 0.45 * Math.sin(timeSec * 4.5);
+        double breathX = 1.0 + 0.025 * Math.sin(timeSec * 2.4);
+        double breathY = 1.0 / breathX;
 
         g.save();
+        // 脚底接地椭圆阴影（随呼吸微弱反相缩放）
+        double shadowScale = 1.0 - 0.06 * (bob / 2.2);
         g.setFill(SHADOW_COLOR);
-        g.fillOval(x - 18.0, y - 4.0, 36.0, 8.0);
+        g.fillOval(x - 19.0 * shadowScale, y - 4.0, 38.0 * shadowScale, 8.5);
+
+        // 体积守恒待机呼吸挤压拉伸（以脚底为锚点）
+        g.translate(x, y);
+        g.scale(breathX, breathY);
+        g.translate(-x, -y);
 
         Optional<Image> spriteOpt = assetManager.getImage(AssetKeys.CHAR_UPPER_CAPTAIN);
         if (spriteOpt.isPresent()) {
@@ -258,6 +308,7 @@ public final class SpriteRenderer {
 
     /**
      * 渲染下层近战先锋（仅当 {@code player != null && player.active()} 时绘制）。
+     * 采用三级降级：水平精灵表（attack 3 帧 / run 4 帧）→ 单张 PNG → 高对比分层矢量剪影。
      */
     public void renderLowerVanguard(GraphicsContext g, PlayerView player, double timeSec) {
         if (player == null || !player.active()) {
@@ -268,14 +319,17 @@ public final class SpriteRenderer {
         double facing = (player.facing() >= 0) ? 1.0 : -1.0;
         boolean downed = player.downed();
         double bob = downed ? 0.0 : Math.sin(timeSec * 4.8) * 1.8;
+        double breathX = downed ? 1.0 : (1.0 + 0.030 * Math.sin(timeSec * 3.6));
+        double breathY = 1.0 / breathX;
         Color bladeColor = resolveEnchantColor(player.enchant());
 
         g.save();
-        // 脚下接地阴影
+        // 脚下接地椭圆阴影（倒地态横向拉宽）
         g.setFill(SHADOW_COLOR);
-        g.fillOval(x - 20.0, y + 18.0, 40.0, 10.0);
+        double shadowHalfW = downed ? 28.0 : (21.0 - bob * 0.6);
+        g.fillOval(x - shadowHalfW, y + 18.0, shadowHalfW * 2.0, 10.0);
 
-        // 朝向与倒地变换
+        // 朝向、倒地与体积守恒呼吸变换
         g.save();
         g.translate(x, y);
         if (downed) {
@@ -284,10 +338,15 @@ public final class SpriteRenderer {
             g.rotate(facing * 72.0);
         }
         g.scale(facing, 1.0);
+        if (!downed) {
+            g.translate(0.0, 22.0);
+            g.scale(breathX, breathY);
+            g.translate(0.0, -22.0);
+        }
 
-        Optional<Image> spriteOpt = assetManager.getImage(AssetKeys.CHAR_LOWER_VANGUARD);
-        if (spriteOpt.isPresent()) {
-            g.drawImage(spriteOpt.get(), -28.0, -34.0 + bob, 56.0, 56.0);
+        Image resolvedFrame = resolveLowerVanguardFrame(timeSec);
+        if (resolvedFrame != null) {
+            g.drawImage(resolvedFrame, -28.0, -34.0 + bob, 56.0, 56.0);
         } else {
             // 橙红围巾尾羽
             polyX[0] = -8.0;
@@ -342,6 +401,20 @@ public final class SpriteRenderer {
         g.restore();
     }
 
+    private Image resolveLowerVanguardFrame(double timeSec) {
+        Optional<Image[]> attackOpt = assetManager.getSpriteSheetFrames(
+                SHEET_VANGUARD_ATTACK, SHEET_VANGUARD_ATTACK_FRAMES);
+        if (attackOpt.isPresent() && attackOpt.get().length > 0) {
+            return selectFrame(attackOpt.get(), timeSec, VANGUARD_SHEET_FPS, 0);
+        }
+        Optional<Image[]> runOpt = assetManager.getSpriteSheetFrames(
+                SHEET_VANGUARD_RUN, SHEET_VANGUARD_RUN_FRAMES);
+        if (runOpt.isPresent() && runOpt.get().length > 0) {
+            return selectFrame(runOpt.get(), timeSec, VANGUARD_SHEET_FPS, 0);
+        }
+        return assetManager.getImage(AssetKeys.CHAR_LOWER_VANGUARD).orElse(null);
+    }
+
     /**
      * 渲染单个敌人或 Boss《潮喉》（含贴图/受击闪白帧、分层剪影、血条、护盾条及眩晕/减速标识）。
      */
@@ -350,7 +423,8 @@ public final class SpriteRenderer {
     }
 
     /**
-     * 渲染单个敌人或 Boss《潮喉》，支持围绕敌人锚点 {@code (enemy.x(), enemy.y())} 施加弹性挤压拉伸缩放。
+     * 渲染单个敌人或 Boss《潮喉》，支持围绕敌人锚点 {@code (enemy.x(), enemy.y())} 施加弹性挤压拉伸缩放、
+     * 体积守恒呼吸、地面怪离散跳步防滑冰、接地投影阴影与脚下扬尘。
      */
     public void renderEnemy(GraphicsContext g, EnemyView enemy, boolean hitFlash,
                             double scaleX, double scaleY, double timeSec) {
@@ -361,49 +435,99 @@ public final class SpriteRenderer {
         double y = enemy.y();
         double r = Math.max(10.0, enemy.radius());
         int defId = enemy.enemyDefId();
-        String key = resolveEnemyAssetKey(defId);
+        int enemyId = enemy.id();
+
+        // 地面非眩晕非 Boss 怪物离散跳步步态（告别“滑冰感”）
+        boolean canHop = !enemy.airborne() && !enemy.stunned() && !enemy.boss();
+        double hopFreq = switch (defId) {
+            case 3 -> 10.6;
+            case 4 -> 6.4;
+            default -> 8.6;
+        };
+        double hopAmp = switch (defId) {
+            case 3 -> Math.min(9.5, r * 0.48);
+            case 4 -> Math.min(7.5, r * 0.26);
+            default -> Math.min(7.0, r * 0.36);
+        };
+        double hopPhase = timeSec * hopFreq + enemyId * 1.37;
+        double hopLift = canHop ? Math.abs(Math.sin(hopPhase)) * hopAmp : 0.0;
+        double liftNorm = (canHop && hopAmp > 0.0) ? (hopLift / hopAmp) : 0.0;
+        // 落地前后轻微前倾摆动
+        double hopTiltDeg = canHop ? (Math.cos(hopPhase) * 5.2 * (1.0 - 0.32 * liftNorm)) : 0.0;
+
+        // 体积守恒待机呼吸挤压拉伸 + 落地微压扁（与受击挤压 scaleX/scaleY 乘性叠加）
+        double breathAmp = enemy.boss() ? 0.032 : (enemy.stunned() ? 0.012 : 0.026);
+        double breathFreq = enemy.boss() ? 2.4 : 4.2;
+        double breathX = 1.0 + breathAmp * Math.sin(timeSec * breathFreq + enemyId * 0.91);
+        double landSquash = (canHop && liftNorm < 0.18) ? (0.045 * (1.0 - liftNorm / 0.18)) : 0.0;
+        double squashX = breathX + landSquash;
+        double squashY = 1.0 / squashX;
+        double effScaleX = scaleX * squashX;
+        double effScaleY = scaleY * squashY;
 
         g.save();
-        if (Math.abs(scaleX - 1.0) > 0.001 || Math.abs(scaleY - 1.0) > 0.001) {
-            g.translate(x, y);
-            g.scale(scaleX, scaleY);
-            g.translate(-x, -y);
+        // 1. 接地椭圆阴影（固定在地面线，空中怪更小更淡，跳步怪随腾空高度反相缩小）
+        double groundY = enemy.airborne() ? y + r * 1.48 : y + r * 0.72;
+        if (enemy.airborne()) {
+            double airShadowScale = 0.56 + 0.07 * Math.sin(timeSec * 5.0 + enemyId);
+            g.setFill(SHADOW_SOFT);
+            g.setGlobalAlpha(0.72);
+            g.fillOval(x - r * airShadowScale, groundY, r * 2.0 * airShadowScale, r * 0.34);
+            g.setGlobalAlpha(1.0);
+        } else {
+            double hopShadowScale = 1.0 - 0.25 * liftNorm;
+            double hopShadowAlpha = 1.0 - 0.34 * liftNorm;
+            g.setFill(SHADOW_COLOR);
+            g.setGlobalAlpha(hopShadowAlpha);
+            g.fillOval(x - r * hopShadowScale, groundY, r * 2.0 * hopShadowScale, r * 0.42 * hopShadowScale);
+            g.setGlobalAlpha(1.0);
         }
-        // 落地阴影
-        g.setFill(SHADOW_COLOR);
-        double shadowY = enemy.airborne() ? y + r * 1.45 : y + r * 0.72;
-        double shadowScale = enemy.airborne() ? 0.65 : 1.0;
-        g.fillOval(x - r * shadowScale, shadowY, r * 2.0 * shadowScale, r * 0.42);
 
-        Optional<Image> spriteOpt = hitFlash
-                ? assetManager.getHitFlashImage(key)
-                : assetManager.getImage(key);
-        if (spriteOpt.isPresent()) {
+        // 2. 地面移动敌人轻量确定性扬尘（零每帧对象分配）
+        if (canHop) {
+            drawFootDustPuffs(g, x, groundY, r, hopFreq, timeSec, enemyId);
+        }
+
+        // 3. 本体绘制（精灵表 -> 单图 -> 分层矢量剪影）
+        double bodyY = y - hopLift;
+        g.save();
+        g.translate(x, bodyY);
+        if (Math.abs(hopTiltDeg) > 0.01) {
+            g.rotate(hopTiltDeg);
+        }
+        if (Math.abs(effScaleX - 1.0) > 0.001 || Math.abs(effScaleY - 1.0) > 0.001) {
+            g.scale(effScaleX, effScaleY);
+        }
+        g.translate(-x, -bodyY);
+
+        Image resolvedSprite = resolveEnemyFrame(defId, enemyId, hitFlash, timeSec);
+        if (resolvedSprite != null) {
             double size = enemy.boss() ? r * 2.5 : r * 2.25;
-            g.drawImage(spriteOpt.get(), x - size * 0.5, y - size * 0.5, size, size);
+            g.drawImage(resolvedSprite, x - size * 0.5, bodyY - size * 0.5, size, size);
         } else {
             switch (defId) {
-                case 2 -> drawFlashMoth(g, x, y, r, hitFlash, timeSec, enemy.id());
-                case 3 -> drawSporeRat(g, x, y, r, hitFlash, timeSec, enemy.id());
-                case 4 -> drawRustHound(g, x, y, r, hitFlash, timeSec);
-                case 5 -> drawTideThroatBoss(g, x, y, r, enemy.bossPhase(), hitFlash, timeSec);
-                default -> drawAshMite(g, x, y, r, hitFlash, timeSec, enemy.id());
+                case 2 -> drawFlashMoth(g, x, bodyY, r, hitFlash, timeSec, enemyId);
+                case 3 -> drawSporeRat(g, x, bodyY, r, hitFlash, timeSec, enemyId);
+                case 4 -> drawRustHound(g, x, bodyY, r, hitFlash, timeSec);
+                case 5 -> drawTideThroatBoss(g, x, bodyY, r, enemy.bossPhase(), hitFlash, timeSec);
+                default -> drawAshMite(g, x, bodyY, r, hitFlash, timeSec, enemyId);
             }
         }
+        g.restore();
 
-        // 护盾外圈
+        // 4. 护盾外圈（跟随实体垂直跳步位置）
         if (enemy.shielded() && enemy.shieldHp() > 0) {
             g.setStroke(SHIELD_CYAN);
             g.setLineWidth(2.2);
             g.setGlobalAlpha(0.75);
-            g.strokeOval(x - r - 4.0, y - r - 4.0, (r + 4.0) * 2.0, (r + 4.0) * 2.0);
+            g.strokeOval(x - r - 4.0, bodyY - r - 4.0, (r + 4.0) * 2.0, (r + 4.0) * 2.0);
             g.setGlobalAlpha(1.0);
         }
 
-        // 头顶血条与护盾条
+        // 5. 头顶血条与护盾条（保持水平不随跳步倾斜，确保信息清晰易读）
         double barW = enemy.boss() ? Math.max(118.0, r * 2.1) : Math.max(36.0, r * 1.9);
         double barH = enemy.boss() ? 8.0 : 5.0;
-        double barY = y - r - (enemy.boss() ? 22.0 : 13.0);
+        double barY = bodyY - r - (enemy.boss() ? 22.0 : 13.0);
         drawBar(g, x, barY, barW, barH, safeRatio(enemy.hp(), enemy.maxHp()),
                 enemy.boss() ? HP_BOSS : HP_ENEMY);
         if (enemy.shielded() && enemy.shieldHp() > 0) {
@@ -418,7 +542,7 @@ public final class SpriteRenderer {
             g.fillText(label, x - barW * 0.5, barY - labelOffsetY);
         }
 
-        // 控场状态标识（眩晕 / 减速）
+        // 6. 控场状态标识（眩晕 / 减速）
         double statusY = barY - (enemy.boss() ? 24.0 : (enemy.shielded() && enemy.shieldHp() > 0 ? 11.0 : 6.0));
         if (enemy.stunned()) {
             double ringR = 5.5;
@@ -439,6 +563,41 @@ public final class SpriteRenderer {
             g.fillText("缓", ox - 5.5, statusY - 12.0);
         }
         g.restore();
+    }
+
+    private Image resolveEnemyFrame(int defId, int enemyId, boolean hitFlash, double timeSec) {
+        String sheetKey = resolveEnemySheetKey(defId);
+        Optional<Image[]> sheetOpt = hitFlash
+                ? assetManager.getSpriteSheetHitFlashFrames(sheetKey, ENEMY_SHEET_FRAMES)
+                : assetManager.getSpriteSheetFrames(sheetKey, ENEMY_SHEET_FRAMES);
+        if (sheetOpt.isPresent() && sheetOpt.get().length > 0) {
+            double fps = (defId == 5) ? BOSS_SHEET_FPS : ENEMY_SHEET_FPS;
+            return selectFrame(sheetOpt.get(), timeSec, fps, enemyId);
+        }
+        String singleKey = resolveEnemyAssetKey(defId);
+        return (hitFlash ? assetManager.getHitFlashImage(singleKey) : assetManager.getImage(singleKey))
+                .orElse(null);
+    }
+
+    /** 地面移动敌人身后轻量扬尘（纯确定性相位，零堆分配）。 */
+    private static void drawFootDustPuffs(GraphicsContext g, double x, double groundY,
+                                          double r, double hopFreq, double timeSec, int enemyId) {
+        double rate = hopFreq / Math.PI;
+        for (int i = 0; i < 3; i++) {
+            double raw = timeSec * rate + enemyId * 0.37 + i * 0.33;
+            double age = raw - Math.floor(raw);
+            double dx = x + r * (0.42 + age * 0.92);
+            double dy = groundY + r * 0.14 - age * (6.5 + i * 2.0);
+            double pr = (2.1 + i * 0.55) * (0.55 + 0.72 * age);
+            double alpha = (1.0 - age) * (0.80 - 0.14 * i);
+
+            g.setGlobalAlpha(alpha);
+            g.setFill(DUST_PUFF_OUTER);
+            g.fillOval(dx - pr * 1.35, dy - pr * 0.85, pr * 2.7, pr * 1.7);
+            g.setFill(DUST_PUFF_CORE);
+            g.fillOval(dx - pr * 0.65, dy - pr * 0.45, pr * 1.3, pr * 0.9);
+        }
+        g.setGlobalAlpha(1.0);
     }
 
     /** 灰螨（1）：带刺扁圆低伏体 + 爬行短足 + 单一琥珀荧光眼 */

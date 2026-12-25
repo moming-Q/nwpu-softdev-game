@@ -1,6 +1,7 @@
 package com.nwpu.dome.engine;
 
 import com.nwpu.dome.api.AssetKeys;
+import com.nwpu.dome.api.Element;
 import javafx.scene.image.Image;
 import javafx.scene.image.PixelReader;
 import javafx.scene.image.PixelWriter;
@@ -37,6 +38,12 @@ public final class AssetManager {
     private static final Logger LOGGER = Logger.getLogger(AssetManager.class.getName());
     private static final String ASSET_PREFIX = "/assets/";
 
+    /** 四元素战术卡牌图标逻辑键名。 */
+    public static final String ICON_CARD_PURIFY_HEAT = "icons/card_purify_heat.png";
+    public static final String ICON_CARD_SPORE_SLOW = "icons/card_spore_slow.png";
+    public static final String ICON_CARD_SONIC_STUN = "icons/card_sonic_stun.png";
+    public static final String ICON_CARD_GALE_KNOCKBACK = "icons/card_gale_knockback.png";
+
     /** 全部已知场景分层、角色、设施与落灰原怪物/Boss 逻辑贴图键名（共 11 项）。 */
     private static final List<String> KNOWN_SPRITE_KEYS = List.of(
             AssetKeys.BG_ASH_PLAIN_SKY,
@@ -54,6 +61,8 @@ public final class AssetManager {
 
     private final Map<String, Image> imageCache = new HashMap<>();
     private final Map<String, Image> hitFlashCache = new HashMap<>();
+    private final Map<String, Image[]> spriteSheetCache = new HashMap<>();
+    private final Map<String, Image[]> spriteSheetHitFlashCache = new HashMap<>();
 
     public Optional<Image> getImage(String assetKey) {
         if (assetKey == null || assetKey.isBlank()) {
@@ -71,7 +80,89 @@ public final class AssetManager {
             imageCache.put(assetKey, img);
             return Optional.of(img);
         } catch (Throwable t) {
+            LOGGER.log(Level.FINE, "加载贴图失败，回退至矢量剪影: " + assetKey, t);
             imageCache.put(assetKey, null);
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * 按元素获取对应的战术卡牌图标贴图。
+     * 缺图或无头环境下安全返回 {@link Optional#empty()}。
+     */
+    public Optional<Image> getCardElementIcon(Element element) {
+        if (element == null) {
+            return Optional.empty();
+        }
+        String key = switch (element) {
+            case PURIFY_HEAT -> ICON_CARD_PURIFY_HEAT;
+            case SPORE_SLOW -> ICON_CARD_SPORE_SLOW;
+            case SONIC_STUN -> ICON_CARD_SONIC_STUN;
+            case GALE_KNOCKBACK -> ICON_CARD_GALE_KNOCKBACK;
+        };
+        return getImage(key);
+    }
+
+    /**
+     * 切片并缓存水平排列的精灵表动画帧（每帧宽度为 {@code sheetWidth / frameCount}）。
+     * 缺图、{@code frameCount <= 0} 或无头环境失败时安全返回 {@link Optional#empty()}。
+     */
+    public Optional<Image[]> getSpriteSheetFrames(String assetKey, int frameCount) {
+        if (assetKey == null || assetKey.isBlank() || frameCount <= 0) {
+            return Optional.empty();
+        }
+        String cacheKey = assetKey + "#" + frameCount;
+        if (spriteSheetCache.containsKey(cacheKey)) {
+            return Optional.ofNullable(spriteSheetCache.get(cacheKey));
+        }
+        Optional<Image> sheetOpt = getImage(assetKey);
+        if (sheetOpt.isEmpty()) {
+            spriteSheetCache.put(cacheKey, null);
+            return Optional.empty();
+        }
+        try {
+            Image[] frames = sliceHorizontalSheet(sheetOpt.get(), frameCount);
+            if (frames == null) {
+                spriteSheetCache.put(cacheKey, null);
+                return Optional.empty();
+            }
+            spriteSheetCache.put(cacheKey, frames);
+            return Optional.of(frames);
+        } catch (Throwable t) {
+            LOGGER.log(Level.FINE, "精灵表切帧失败，回退至单图/矢量剪影: " + cacheKey, t);
+            spriteSheetCache.put(cacheKey, null);
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * 获取水平精灵表每一帧对应的预烘焙“受击纯白剪影帧”数组。
+     * 缺图、{@code frameCount <= 0} 或无头环境失败时安全返回 {@link Optional#empty()}。
+     */
+    public Optional<Image[]> getSpriteSheetHitFlashFrames(String assetKey, int frameCount) {
+        if (assetKey == null || assetKey.isBlank() || frameCount <= 0) {
+            return Optional.empty();
+        }
+        String cacheKey = assetKey + "#" + frameCount;
+        if (spriteSheetHitFlashCache.containsKey(cacheKey)) {
+            return Optional.ofNullable(spriteSheetHitFlashCache.get(cacheKey));
+        }
+        Optional<Image[]> framesOpt = getSpriteSheetFrames(assetKey, frameCount);
+        if (framesOpt.isEmpty()) {
+            spriteSheetHitFlashCache.put(cacheKey, null);
+            return Optional.empty();
+        }
+        try {
+            Image[] srcFrames = framesOpt.get();
+            Image[] flashFrames = new Image[srcFrames.length];
+            for (int i = 0; i < srcFrames.length; i++) {
+                flashFrames[i] = buildWhiteSilhouette(srcFrames[i]);
+            }
+            spriteSheetHitFlashCache.put(cacheKey, flashFrames);
+            return Optional.of(flashFrames);
+        } catch (Throwable t) {
+            LOGGER.log(Level.FINE, "预生成精灵表受击闪白帧失败: " + cacheKey, t);
+            spriteSheetHitFlashCache.put(cacheKey, null);
             return Optional.empty();
         }
     }
@@ -139,6 +230,27 @@ public final class AssetManager {
         return count;
     }
 
+    private static Image[] sliceHorizontalSheet(Image sheet, int frameCount) {
+        int sheetW = (int) sheet.getWidth();
+        int sheetH = (int) sheet.getHeight();
+        int frameW = sheetW / frameCount;
+        if (frameW <= 0 || sheetH <= 0) {
+            return null;
+        }
+        PixelReader reader = sheet.getPixelReader();
+        if (reader == null) {
+            return null;
+        }
+        Image[] frames = new Image[frameCount];
+        for (int i = 0; i < frameCount; i++) {
+            WritableImage frame = new WritableImage(frameW, sheetH);
+            PixelWriter writer = frame.getPixelWriter();
+            writer.setPixels(0, 0, frameW, sheetH, reader, i * frameW, 0);
+            frames[i] = frame;
+        }
+        return frames;
+    }
+
     private static Image buildWhiteSilhouette(Image source) {
         int w = (int) source.getWidth();
         int h = (int) source.getHeight();
@@ -167,5 +279,7 @@ public final class AssetManager {
     public void clear() {
         imageCache.clear();
         hitFlashCache.clear();
+        spriteSheetCache.clear();
+        spriteSheetHitFlashCache.clear();
     }
 }

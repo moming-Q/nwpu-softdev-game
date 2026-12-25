@@ -24,8 +24,8 @@ public final class AshMarkAndUltimateSystem {
     private final int initialAshMark;
     private final int purifyThreshold;
     private final int symbiosisThreshold;
-    private final int ultimatePointsRequired;
-    private final int ultimateDustCost;
+    private int ultimatePointsRequired;
+    private int ultimateDustCost;
     private final int initialSuppressorCount;
     private final int suppressorAshReduction;
 
@@ -89,6 +89,12 @@ public final class AshMarkAndUltimateSystem {
 
     public int ultimateDustCost() {
         return ultimateDustCost;
+    }
+
+    /** 运行期动态覆盖共鸣大招所需点数与蓝尘（供进阶实战节奏配置使用）。 */
+    public void setUltimateRequirements(int pointsRequired, int dustCost) {
+        this.ultimatePointsRequired = Math.max(1, pointsRequired);
+        this.ultimateDustCost = Math.max(0, dustCost);
     }
 
     public int purifyThreshold() {

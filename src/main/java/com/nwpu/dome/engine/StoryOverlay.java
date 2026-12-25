@@ -41,16 +41,16 @@ public final class StoryOverlay {
     public static final double LOGICAL_HEIGHT = 720.0;
 
     // 剧情卡片居中几何尺寸
-    private static final double CARD_X = 210.0;
-    private static final double CARD_Y = 220.0;
-    private static final double CARD_W = 860.0;
-    private static final double CARD_H = 250.0;
+    private static final double CARD_X = 190.0;
+    private static final double CARD_Y = 198.0;
+    private static final double CARD_W = 900.0;
+    private static final double CARD_H = 304.0;
     private static final double CARD_ARC = 16.0;
     private static final double CARD_PADDING_X = 42.0;
 
-    // 自动折行视觉字宽上限（约 34 个中文字符）
-    private static final double MAX_CHARS_PER_LINE = 34.0;
-    private static final double BODY_LINE_HEIGHT = 30.0;
+    // 自动折行视觉字宽上限（约 37 个中文字符）
+    private static final double MAX_CHARS_PER_LINE = 37.0;
+    private static final double BODY_LINE_HEIGHT = 29.0;
 
     // 预缓存全部颜色常量（零每帧对象分配）
     private static final Color SCRIM_BG = Color.rgb(6, 10, 16, 0.62);
@@ -103,22 +103,22 @@ public final class StoryOverlay {
             case 1 -> Optional.of(new StoryEntry(
                     "第一章 · 1-1 灰井出口",
                     "老井 · 观测站向导",
-                    "拓荒者 07，欢迎回到地表！点击左下角【抽卡】或按 Q 获取战术牌，左键把牌拖到战场即可施放。把两张同名同级的牌叠在一起还能合成升级！守住前哨信标，灰井的人全指望你了。",
-                    "[点击画面 / 按 Space 或 Enter 开始防卫]",
+                    "人类在地下地穹躲避灰雾三千年，今天终于由你带队重返地表「落灰原」。高台上的【拓荒者07】靠蓝尘抽卡[Q]、合成[F]与施法控场/附魔；地面上的【阿锈】负责挥砍[左键/J]、穿透剑气[U/右键战场]、铁壁弹反[C]与极闪[Shift]。守住信标、击败第2/3波【裂甲母螨】精英并迎接战地词条三选一！",
+                    "[点击 / Space / Enter 开战]  ·  随时按 [H] 或点右上【指南】查阅百科",
                     false
             ));
             case 2 -> Optional.of(new StoryEntry(
                     "第一章 · 1-2 玻璃化公路",
                     "零 · 地表拾荒者",
-                    "先别急着把它们全烧成灰……它们在害怕。不是想杀人。灰纹超过 40 就能听见它们的躁动——净化还是共生，这片废土等了三千年，终于轮到你们选一次。",
-                    "[点击画面 / 按 Space 或 Enter 继续推进]",
+                    "先别急着把它们全烧成灰……它们在害怕，不是想杀人。灰纹超过 40 就能听见异兽的躁动——【白垩净化】降温冲向洁净黎明，【苔庭共生】增幅引向开门结局。本关会出现重甲【锈犬】与精英【熔核重锈犬】：先用高热/声波破盾制造「破！」，再让阿锈吃附魔重击收割！",
+                    "[点击 / Space / Enter 继续推进]  ·  按 [H] 查看附魔武器变形图鉴",
                     false
             ));
             case 3 -> Optional.of(new StoryEntry(
                     "第一章 · 1-3 潮喉沙渊",
                     "老井 · 通讯频道",
-                    "信号断断续续……前方就是沙渊霸主《潮喉》！它蓄力喷吐时别慌，我已经把固定 12 秒冷却的【声波打断 [T]】接进了信标控制台，抓住破绽打断它！",
-                    "[点击画面 / 按 Space 或 Enter 迎战潮喉]",
+                    "信号断断续续……沙渊霸主《潮喉》就在前方！它会释放扇形灰烬弹、需要跳跃躲避的贴地冲击波，以及二/三阶段落石红圈与深渊护盾。它蓄力喷吐时立即按【声波打断 [T]】（固定12秒冷却）制造眩晕破绽；阿锈复苏限2次，倒地耗尽可花35蓝尘按[G]紧急拉起！",
+                    "[点击 / Space / Enter 迎战潮喉]  ·  按 [H] 查阅Boss应对清单",
                     false
             ));
             default -> Optional.empty();
@@ -255,8 +255,8 @@ public final class StoryOverlay {
         // 4. 自动折行的剧情正文
         g.setFont(FONT_BODY);
         g.setFill(TEXT_BODY);
-        double textY = CARD_Y + 108.0;
-        int maxLines = 4;
+        double textY = CARD_Y + 104.0;
+        int maxLines = 6;
         int lineCount = Math.min(maxLines, wrappedLines.size());
         for (int i = 0; i < lineCount; i++) {
             g.fillText(wrappedLines.get(i), leftX, textY + i * BODY_LINE_HEIGHT);

@@ -18,6 +18,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.IntConsumer;
 import java.util.function.Predicate;
 
 /**
@@ -84,8 +85,55 @@ public final class LowerPlayerController {
 
     public static final double HURT_INVULN_SECONDS = 0.90;
     public static final double REVIVE_SECONDS = 3.0;
+    public static final int DEFAULT_MAX_REVIVES = 2;
+    public static final double ENHANCED_REVIVE_FIRST_SEC = 5.0;
+    public static final double ENHANCED_REVIVE_SECOND_SEC = 8.0;
+    public static final int REVIVE_BEACON_PENALTY = 15;
+    public static final int EMERGENCY_REVIVE_DUST_COST = 35;
+
+    public static final double ARC_WAVE_BASE_COOLDOWN = 3.5;
+    public static final double PARRY_BASE_COOLDOWN = 5.5;
+    public static final double PARRY_WINDOW_SECONDS = 0.45;
+    public static final double ENHANCED_BASE_DAMAGE_SCALE = 0.58;
+    public static final double ENHANCED_ATTACK_COOLDOWN = 0.30;
+    public static final double ENHANCED_BREAK_MULTIPLIER = 2.50;
+    public static final int PERFECT_DODGE_BASE_DUST = 10;
+    public static final int PARRY_BASE_DUST = 12;
+
     private static final double CONTACT_HALF_WIDTH = 14.0;
     private static final double CONTACT_HALF_HEIGHT = 24.0;
+
+    /** 阿锈主动技能电弧剑气生成回调。 */
+    @FunctionalInterface
+    public interface ArcWaveSpawner {
+        void spawn(double x, double y, double dirX, double dirY, int damage, Element element);
+    }
+
+    /** 普攻命中敌人时的微击退与独立硬直回调。 */
+    @FunctionalInterface
+    public interface HitFeedbackHandler {
+        void onMeleeHit(int enemyId, int facing, double knockbackPx, double staggerSeconds);
+    }
+
+    /** 供 HUD 冷却坞渲染的只读快照。 */
+    public record LowerHudStatus(
+            double arcWaveCd,
+            double arcWaveMaxCd,
+            double parryCd,
+            double parryMaxCd,
+            boolean parrying,
+            double dashCd,
+            int revivesRemaining,
+            int maxRevives,
+            boolean revivesExhausted,
+            boolean guaranteedBreakReady,
+            double perfectDodgeFlash,
+            String enchantFormName,
+            double enchantRemaining,
+            boolean downed,
+            double reviveCountdown
+    ) {
+    }
 
     public enum AttackType {
         COMBO_1,
@@ -154,7 +202,31 @@ public final class LowerPlayerController {
     private double enchantRemaining;
 
     private boolean autoAssistEnabled;
+    private boolean enhancedMode;
+    private int maxHp = MAX_HP;
+    private int maxRevives = DEFAULT_MAX_REVIVES;
+    private int revivesUsed;
+    private double arcWaveCooldownRemaining;
+    private double parryCooldownRemaining;
+    private double parryActiveRemaining;
+    private boolean guaranteedBreakNextHit;
+    private double perfectDodgeFlashRemaining;
+
+    // 词条加成系数
+    private double meleeDamageMultiplier = 1.0;
+    private double attackCooldownScale = 1.0;
+    private double breakMultiplierBonus = 0.0;
+    private double skillCooldownScale = 1.0;
+    private double parryCooldownScale = 1.0;
+    private double hurtInvulnScale = 1.0;
+    private int perfectDodgeBonusDust = 0;
+    private boolean arcFinisherEnabled = false;
+
     private Predicate<Integer> vulnerableChecker = ignored -> false;
+    private IntConsumer revivePenaltyHandler = ignored -> { };
+    private IntConsumer blueDustRewardHandler = ignored -> { };
+    private ArcWaveSpawner arcWaveSpawner = (x, y, dx, dy, dmg, el) -> { };
+    private HitFeedbackHandler hitFeedbackHandler = (id, dir, kb, st) -> { };
 
     private final Set<Integer> pendingBreakStrikeIds = new HashSet<>();
     private final List<SlashCue> pendingSlashCues = new ArrayList<>(8);
@@ -205,6 +277,193 @@ public final class LowerPlayerController {
      */
     public void setVulnerableChecker(Predicate<Integer> checker) {
         this.vulnerableChecker = checker == null ? ignored -> false : checker;
+    }
+
+    /** 启用进阶战斗手感模式（低普攻/高破绽/有限复苏/双技能/附魔变形）。 */
+    public void setEnhancedMode(boolean enabled) {
+        this.enhancedMode = enabled;
+    }
+
+    public boolean isEnhancedMode() {
+        return enhancedMode;
+    }
+
+    public void setRevivePenaltyHandler(IntConsumer handler) {
+        this.revivePenaltyHandler = handler == null ? ignored -> { } : handler;
+    }
+
+    public void setBlueDustRewardHandler(IntConsumer handler) {
+        this.blueDustRewardHandler = handler == null ? ignored -> { } : handler;
+    }
+
+    public void setArcWaveSpawner(ArcWaveSpawner spawner) {
+        this.arcWaveSpawner = spawner == null ? (x, y, dx, dy, dmg, el) -> { } : spawner;
+    }
+
+    public void setHitFeedbackHandler(HitFeedbackHandler handler) {
+        this.hitFeedbackHandler = handler == null ? (id, dir, kb, st) -> { } : handler;
+    }
+
+    /** 同步波间增幅词条数值修正。 */
+    public void applyAugmentModifiers(TacticalAugmentSystem augments) {
+        if (augments == null) {
+            return;
+        }
+        this.meleeDamageMultiplier = augments.getMeleeDamageMultiplier();
+        this.attackCooldownScale = augments.getAttackCooldownScale();
+        this.breakMultiplierBonus = augments.getBreakMultiplierBonus();
+        this.skillCooldownScale = augments.getSkillCooldownScale();
+        this.parryCooldownScale = augments.getParryCooldownScale();
+        this.hurtInvulnScale = augments.getHurtInvulnScale();
+        this.perfectDodgeBonusDust = augments.getPerfectDodgeBonusDust();
+        this.arcFinisherEnabled = augments.hasArcFinisher();
+        int targetMax = MAX_HP + augments.getMaxHpBonus();
+        if (targetMax > this.maxHp) {
+            int delta = targetMax - this.maxHp;
+            this.maxHp = targetMax;
+            if (!downed) {
+                this.hp = Math.min(this.maxHp, this.hp + delta);
+            }
+        }
+    }
+
+    /** 恢复阿锈生命值。 */
+    public void heal(int amount) {
+        if (!active || downed || amount <= 0) {
+            return;
+        }
+        this.hp = Math.min(this.maxHp, this.hp + amount);
+    }
+
+    /** 将阿锈生命回满（例如余烬护盾词条）。 */
+    public void healToFull() {
+        if (!active || downed) {
+            return;
+        }
+        this.hp = this.maxHp;
+    }
+
+    /**
+     * 主动技能 1：【电弧剑气】（穿透中远程波，可风筝打闪蛾/点爆孢鼠/引爆异常连锁）。
+     */
+    public boolean tryTriggerArcWave(double targetX, double targetY) {
+        if (!active || downed || arcWaveCooldownRemaining > 0.0) {
+            return false;
+        }
+        double dirX = targetX - x;
+        double dirY = targetY - (y - 8.0);
+        if (Math.hypot(dirX, dirY) < 4.0) {
+            dirX = facing;
+            dirY = 0.0;
+        }
+        facing = dirX >= 0.0 ? 1 : -1;
+        arcWaveCooldownRemaining = ARC_WAVE_BASE_COOLDOWN * skillCooldownScale;
+        Element activeEnchant = enchantRemaining > 0.0 ? enchantElement : Element.SONIC_STUN;
+        int waveDmg = (int) Math.round(Math.max(24, baseWeaponDamage * 1.10) * meleeDamageMultiplier);
+        arcWaveSpawner.spawn(x + facing * 18.0, y - 10.0, dirX, dirY, waveDmg, activeEnchant);
+        pendingSlashCues.add(new SlashCue(x, y - 8.0, facing, 3, activeEnchant, AttackType.DASH_THRUST));
+        return true;
+    }
+
+    /**
+     * 主动技能 2：【铁壁弹反】（0.45s 架势，格挡近战反晕 2.0s，格挡弹幕 3 倍伤反弹）。
+     */
+    public boolean tryTriggerParryGuard() {
+        if (!active || downed || parryCooldownRemaining > 0.0) {
+            return false;
+        }
+        parryActiveRemaining = PARRY_WINDOW_SECONDS;
+        parryCooldownRemaining = PARRY_BASE_COOLDOWN * parryCooldownScale;
+        return true;
+    }
+
+    /** 弹反成功奖励：立刻返还 50% 冷却并奖励蓝尘。 */
+    public void onParrySucceeded(int dustBonus) {
+        parryCooldownRemaining *= 0.50;
+        parryActiveRemaining = Math.max(parryActiveRemaining, 0.14);
+        perfectDodgeFlashRemaining = 0.35;
+        guaranteedBreakNextHit = true;
+        int totalDust = Math.max(0, dustBonus);
+        if (totalDust > 0) {
+            blueDustRewardHandler.accept(totalDust);
+        }
+    }
+
+    /** 冲刺极限闪避成功：触发冷青残影闪光、下次攻击必出破绽暴击、并返还蓝尘。 */
+    public void triggerPerfectDodge() {
+        if (!active || downed) {
+            return;
+        }
+        guaranteedBreakNextHit = true;
+        perfectDodgeFlashRemaining = 0.45;
+        int reward = PERFECT_DODGE_BASE_DUST + perfectDodgeBonusDust;
+        blueDustRewardHandler.accept(reward);
+        pendingDashCues.add(new DashCue(x, y, facing));
+    }
+
+    /** 上层消耗蓝尘紧急拉起阿锈（无视复苏次数耗尽）。 */
+    public boolean forceEmergencyRevive() {
+        if (!active || !downed) {
+            return false;
+        }
+        downed = false;
+        reviveRemaining = 0.0;
+        hp = Math.max(1, maxHp / 2);
+        hurtInvulnRemaining = 1.5;
+        return true;
+    }
+
+    public boolean isParrying() {
+        return active && !downed && parryActiveRemaining > 0.0;
+    }
+
+    public boolean isRevivesExhausted() {
+        return enhancedMode && revivesUsed >= maxRevives;
+    }
+
+    public int getRevivesRemaining() {
+        return Math.max(0, maxRevives - revivesUsed);
+    }
+
+    public boolean isGuaranteedBreakNextHit() {
+        return guaranteedBreakNextHit;
+    }
+
+    public double getPerfectDodgeFlashRemaining() {
+        return perfectDodgeFlashRemaining;
+    }
+
+    /** 返回当前附魔赋予的武器形态中文名（无附魔时为空字符串）。 */
+    public String getEnchantFormName() {
+        if (enchantRemaining <= 0.0 || enchantElement == null) {
+            return "";
+        }
+        return switch (enchantElement) {
+            case PURIFY_HEAT -> "烈焰宽刃";
+            case SONIC_STUN -> "音波共振刃";
+            case GALE_KNOCKBACK -> "旋风突刺枪";
+            case SPORE_SLOW -> "菌丝吸血刃";
+        };
+    }
+
+    public LowerHudStatus snapshotHudStatus() {
+        return new LowerHudStatus(
+                arcWaveCooldownRemaining,
+                ARC_WAVE_BASE_COOLDOWN * skillCooldownScale,
+                parryCooldownRemaining,
+                PARRY_BASE_COOLDOWN * parryCooldownScale,
+                isParrying(),
+                dashCooldownRemaining,
+                getRevivesRemaining(),
+                maxRevives,
+                isRevivesExhausted(),
+                guaranteedBreakNextHit,
+                perfectDodgeFlashRemaining,
+                getEnchantFormName(),
+                Math.max(0.0, enchantRemaining),
+                downed,
+                Math.max(0.0, reviveRemaining)
+        );
     }
 
     /**
@@ -269,6 +528,10 @@ public final class LowerPlayerController {
         dashInvulnRemaining = Math.max(0.0, dashInvulnRemaining - dt);
         dashCooldownRemaining = Math.max(0.0, dashCooldownRemaining - dt);
         attackCooldownRemaining = Math.max(0.0, attackCooldownRemaining - dt);
+        arcWaveCooldownRemaining = Math.max(0.0, arcWaveCooldownRemaining - dt);
+        parryCooldownRemaining = Math.max(0.0, parryCooldownRemaining - dt);
+        parryActiveRemaining = Math.max(0.0, parryActiveRemaining - dt);
+        perfectDodgeFlashRemaining = Math.max(0.0, perfectDodgeFlashRemaining - dt);
         comboWindowRemaining = Math.max(0.0, comboWindowRemaining - dt);
         jumpBufferRemaining = Math.max(0.0, jumpBufferRemaining - dt);
         dashBufferRemaining = Math.max(0.0, dashBufferRemaining - dt);
@@ -279,12 +542,20 @@ public final class LowerPlayerController {
         }
 
         if (downed) {
+            if (enhancedMode && revivesUsed >= maxRevives) {
+                reviveRemaining = 0.0;
+                return;
+            }
             reviveRemaining -= dt;
             if (reviveRemaining <= 1e-9) {
                 downed = false;
                 reviveRemaining = 0.0;
-                hp = MAX_HP / 2;
-                hurtInvulnRemaining = 1.2;
+                hp = Math.max(1, maxHp / 2);
+                hurtInvulnRemaining = 1.2 * hurtInvulnScale;
+                if (enhancedMode) {
+                    revivesUsed++;
+                    revivePenaltyHandler.accept(REVIVE_BEACON_PENALTY);
+                }
             }
             return;
         }
@@ -299,7 +570,7 @@ public final class LowerPlayerController {
             dashBufferRemaining = 0.0;
             dashRemaining = DASH_DURATION;
             dashInvulnRemaining = DASH_INVULN_DURATION;
-            dashCooldownRemaining = DASH_COOLDOWN;
+            dashCooldownRemaining = DASH_COOLDOWN * skillCooldownScale;
             afterimageTimer = 0.0;
             pendingDashCues.add(new DashCue(x, y, facing));
         }
@@ -466,15 +737,65 @@ public final class LowerPlayerController {
         lastAttackType = attackType;
         totalAttacksPerformed++;
 
+        Element activeEnchant = enchantRemaining > 0.0 ? enchantElement : null;
+        double effectiveBase = enhancedMode ? baseWeaponDamage * ENHANCED_BASE_DAMAGE_SCALE : baseWeaponDamage;
+        double effectiveCooldown = (enhancedMode ? ENHANCED_ATTACK_COOLDOWN : ATTACK_COOLDOWN) * attackCooldownScale;
+        if (activeEnchant == Element.PURIFY_HEAT) {
+            reach += 32.0;
+        } else if (activeEnchant == Element.GALE_KNOCKBACK) {
+            reach += 48.0;
+        }
+
+        if (dashRemaining > 0.0) {
+            attackType = AttackType.DASH_THRUST;
+            lungeDistance = DASH_THRUST_LUNGE;
+            reach = Math.max(reach, DASH_THRUST_RANGE);
+            verticalTol = GROUND_VERTICAL_TOLERANCE;
+            visualComboStep = 3;
+            stepBaseDamage = (int) Math.round(effectiveBase * 1.25);
+            comboStep = 0;
+            comboWindowRemaining = 0.0;
+        } else if (airborneNow) {
+            attackType = AttackType.AIR_CLEAVE;
+            lungeDistance = 12.0;
+            reach += 16.0;
+            verticalTol = AIR_CLEAVE_VERTICAL_TOLERANCE;
+            visualComboStep = 2;
+            stepBaseDamage = (int) Math.round(effectiveBase * 1.15);
+            vy = Math.min(vy, 60.0);
+        } else {
+            switch (comboStep) {
+                case 1 -> stepBaseDamage = (int) Math.round(effectiveBase * 0.85);
+                case 2 -> stepBaseDamage = (int) Math.round(effectiveBase);
+                default -> stepBaseDamage = (int) Math.round(effectiveBase * 1.50);
+            }
+        }
+        stepBaseDamage = (int) Math.round(stepBaseDamage * meleeDamageMultiplier);
+        attackCooldownRemaining = effectiveCooldown;
+        lastAttackType = attackType;
+        totalAttacksPerformed++;
+
         // 前冲步位移（严格钳制在战场边界内）
         x = clampX(x + facing * lungeDistance);
 
-        Element activeEnchant = enchantRemaining > 0.0 ? enchantElement : null;
         pendingSlashCues.add(new SlashCue(x, y - 8.0, facing, visualComboStep, activeEnchant, attackType));
+
+        // 附魔形态【音波共振刃】或词条【三段电弧】自动发射穿透电弧波
+        if (activeEnchant == Element.SONIC_STUN) {
+            arcWaveSpawner.spawn(x + facing * 18.0, y - 10.0, facing, 0.0,
+                    Math.max(16, (int) Math.round(stepBaseDamage * 0.85)), Element.SONIC_STUN);
+        } else if (arcFinisherEnabled && attackType == AttackType.COMBO_3) {
+            arcWaveSpawner.spawn(x + facing * 18.0, y - 10.0, facing, 0.0,
+                    Math.max(22, (int) Math.round(stepBaseDamage * 0.90)),
+                    activeEnchant != null ? activeEnchant : Element.SONIC_STUN);
+        }
 
         if (sortedEnemies.isEmpty()) {
             return;
         }
+
+        boolean consumedGuaranteedBreak = false;
+        double breakMult = (enhancedMode ? ENHANCED_BREAK_MULTIPLIER : BREAK_STRIKE_MULTIPLIER) + breakMultiplierBonus;
 
         for (EnemyView enemy : sortedEnemies) {
             double signedDx = (enemy.x() - x) * facing;
@@ -490,13 +811,18 @@ public final class LowerPlayerController {
             if (activeEnchant != null) {
                 damage = (int) Math.round(damage * ENCHANT_DAMAGE_MULTIPLIER);
                 if (activeEnchant == Element.PURIFY_HEAT) {
-                    damage += HEAT_ENCHANT_BONUS;
+                    damage += enhancedMode ? 18 : HEAT_ENCHANT_BONUS;
+                } else if (activeEnchant == Element.SPORE_SLOW) {
+                    heal(6);
                 }
             }
 
-            boolean isBreakStrike = enemy.isControlled() || vulnerableChecker.test(enemy.id());
+            boolean isBreakStrike = guaranteedBreakNextHit
+                    || enemy.isControlled()
+                    || vulnerableChecker.test(enemy.id());
             if (isBreakStrike) {
-                damage = (int) Math.round(damage * BREAK_STRIKE_MULTIPLIER);
+                consumedGuaranteedBreak = true;
+                damage = (int) Math.round(damage * breakMult);
                 totalBreakStrikes++;
                 pendingBreakStrikeIds.add(enemy.id());
                 eventBus.publish(new GameEvent.BreakStrikeTriggered(
@@ -514,6 +840,12 @@ public final class LowerPlayerController {
                     activeEnchant,
                     true
             ));
+
+            // 进阶模式一二段普攻带微击退与硬直，支持节奏压制无伤连砍
+            if (enhancedMode && (attackType == AttackType.COMBO_1 || attackType == AttackType.COMBO_2)) {
+                double kb = attackType == AttackType.COMBO_1 ? 16.0 : 22.0;
+                hitFeedbackHandler.onMeleeHit(enemy.id(), facing, kb, 0.24);
+            }
 
             // 再触发三段重斩击退或武器附魔元素状态请求
             if (activeEnchant == Element.SPORE_SLOW) {
@@ -537,6 +869,9 @@ public final class LowerPlayerController {
             }
 
             totalHitsLanded++;
+        }
+        if (consumedGuaranteedBreak) {
+            guaranteedBreakNextHit = false;
         }
     }
 
@@ -566,21 +901,31 @@ public final class LowerPlayerController {
     }
 
     /**
-     * 结算对阿锈的直接伤害（含孢鼠自爆溅射）。冲刺无敌或倒地期间免疫。
+     * 结算对阿锈的直接伤害（含孢鼠自爆溅射）。冲刺无敌、弹反架势或倒地期间免疫。
      */
     public boolean applyDamage(int damage, double sourceX) {
-        if (!active || downed || isInvincible() || damage <= 0) {
+        if (!active || downed || isInvincible() || isParrying() || damage <= 0) {
             return false;
         }
         hp = Math.max(0, hp - damage);
-        hurtInvulnRemaining = HURT_INVULN_SECONDS;
+        hurtInvulnRemaining = HURT_INVULN_SECONDS * hurtInvulnScale;
         double pushDir = sourceX >= x ? -1.0 : 1.0;
         x = clampX(x + pushDir * 34.0);
         if (hp <= 0) {
             downed = true;
-            reviveRemaining = REVIVE_SECONDS;
             moveDir = 0;
             dashRemaining = 0.0;
+            if (enhancedMode) {
+                if (revivesUsed >= maxRevives) {
+                    reviveRemaining = 0.0;
+                } else {
+                    reviveRemaining = (revivesUsed == 0)
+                            ? ENHANCED_REVIVE_FIRST_SEC
+                            : ENHANCED_REVIVE_SECOND_SEC;
+                }
+            } else {
+                reviveRemaining = REVIVE_SECONDS;
+            }
         }
         return true;
     }
@@ -605,7 +950,7 @@ public final class LowerPlayerController {
                 y,
                 facing,
                 hp,
-                MAX_HP,
+                maxHp,
                 downed,
                 enchantRemaining > 0.0 ? enchantElement : null,
                 Math.max(0.0, enchantRemaining)
@@ -699,6 +1044,10 @@ public final class LowerPlayerController {
 
     public int getHp() {
         return hp;
+    }
+
+    public int getMaxHp() {
+        return maxHp;
     }
 
     public int getFacing() {

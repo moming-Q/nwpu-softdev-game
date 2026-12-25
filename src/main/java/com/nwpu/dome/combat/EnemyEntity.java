@@ -31,6 +31,16 @@ public final class EnemyEntity {
     /** 孢子减速剩余时间，单位：秒 */
     private double slowRemaining;
 
+    /** 独立受击硬直剩余时间（不污染眩晕状态），单位：秒 */
+    private double hitStaggerRemaining;
+
+    // 进阶实战/精英怪运行时数值覆盖（未覆盖时回退 definition.*）
+    private String nameOverride;
+    private int maxHpOverride = -1;
+    private int damageOverride = -1;
+    private int blueDustRewardOverride = -1;
+    private int scoreRewardOverride = -1;
+
     public EnemyEntity(
             int id,
             ConfigRepository.EnemyDef definition,
@@ -72,7 +82,7 @@ public final class EnemyEntity {
     }
 
     public String getName() {
-        return definition.name();
+        return nameOverride != null ? nameOverride : definition.name();
     }
 
     public double getX() {
@@ -88,7 +98,7 @@ public final class EnemyEntity {
     }
 
     public int getMaxHp() {
-        return definition.hp();
+        return maxHpOverride > 0 ? maxHpOverride : definition.hp();
     }
 
     public double getSpeed() {
@@ -96,15 +106,55 @@ public final class EnemyEntity {
     }
 
     public int getDamage() {
-        return definition.damage();
+        return damageOverride > 0 ? damageOverride : definition.damage();
     }
 
     public int getBlueDustReward() {
-        return definition.blueDustReward();
+        return blueDustRewardOverride >= 0 ? blueDustRewardOverride : definition.blueDustReward();
     }
 
     public int getScoreReward() {
-        return definition.scoreReward();
+        return scoreRewardOverride >= 0 ? scoreRewardOverride : definition.scoreReward();
+    }
+
+    /** 施加进阶模式或精英怪的运行时数值覆盖并重置当前血量。 */
+    void applyRuntimeOverrides(String name, int maxHp, int damage, int dustReward, int scoreReward) {
+        if (name != null && !name.isBlank()) {
+            this.nameOverride = name;
+        }
+        if (maxHp > 0) {
+            this.maxHpOverride = maxHp;
+            this.hp = maxHp;
+        }
+        if (damage > 0) {
+            this.damageOverride = damage;
+        }
+        if (dustReward >= 0) {
+            this.blueDustRewardOverride = dustReward;
+        }
+        if (scoreReward >= 0) {
+            this.scoreRewardOverride = scoreReward;
+        }
+    }
+
+    void applyHitStagger(double seconds) {
+        if (seconds > 0.0) {
+            this.hitStaggerRemaining = Math.max(this.hitStaggerRemaining, seconds);
+        }
+    }
+
+    void updateHitStagger(double dt) {
+        if (dt > 0.0 && this.hitStaggerRemaining > 0.0) {
+            this.hitStaggerRemaining = Math.max(0.0, this.hitStaggerRemaining - dt);
+        }
+    }
+
+    boolean isHitStaggered() {
+        return hitStaggerRemaining > 0.0;
+    }
+
+    double getHitStaggerRemaining() {
+        return hitStaggerRemaining;
     }
 
     public String getBehavior() {

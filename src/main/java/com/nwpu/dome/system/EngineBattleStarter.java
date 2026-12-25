@@ -115,11 +115,16 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
         audioEngine.bindToEventBus(eventBus);
         audioEngine.playBgm(levelId == 3 ? AssetKeys.BGM_BOSS_TIDE_THROAT : AssetKeys.BGM_ASH_PLAIN_BATTLE);
 
-        // 实时配置源（SQLiteConfigRepository）直接注入 M2 与 M3 正式战斗总控
+        // 实时配置源（SQLiteConfigRepository）直接注入 M2 与 M3 正式战斗总控，并启用进阶实战体系
         UpperStrategySystem strategySystem = new UpperStrategySystem(eventBus, configRepository, seed, levelId);
+        strategySystem.setAutoSortEnabled(true);
+        strategySystem.setEnhancedPacingEnabled(true);
         CombatArenaSystem combatSystem = new CombatArenaSystem(
                 eventBus, configRepository, levelId, gameplayMode, seed);
         combatSystem.setAutoAssistEnabled(false);
+        combatSystem.enableEnhancedCombatMode();
+        combatSystem.setBlueDustGrantHandler(strategySystem::grantBonusBlueDust);
+        combatSystem.setUltimatePointGrantHandler(strategySystem::grantUltimatePoints);
         MatchStatsCollector statsCollector = new MatchStatsCollector(eventBus);
 
         BattleWorld world = new BattleWorld(configRepository, eventBus, levelId, gameplayMode);
@@ -200,6 +205,7 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
                 audioEngine
         );
         this.activeBattleView = view;
+        view.syncUltimateRequirements(strategySystem.ultimatePointsRequired(), strategySystem.ultimateDustCost());
         if (lowerAutoAi != null) {
             final LowerAutoAssistCommandSource lowerAiRef = lowerAutoAi;
             view.setLowerAutoAssistSupplier(lowerAiRef::isEnabled);
@@ -270,6 +276,11 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
                     storyOverlay.dismiss();
                     return;
                 }
+                if (code == KeyCode.H) {
+                    storyOverlay.dismiss();
+                    view.toggleGuideOverlay();
+                    return;
+                }
                 if (code == KeyCode.ESCAPE) {
                     cancelToMenu(resolved, onCancelled);
                     return;
@@ -277,7 +288,25 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
                 return;
             }
 
+            if (view.getGuideOverlay().isVisible()) {
+                switch (code) {
+                    case DIGIT1 -> view.getGuideOverlay().setActiveTab(0);
+                    case DIGIT2 -> view.getGuideOverlay().setActiveTab(1);
+                    case DIGIT3 -> view.getGuideOverlay().setActiveTab(2);
+                    case H, ESCAPE, SPACE, ENTER -> view.getGuideOverlay().dismiss();
+                    default -> {
+                        // 指南打开期间忽略战斗键
+                    }
+                }
+                return;
+            }
+
             if (resolved.get()) {
+                return;
+            }
+
+            if (code == KeyCode.H) {
+                view.toggleGuideOverlay();
                 return;
             }
 
@@ -385,6 +414,19 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
                 return;
             }
 
+            if (view.hasPendingWaveAugment()) {
+                if (code == KeyCode.DIGIT1) {
+                    view.selectWaveAugment(0);
+                    return;
+                } else if (code == KeyCode.DIGIT2) {
+                    view.selectWaveAugment(1);
+                    return;
+                } else if (code == KeyCode.DIGIT3) {
+                    view.selectWaveAugment(2);
+                    return;
+                }
+            }
+
             int pendingSlot = view.getPendingBranchSlot();
             if (pendingSlot >= 0) {
                 if (code == KeyCode.DIGIT1) {
@@ -402,6 +444,9 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
                 case W, UP, SPACE -> localInput.enqueue(new Command.Jump());
                 case K, SHIFT -> localInput.enqueue(new Command.Dash());
                 case J -> localInput.enqueue(new Command.Attack());
+                case U -> view.triggerLowerArcWave(view.getLastMouseX(), view.getLastMouseY());
+                case C, I -> view.triggerLowerParry();
+                case G -> view.triggerEmergencyRevive();
                 case Q -> {
                     localInput.enqueue(new Command.DrawCard());
                     audioEngine.playSfx(AssetKeys.SFX_CARD_DRAW);

@@ -2,6 +2,8 @@ package com.nwpu.dome.engine;
 
 import com.nwpu.dome.api.*;
 import com.nwpu.dome.combat.CombatArenaSystem;
+import com.nwpu.dome.combat.LowerPlayerController;
+import com.nwpu.dome.combat.TacticalAugmentSystem;
 import com.nwpu.dome.replay.ReplayCommandSource;
 import com.nwpu.dome.strategy.UpperStrategySystem;
 import javafx.animation.AnimationTimer;
@@ -123,11 +125,19 @@ public final class BattleCanvasView extends Pane {
     private final UpperStrategySystem strategySystem;
     private final FixedSonicSkill fixedSonicSkill;
     private final StoryOverlay storyOverlay;
+    private final TacticalGuideOverlay guideOverlay = new TacticalGuideOverlay();
     private final SandboxTargetBridge targetBridge;
     private final CombatArenaSystem combatSystem;
     private final AudioEngine audioEngine;
     private int lastBreakEnemyId = -1;
     private long lastBreakTick = -1L;
+
+    // 波间战地增幅三选一居中弹窗几何常量
+    private static final double AUG_CARD_W = 248.0;
+    private static final double AUG_CARD_H = 166.0;
+    private static final double AUG_CARD_GAP = 22.0;
+    private static final double AUG_START_X = (LOGICAL_WIDTH - (AUG_CARD_W * 3 + AUG_CARD_GAP * 2)) * 0.5;
+    private static final double AUG_CARD_Y = 278.0;
     private final P5CutInOverlay cutInOverlay;
     private final GameJuiceManager juiceManager;
     private final TacticalHudRenderer tacticalHudRenderer;
@@ -413,6 +423,21 @@ public final class BattleCanvasView extends Pane {
                 storyOverlay.dismiss();
                 return;
             }
+            // 次优先：战术百科指南浮层开启时，仅响应指南内部页签/关闭点击
+            if (guideOverlay.isVisible()) {
+                if (e.getButton() == MouseButton.PRIMARY) {
+                    guideOverlay.handleClick(lastMouseX, lastMouseY);
+                }
+                return;
+            }
+            // 顶栏右上 [H] 指南徽标点击
+            if (e.getButton() == MouseButton.PRIMARY
+                    && hitRect(lastMouseX, lastMouseY,
+                    TacticalHudRenderer.GUIDE_BTN_X, TacticalHudRenderer.GUIDE_BTN_Y,
+                    TacticalHudRenderer.GUIDE_BTN_W, TacticalHudRenderer.GUIDE_BTN_H)) {
+                guideOverlay.toggle();
+                return;
+            }
             if (session.isReplaying() || localInput == null) {
                 return;
             }
@@ -429,7 +454,7 @@ public final class BattleCanvasView extends Pane {
                     draggingCardView = null;
                     localInput.endCardDrag(false, false);
                     session.setDragSlowMotion(false);
-                } else if (findPendingBranchCard(session.getWorld()) == null) {
+                } else if (findPendingBranchCard(session.getWorld()) == null && !hasPendingWaveAugment()) {
                     int slot = findHandSlotAt(lastMouseX, lastMouseY);
                     if (slot >= 0) {
                         // 右键点击手牌槽位：无需拖拽，直接速发至最近存活敌人（无敌时落战场中央）
@@ -438,6 +463,13 @@ public final class BattleCanvasView extends Pane {
                                 audioEngine.playSfx(AssetKeys.SFX_CARD_DRAW);
                             }
                         }
+                    } else if (lastMouseY < BATTLEFIELD_DROP_MAX_Y
+                            && session.getWorld().lower() != null
+                            && session.getWorld().lower().active()
+                            && !session.getWorld().lower().downed()
+                            && combatSystem != null) {
+                        // 右键点击战场：直接朝光标发射穿透【电弧剑气】
+                        triggerLowerArcWave(lastMouseX, lastMouseY);
                     } else {
                         CardView firstCard = findCardBySlot(session.getWorld(), 0);
                         if (firstCard != null && !firstCard.awaitingBranchChoice()) {
@@ -480,6 +512,18 @@ public final class BattleCanvasView extends Pane {
 
     private void handleLeftPress(double mx, double my) {
         BattleWorld world = session.getWorld();
+
+        // 0. 若存在波间战地增幅三选一弹窗，优先处理强化卡点击
+        if (hasPendingWaveAugment()) {
+            for (int i = 0; i < 3; i++) {
+                double ax = AUG_START_X + i * (AUG_CARD_W + AUG_CARD_GAP);
+                if (hitRect(mx, my, ax, AUG_CARD_Y, AUG_CARD_W, AUG_CARD_H)) {
+                    selectWaveAugment(i);
+                    return;
+                }
+            }
+            return;
+        }
 
         // 1. 若存在 3 级二选一分支弹窗，优先处理分支点击
         CardView pending = findPendingBranchCard(world);
@@ -616,6 +660,93 @@ public final class BattleCanvasView extends Pane {
         this.lowerAutoAssistSupplier = supplier != null ? supplier : () -> false;
     }
 
+    /** 供顶栏或 [H] 键切换战术百科与操作指南浮层。 */
+    public boolean toggleGuideOverlay() {
+        return guideOverlay.toggle();
+    }
+
+    public TacticalGuideOverlay getGuideOverlay() {
+        return guideOverlay;
+    }
+
+    /** 同步进阶大招门槛至战术 HUD（例如 3 共鸣点 / 20 蓝尘）。 */
+    public void syncUltimateRequirements(int pointsRequired, int dustCost) {
+        tacticalHudRenderer.setUltimateRequirements(pointsRequired, dustCost);
+    }
+
+    /** 触发阿锈主动技能 1：【电弧剑气】。 */
+    public boolean triggerLowerArcWave(double targetX, double targetY) {
+        if (combatSystem == null || session.isReplaying()) {
+            return false;
+        }
+        boolean fired = combatSystem.triggerArcWave(targetX, targetY);
+        if (fired) {
+            if (audioEngine != null) {
+                audioEngine.playSfx(AssetKeys.SFX_MELEE_SLASH);
+            }
+        } else if (session.getWorld().lower().active() && !session.getWorld().lower().downed()) {
+            double cd = combatSystem.snapshotLowerHudStatus().arcWaveCd();
+            session.getWorld().showToast(String.format(Locale.ROOT, "电弧剑气冷却中（%.1fs）", cd), 1.0);
+        }
+        return fired;
+    }
+
+    /** 触发阿锈主动技能 2：【铁壁弹反】。 */
+    public boolean triggerLowerParry() {
+        if (combatSystem == null || session.isReplaying()) {
+            return false;
+        }
+        boolean ok = combatSystem.triggerParryGuard();
+        if (ok) {
+            session.getWorld().showToast("铁壁弹反架势！", 0.6);
+        } else if (session.getWorld().lower().active() && !session.getWorld().lower().downed()) {
+            double cd = combatSystem.snapshotLowerHudStatus().parryCd();
+            session.getWorld().showToast(String.format(Locale.ROOT, "铁壁弹反冷却中（%.1fs）", cd), 1.0);
+        }
+        return ok;
+    }
+
+    /** 消耗 35 蓝尘紧急拉起倒地阿锈（[G]）。 */
+    public boolean triggerEmergencyRevive() {
+        if (combatSystem == null || strategySystem == null || session.isReplaying()) {
+            return false;
+        }
+        if (!session.getWorld().lower().downed()) {
+            return false;
+        }
+        int cost = LowerPlayerController.EMERGENCY_REVIVE_DUST_COST;
+        boolean revived = combatSystem.tryEmergencyRevive(() -> strategySystem.spendBlueDust(cost));
+        if (revived) {
+            session.getWorld().showToast("消耗 " + cost + " 蓝尘紧急拉起阿锈！", 1.8);
+            if (audioEngine != null) {
+                audioEngine.playSfx(AssetKeys.SFX_CARD_MERGE);
+            }
+        } else {
+            session.getWorld().showToast("蓝尘不足（紧急拉起需要 " + cost + " 蓝尘）", 1.5);
+        }
+        return revived;
+    }
+
+    public boolean hasPendingWaveAugment() {
+        return combatSystem != null && combatSystem.hasPendingAugmentChoice();
+    }
+
+    public boolean selectWaveAugment(int index) {
+        if (combatSystem == null || session.isReplaying()) {
+            return false;
+        }
+        TacticalAugmentSystem.Augment chosen = combatSystem.selectAugment(index);
+        if (chosen == null) {
+            return false;
+        }
+        session.setAugmentChoiceSlowMotion(false);
+        session.getWorld().showToast("获得战地增幅：【" + chosen.title + "】" + chosen.description, 2.4);
+        if (audioEngine != null) {
+            audioEngine.playSfx(AssetKeys.SFX_CARD_MERGE);
+        }
+        return true;
+    }
+
     /** 获取当前等待选择 3 级分支的手牌槽位（无则返回 -1）。 */
     public int getPendingBranchSlot() {
         CardView pending = findPendingBranchCard(session.getWorld());
@@ -696,10 +827,12 @@ public final class BattleCanvasView extends Pane {
                 lastNs = nowNs;
                 double clampedDt = Math.min(rawDt, 0.25);
 
-                boolean storyBlocking = storyOverlay != null && storyOverlay.isVisible();
+                boolean overlayBlocking = (storyOverlay != null && storyOverlay.isVisible())
+                        || guideOverlay.isVisible();
                 long logicStart = System.nanoTime();
-                if (!session.getLoop().isPaused() && !storyBlocking) {
+                if (!session.getLoop().isPaused() && !overlayBlocking) {
                     session.syncBranchChoiceSlowMotion();
+                    session.setAugmentChoiceSlowMotion(hasPendingWaveAugment());
                     cutInOverlay.update(clampedDt);
                     juiceManager.update(clampedDt);
                     juiceManager.updateHandHover(findHandSlotAt(lastMouseX, lastMouseY), clampedDt);
@@ -764,6 +897,7 @@ public final class BattleCanvasView extends Pane {
         }
         session.setTacticalSlowMotion(false);
         session.setBranchChoiceSlowMotion(false);
+        session.setAugmentChoiceSlowMotion(false);
     }
 
     public void togglePause() {
@@ -848,18 +982,35 @@ public final class BattleCanvasView extends Pane {
                 session.isReplaying(),
                 elapsedSeconds
         );
+        boolean useSkillBar = combatSystem != null && !session.isReplaying()
+                && world.lower() != null && world.lower().active();
         tacticalHudRenderer.renderLeftActionDock(g, world, session.isReplaying(),
-                lowerAutoAssistSupplier.getAsBoolean(), lastMouseX, lastMouseY, elapsedSeconds);
+                lowerAutoAssistSupplier.getAsBoolean(), !useSkillBar, lastMouseX, lastMouseY, elapsedSeconds);
+        if (useSkillBar) {
+            tacticalHudRenderer.renderLowerSkillBar(g, combatSystem.snapshotLowerHudStatus(),
+                    lowerAutoAssistSupplier.getAsBoolean(), world.blueDust());
+        }
         tacticalHudRenderer.renderRightStatusDock(g, world, fixedSonicSkill, session.getLevelId(),
                 session.isReplaying(), lastMouseX, lastMouseY, elapsedSeconds);
         if (leftDraggingCard && draggingCardView != null) {
             renderLeftCardDragFeedback(g, world, draggingCardView, lastMouseX, lastMouseY);
         } else if (rightDragging) {
             renderAimReticle(g, lastMouseX, lastMouseY);
+        } else if (!session.isReplaying() && !hasPendingWaveAugment() && findPendingBranchCard(world) == null) {
+            int hoverSlot = findHandSlotAt(lastMouseX, lastMouseY);
+            if (hoverSlot >= 0) {
+                CardView hovered = findCardBySlot(world, hoverSlot);
+                if (hovered != null) {
+                    tacticalHudRenderer.renderCardHoverTooltip(g, hovered, hoverSlot);
+                }
+            }
         }
         CardView pendingBranch = findPendingBranchCard(world);
         if (pendingBranch != null) {
             renderInteractiveBranchModal(g, pendingBranch);
+        }
+        if (hasPendingWaveAugment()) {
+            renderWaveAugmentModal(g);
         }
 
         // Layer 4: F4 压测实体群与脉冲粒子批绘制
@@ -879,6 +1030,9 @@ public final class BattleCanvasView extends Pane {
                 g, world, session.isReplaying(), hud.isVisible(),
                 juiceManager.getBlueDustHudScale(), elapsedSeconds
         );
+        if (combatSystem != null) {
+            tacticalHudRenderer.renderAcquiredAugmentsBar(g, combatSystem.getAcquiredAugments());
+        }
         if (session.isReplaying()) {
             renderReplayProgressBar(g, world);
         }
@@ -913,10 +1067,69 @@ public final class BattleCanvasView extends Pane {
         // Layer 7: P5 式大招特写 Cut-in（最顶层演出，低于静态剧情框）
         cutInOverlay.render(g);
 
-        // Layer 8: 静态剧情弹窗（最顶层）
+        // Layer 8: 静态剧情弹窗 & 随时可查战术百科指南（最顶层）
         if (storyOverlay != null) {
             storyOverlay.render(g);
         }
+        guideOverlay.render(g);
+    }
+
+    private void renderWaveAugmentModal(GraphicsContext g) {
+        List<TacticalAugmentSystem.Augment> options = combatSystem.getPendingAugmentOptions();
+        if (options.isEmpty()) {
+            return;
+        }
+        g.save();
+        g.setFill(Color.rgb(6, 12, 18, 0.56));
+        g.fillRect(0.0, 0.0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+        g.setFill(MODAL_BG);
+        g.fillRoundRect(AUG_START_X - 28.0, AUG_CARD_Y - 72.0,
+                AUG_CARD_W * 3 + AUG_CARD_GAP * 2 + 56.0, AUG_CARD_H + 108.0, 16.0, 16.0);
+        g.setStroke(ACCENT_GOLD);
+        g.setLineWidth(2.0);
+        g.strokeRoundRect(AUG_START_X - 28.0, AUG_CARD_Y - 72.0,
+                AUG_CARD_W * 3 + AUG_CARD_GAP * 2 + 56.0, AUG_CARD_H + 108.0, 16.0, 16.0);
+
+        g.setFont(FONT_HUD_TITLE);
+        g.setFill(ACCENT_GOLD);
+        g.fillText(combatSystem.getAugmentTriggerTitle() + "  （点击或按 [1] / [2] / [3] 选取，时间已 0.15x 慢放）",
+                AUG_START_X, AUG_CARD_Y - 38.0);
+        g.setFont(FONT_HUD_SMALL);
+        g.setFill(TEXT_MUTED);
+        g.fillText("所有词条可在本局持续叠加，配合上层附魔形成独特流派", AUG_START_X, AUG_CARD_Y - 16.0);
+
+        for (int i = 0; i < Math.min(3, options.size()); i++) {
+            TacticalAugmentSystem.Augment aug = options.get(i);
+            double ax = AUG_START_X + i * (AUG_CARD_W + AUG_CARD_GAP);
+            boolean hovered = hitRect(lastMouseX, lastMouseY, ax, AUG_CARD_Y, AUG_CARD_W, AUG_CARD_H);
+            Color accent = i == 0 ? ACCENT_PURIFY : (i == 1 ? ACCENT_SYMBIOSIS : ACCENT_GOLD);
+
+            g.setFill(hovered ? PANEL_BG_HOVER : PANEL_BG);
+            g.fillRoundRect(ax, AUG_CARD_Y, AUG_CARD_W, AUG_CARD_H, 12.0, 12.0);
+            g.setStroke(accent);
+            g.setLineWidth(hovered ? 2.6 : 1.5);
+            g.strokeRoundRect(ax, AUG_CARD_Y, AUG_CARD_W, AUG_CARD_H, 12.0, 12.0);
+
+            g.setFont(FONT_HUD_TITLE);
+            g.setFill(accent);
+            g.fillText("[" + (i + 1) + "] " + aug.title, ax + 16.0, AUG_CARD_Y + 34.0);
+
+            g.setFont(FONT_HUD_BODY);
+            g.setFill(TEXT_MAIN);
+            String desc = aug.description;
+            if (desc.length() > 14) {
+                g.fillText(desc.substring(0, 14), ax + 16.0, AUG_CARD_Y + 78.0);
+                g.fillText(desc.substring(14), ax + 16.0, AUG_CARD_Y + 102.0);
+            } else {
+                g.fillText(desc, ax + 16.0, AUG_CARD_Y + 86.0);
+            }
+
+            g.setFont(FONT_HUD_SMALL);
+            g.setFill(TEXT_MUTED);
+            g.fillText("点击此卡确认强化", ax + 16.0, AUG_CARD_Y + AUG_CARD_H - 18.0);
+        }
+        g.restore();
     }
 
     private void renderLeftCardDragFeedback(GraphicsContext g,

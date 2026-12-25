@@ -74,6 +74,9 @@ public final class UpperStrategySystem implements GameSystem {
     private int blueDust;
     private boolean upperAi;
     private boolean lowerAi;
+    private boolean autoSortEnabled;
+    private boolean enhancedPacingEnabled;
+    private int breakChargeProgress;
     private String statusMessage = "";
     private double statusRemainingSeconds;
 
@@ -91,6 +94,7 @@ public final class UpperStrategySystem implements GameSystem {
         this.blueDust = initialBlueDust(config, levelId);
 
         eventBus.subscribe(GameEvent.EnemyKilled.class, this::onEnemyKilled);
+        eventBus.subscribe(GameEvent.BreakStrikeTriggered.class, this::onBreakStrikeTriggered);
     }
 
     public UpperStrategySystem(EventBus eventBus, ConfigRepository config, long seed, int levelId) {
@@ -155,6 +159,9 @@ public final class UpperStrategySystem implements GameSystem {
             return;
         }
         blueDust -= result.cost();
+        if (autoSortEnabled) {
+            hand.sortAndCompact();
+        }
         showStatus(result.pityTriggered() ? "保底触发！" : "抽到 " + result.card().name());
     }
 
@@ -165,6 +172,9 @@ public final class UpperStrategySystem implements GameSystem {
             return;
         }
         ashSystem.addUltimatePoints(1);
+        if (autoSortEnabled) {
+            hand.sortAndCompact();
+        }
         showStatus(result.awaitingBranchChoice()
                 ? "合成成功，选择三级分支"
                 : "合成成功：" + result.resultCard().name());
@@ -175,6 +185,9 @@ public final class UpperStrategySystem implements GameSystem {
         if (!result.selected()) {
             showStatus(result.message());
             return;
+        }
+        if (autoSortEnabled) {
+            hand.sortAndCompact();
         }
         showStatus("分支确认：" + result.resultCard().name());
     }
@@ -189,6 +202,9 @@ public final class UpperStrategySystem implements GameSystem {
         effectDispatcher.dispatchCard(card, cast.targetX(), cast.targetY(),
                 cast.enchantLower(), lowerActive);
         ashSystem.addAshMark(card.ashMarkDelta(), card.faction());
+        if (autoSortEnabled) {
+            hand.sortAndCompact();
+        }
         showStatus("施放 " + card.name());
     }
 
@@ -237,6 +253,78 @@ public final class UpperStrategySystem implements GameSystem {
     private void onEnemyKilled(GameEvent.EnemyKilled event) {
         int reward = Math.max(0, event.blueDustReward()) + (event.byMelee() ? 2 : 0);
         blueDust += reward;
+    }
+
+    private void onBreakStrikeTriggered(GameEvent.BreakStrikeTriggered event) {
+        if (!enhancedPacingEnabled || event == null) {
+            return;
+        }
+        breakChargeProgress++;
+        if (breakChargeProgress >= 2) {
+            breakChargeProgress = 0;
+            ashSystem.addUltimatePoints(1);
+            blueDust += 6;
+            showStatus("破绽共振！共鸣 +1 · 蓝尘 +6");
+        }
+    }
+
+    /** 开启/关闭手牌自动排序归类（可合成同名同级紧邻排列）。 */
+    public void setAutoSortEnabled(boolean enabled) {
+        this.autoSortEnabled = enabled;
+        if (enabled) {
+            hand.sortAndCompact();
+        }
+    }
+
+    public boolean isAutoSortEnabled() {
+        return autoSortEnabled;
+    }
+
+    /** 开启/关闭进阶实战大招节奏（3 点 + 20 蓝尘，且每 2 次破绽重击 +1 共鸣点 +6 蓝尘）。 */
+    public void setEnhancedPacingEnabled(boolean enabled) {
+        this.enhancedPacingEnabled = enabled;
+        this.breakChargeProgress = 0;
+        if (enabled) {
+            ashSystem.setUltimateRequirements(3, 20);
+        }
+    }
+
+    public boolean isEnhancedPacingEnabled() {
+        return enhancedPacingEnabled;
+    }
+
+    /** 发放额外蓝尘奖励（如极闪、弹反或波间词条补给）。 */
+    public void grantBonusBlueDust(int amount) {
+        if (amount > 0) {
+            this.blueDust += amount;
+        }
+    }
+
+    /** 发放额外共鸣大招点数。 */
+    public void grantUltimatePoints(int delta) {
+        if (delta > 0) {
+            ashSystem.addUltimatePoints(delta);
+        }
+    }
+
+    /** 尝试消耗指定数量蓝尘（如紧急复苏阿锈消耗 35 蓝尘）。 */
+    public boolean spendBlueDust(int amount) {
+        if (amount <= 0) {
+            return true;
+        }
+        if (blueDust < amount) {
+            return false;
+        }
+        blueDust -= amount;
+        return true;
+    }
+
+    public int ultimatePointsRequired() {
+        return ashSystem.ultimatePointsRequired();
+    }
+
+    public int ultimateDustCost() {
+        return ashSystem.ultimateDustCost();
     }
 
     public List<CardView> snapshotHandCards() {

@@ -61,6 +61,7 @@ public final class BattleSession {
     private boolean dragSlowMotion = false;
     private boolean tacticalSlowMotion = false;
     private boolean branchChoiceSlowMotion = false;
+    private boolean augmentChoiceSlowMotion = false;
     private long dispatchedCommandCount = 0L;
 
     /**
@@ -165,9 +166,19 @@ public final class BattleSession {
         return branchChoiceSlowMotion;
     }
 
+    /** 开启或关闭波间战地增幅三选一弹窗自动触发的 0.15x 慢放。 */
+    public void setAugmentChoiceSlowMotion(boolean active) {
+        this.augmentChoiceSlowMotion = active;
+        recomputeTimeScale();
+    }
+
+    public boolean isAugmentChoiceSlowMotion() {
+        return augmentChoiceSlowMotion;
+    }
+
     /** 任一战术慢放源处于激活状态时返回 true。 */
     public boolean isSlowMotionActive() {
-        return dragSlowMotion || tacticalSlowMotion || branchChoiceSlowMotion;
+        return dragSlowMotion || tacticalSlowMotion || branchChoiceSlowMotion || augmentChoiceSlowMotion;
     }
 
     /** 根据当前手牌是否存在待选 3 级分支卡牌，自动同步分支慢放状态（回放模式不干预）。 */
@@ -193,7 +204,7 @@ public final class BattleSession {
     }
 
     private void recomputeTimeScale() {
-        if (tacticalSlowMotion || branchChoiceSlowMotion) {
+        if (tacticalSlowMotion || branchChoiceSlowMotion || augmentChoiceSlowMotion) {
             double base = dragSlowMotion ? dragTimeScale : 1.0;
             this.loop.setTimeScale(Math.min(base, TACTICAL_SLOW_TIME_SCALE));
         } else if (dragSlowMotion) {

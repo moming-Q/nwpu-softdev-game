@@ -4,6 +4,8 @@ import com.nwpu.dome.api.CardView;
 import com.nwpu.dome.api.EcologyFaction;
 import com.nwpu.dome.api.Element;
 import com.nwpu.dome.api.GameMode;
+import com.nwpu.dome.combat.LowerPlayerController;
+import com.nwpu.dome.combat.TacticalAugmentSystem;
 import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.image.Image;
 import javafx.scene.paint.Color;
@@ -51,6 +53,12 @@ public final class TacticalHudRenderer {
     public static final double CARD_WIDTH = 88.0;
     public static final double CARD_HEIGHT = 112.0;
     public static final double CARD_GAP = 10.0;
+
+    /** 顶栏右上可点击 [H] 指南按钮命中区域。 */
+    public static final double GUIDE_BTN_X = 1146.0;
+    public static final double GUIDE_BTN_Y = 26.0;
+    public static final double GUIDE_BTN_W = 62.0;
+    public static final double GUIDE_BTN_H = 20.0;
 
     private static final double DRAW_BTN_X = 18.0;
     private static final double DRAW_BTN_Y = 556.0;
@@ -216,8 +224,8 @@ public final class TacticalHudRenderer {
     private final AssetManager assetManager;
     private final int ashResonanceThreshold;
     private final int ashCriticalThreshold;
-    private final int ultimatePointsRequired;
-    private final int ultimateDustCost;
+    private int ultimatePointsRequired;
+    private int ultimateDustCost;
 
     public TacticalHudRenderer(AssetManager assetManager,
                                int ashResonanceThreshold,
@@ -229,6 +237,12 @@ public final class TacticalHudRenderer {
         this.ashCriticalThreshold = ashCriticalThreshold;
         this.ultimatePointsRequired = Math.max(1, ultimatePointsRequired);
         this.ultimateDustCost = Math.max(0, ultimateDustCost);
+    }
+
+    /** 运行期动态同步共鸣大招所需点数与蓝尘。 */
+    public void setUltimateRequirements(int pointsRequired, int dustCost) {
+        this.ultimatePointsRequired = Math.max(1, pointsRequired);
+        this.ultimateDustCost = Math.max(0, dustCost);
     }
 
     // ==================== 1. 顶部四枚悬浮岩青胶囊 ====================
@@ -357,6 +371,9 @@ public final class TacticalHudRenderer {
         g.setFill(TEXT_MAIN);
         g.fillText(formatScore(world.getScore()), 1028.0, 49.0);
 
+        drawPillTag(g, GUIDE_BTN_X, GUIDE_BTN_Y, GUIDE_BTN_W, GUIDE_BTN_H,
+                BADGE_PILL_BG, ACCENT_TEAL, "[H]指南", FONT_MICRO, CAPSULE_RIM);
+
         Color f3Color = hudVisible ? ACCENT_TEAL : TEXT_DIM;
         Color f3Border = hudVisible ? ACCENT_TEAL : CAPSULE_RIM_SUBTLE;
         drawPillTag(g, 1216.0, 26.0, 34.0, 20.0, BADGE_PILL_BG, f3Color, "F3", FONT_MICRO_BADGE, f3Border);
@@ -443,13 +460,13 @@ public final class TacticalHudRenderer {
         g.setTextAlign(TextAlignment.LEFT);
         g.setFont(FONT_CAPSULE_SMALL);
         g.setFill(TEXT_SOFT);
-        g.fillText("手牌 " + hand.size() + "/" + MAX_HAND_SLOTS, TRAY_X + 18.0, TRAY_Y + 16.0);
+        g.fillText("手牌 " + hand.size() + "/" + MAX_HAND_SLOTS + "·自动归类", TRAY_X + 14.0, TRAY_Y + 16.0);
 
         // 共鸣点数菱形晶点
         int pts = Math.max(0, world.ultimatePoints());
         g.setFill(TEXT_MUTED);
-        g.fillText("共鸣", TRAY_X + 96.0, TRAY_Y + 16.0);
-        double pipStartX = TRAY_X + 128.0;
+        g.fillText("共鸣", TRAY_X + 126.0, TRAY_Y + 16.0);
+        double pipStartX = TRAY_X + 158.0;
         int pipTotal = Math.min(8, ultimatePointsRequired);
         for (int i = 0; i < pipTotal; i++) {
             double px = pipStartX + i * 13.0;
@@ -786,6 +803,17 @@ public final class TacticalHudRenderer {
                                      double mouseX,
                                      double mouseY,
                                      double elapsedSeconds) {
+        renderLeftActionDock(g, world, isReplaying, lowerAutoAssistEnabled, true, mouseX, mouseY, elapsedSeconds);
+    }
+
+    public void renderLeftActionDock(GraphicsContext g,
+                                     BattleWorld world,
+                                     boolean isReplaying,
+                                     boolean lowerAutoAssistEnabled,
+                                     boolean showHintStrip,
+                                     double mouseX,
+                                     double mouseY,
+                                     double elapsedSeconds) {
         if (g == null || world == null) {
             return;
         }
@@ -850,8 +878,8 @@ public final class TacticalHudRenderer {
         g.fillText("共鸣 " + pts + "/" + ultimatePointsRequired + " · 需 " + ultimateDustCost + " 蓝尘",
                 ULT_BTN_X + 14.0, ULT_BTN_Y + 52.0);
 
-        // 地面左侧上方轻量 PC 键鼠提示条（同步显示 [V] 阿锈自动辅助开关状态）
-        if (!isReplaying) {
+        // 地面左侧上方轻量 PC 键鼠提示条（使用下层技能冷却坞时隐藏旧提示条避免双层叠边）
+        if (!isReplaying && showHintStrip) {
             if (world.lower() != null && world.lower().active()) {
                 drawCapsule(g, 18.0, 524.0, 696.0, 24.0, CAPSULE_BG, CAPSULE_RIM_SUBTLE, 0.95);
                 g.setTextAlign(TextAlignment.LEFT);
@@ -984,6 +1012,154 @@ public final class TacticalHudRenderer {
     }
 
     // ==================== 4. 拖拽幽灵卡（完整卡名，零截断） ====================
+
+    /** 绘制已获得的波间战地词条徽标行（位于顶栏下方 y=66）。 */
+    public void renderAcquiredAugmentsBar(GraphicsContext g,
+                                            List<TacticalAugmentSystem.Augment> augments) {
+        if (g == null || augments == null || augments.isEmpty()) {
+            return;
+        }
+        g.save();
+        double x = 16.0;
+        double y = 66.0;
+        int limit = Math.min(8, augments.size());
+        for (int i = 0; i < limit; i++) {
+            TacticalAugmentSystem.Augment aug = augments.get(i);
+            String label = aug.title;
+            double w = Math.max(66.0, estimateVisualUnits(label) * 10.5 + 18.0);
+            drawPillTag(g, x, y, w, 19.0, BADGE_PILL_BG, ACCENT_GOLD, label, FONT_MICRO, ACCENT_AMBER);
+            x += w + 6.0;
+            if (x > 1100.0) {
+                break;
+            }
+        }
+        g.restore();
+    }
+
+    /** 绘制鼠标悬停手牌正上方的直白中文详情气泡（效果 / 灰纹 / 附魔武器形态 / 操作）。 */
+    public void renderCardHoverTooltip(GraphicsContext g, CardView card, int slotIndex) {
+        if (g == null || card == null || slotIndex < 0 || slotIndex >= MAX_HAND_SLOTS) {
+            return;
+        }
+        double w = 266.0;
+        double h = 104.0;
+        double cardCenterX = CARD_START_X + slotIndex * (CARD_WIDTH + CARD_GAP) + CARD_WIDTH * 0.5;
+        double x = Math.max(16.0, Math.min(LOGICAL_WIDTH - w - 16.0, cardCenterX - w * 0.5));
+        double y = CARD_Y - h - 18.0;
+        Color accent = elementColor(card.element());
+
+        String effectDesc = switch (card.element()) {
+            case PURIFY_HEAT -> "范围高热灼烧 · 融化锈犬/潮喉护盾";
+            case SPORE_SLOW -> "范围持续减速 · 创造「破！」暴击窗口";
+            case SONIC_STUN -> "范围眩晕打断 · 强断前摇与Boss蓄力";
+            case GALE_KNOCKBACK -> "范围击退怪群 · 击落高空闪蛾";
+        };
+        String enchantDesc = switch (card.element()) {
+            case PURIFY_HEAT -> "拖给阿锈 → 烈焰宽刃 (+32射程/+18融甲)";
+            case SPORE_SLOW -> "拖给阿锈 → 菌丝吸血刃 (命中+6HP)";
+            case SONIC_STUN -> "拖给阿锈 → 音波共振刃 (挥砍射声波)";
+            case GALE_KNOCKBACK -> "拖给阿锈 → 旋风突刺枪 (+48射程强击退)";
+        };
+        String factionTag = switch (card.faction()) {
+            case CHALK_PURIFY -> "白垩净化（灰纹降温）";
+            case MOSS_SYMBIOSIS -> "苔庭共生（灰纹升温）";
+            case NEUTRAL -> "中立通用（灰纹稳态）";
+        };
+
+        g.save();
+        drawCapsule(g, x, y, w, h, GHOST_CARD_BG, accent, 1.6);
+        g.setTextAlign(TextAlignment.LEFT);
+        g.setFont(FONT_CAPSULE_BODY);
+        g.setFill(TEXT_MAIN);
+        g.fillText(card.name() + "  L" + card.level(), x + 12.0, y + 21.0);
+
+        g.setFont(FONT_CAPSULE_SMALL);
+        g.setFill(factionColor(card.faction()));
+        g.fillText(factionTag, x + 12.0, y + 40.0);
+
+        g.setFill(TEXT_SOFT);
+        g.fillText(effectDesc, x + 12.0, y + 58.0);
+        g.setFill(ACCENT_GOLD);
+        g.fillText(enchantDesc, x + 12.0, y + 76.0);
+        g.setFill(TEXT_MUTED);
+        g.fillText("左拖施放/附魔 · 右键免拖速发 · [F]合成", x + 12.0, y + 94.0);
+        g.restore();
+    }
+
+    /** 绘制下层先锋技能冷却、极闪破绽、有限复苏与附魔武器形态实时状态坞（y=518..548）。 */
+    public void renderLowerSkillBar(GraphicsContext g,
+                                    LowerPlayerController.LowerHudStatus status,
+                                    boolean lowerAutoAssistEnabled,
+                                    int blueDust) {
+        if (g == null || status == null) {
+            return;
+        }
+        g.save();
+        drawCapsule(g, 18.0, 518.0, 940.0, 30.0, CAPSULE_BG, CAPSULE_RIM_SUBTLE, 1.0);
+
+        double x = 28.0;
+        double py = 523.0;
+        double ph = 20.0;
+
+        // 1. 普攻 + 剑气 + 弹反 + 极闪
+        drawPillTag(g, x, py, 96.0, ph, BADGE_PILL_BG, TEXT_SOFT, "[左键/J]斩", FONT_MICRO, CAPSULE_RIM_SUBTLE);
+        x += 102.0;
+
+        boolean arcReady = status.arcWaveCd() <= 0.01 && !status.downed();
+        String arcLabel = arcReady ? "[U/右键]剑气✓" : formatOneDecimal(status.arcWaveCd(), "[U]剑气 ", "s");
+        drawPillTag(g, x, py, 108.0, ph, BADGE_PILL_BG, arcReady ? ACCENT_TEAL : TEXT_MUTED, arcLabel, FONT_MICRO,
+                arcReady ? ACCENT_TEAL : CAPSULE_RIM_SUBTLE);
+        x += 114.0;
+
+        boolean parryReady = status.parryCd() <= 0.01 && !status.downed();
+        String parryLabel = status.parrying() ? "[C]弹反中!"
+                : (parryReady ? "[C]铁壁弹反✓" : formatOneDecimal(status.parryCd(), "[C]弹反 ", "s"));
+        Color parryCol = status.parrying() ? ACCENT_GOLD : (parryReady ? ACCENT_SKY : TEXT_MUTED);
+        drawPillTag(g, x, py, 104.0, ph, BADGE_PILL_BG, parryCol, parryLabel, FONT_MICRO, parryCol);
+        x += 110.0;
+
+        String dashLabel = status.guaranteedBreakReady() ? "[Shift]破绽就绪!"
+                : (status.dashCd() <= 0.01 ? "[Shift]极闪✓" : formatOneDecimal(status.dashCd(), "[Shift] ", "s"));
+        Color dashCol = status.guaranteedBreakReady() ? ACCENT_GOLD : (status.dashCd() <= 0.01 ? ACCENT_HP : TEXT_MUTED);
+        drawPillTag(g, x, py, 106.0, ph, BADGE_PILL_BG, dashCol, dashLabel, FONT_MICRO, dashCol);
+        x += 112.0;
+
+        // 2. 复苏状态 / 耗尽时高亮 [G]35蓝尘拉起
+        if (status.downed() && status.revivesExhausted()) {
+            boolean canPull = blueDust >= LowerPlayerController.EMERGENCY_REVIVE_DUST_COST;
+            drawPillTag(g, x, py, 138.0, ph, BADGE_PILL_BG, canPull ? ACCENT_GOLD : ACCENT_DANGER,
+                    canPull ? "[G]35蓝尘紧急拉起!" : "复苏耗尽(需35尘)", FONT_MICRO,
+                    canPull ? ACCENT_GOLD : ACCENT_DANGER);
+        } else if (status.downed()) {
+            drawPillTag(g, x, py, 138.0, ph, BADGE_PILL_BG, ACCENT_AMBER,
+                    formatOneDecimal(status.reviveCountdown(), "复苏中 ", "s"), FONT_MICRO, ACCENT_AMBER);
+        } else {
+            Color revCol = status.revivesRemaining() > 0 ? ACCENT_HP : ACCENT_DANGER;
+            drawPillTag(g, x, py, 138.0, ph, BADGE_PILL_BG, revCol,
+                    "信标复苏 " + status.revivesRemaining() + "/" + status.maxRevives(), FONT_MICRO, revCol);
+        }
+        x += 144.0;
+
+        // 3. 附魔武器形态徽标
+        String form = status.enchantFormName();
+        if (form != null && !form.isBlank()) {
+            drawPillTag(g, x, py, 146.0, ph, BADGE_PILL_BG, ACCENT_GOLD,
+                    form + " " + formatOneDecimal(status.enchantRemaining(), "", "s"), FONT_MICRO, ACCENT_GOLD);
+        } else {
+            drawPillTag(g, x, py, 146.0, ph, BADGE_PILL_BG, TEXT_DIM, "拖牌附魔可变形武器", FONT_MICRO, CAPSULE_RIM_SUBTLE);
+        }
+        x += 152.0;
+
+        // 4. [V] 自动走砍 + [H] 指南
+        Color vColor = lowerAutoAssistEnabled ? ACCENT_HP : TEXT_MUTED;
+        drawPillTag(g, x, py, 102.0, ph, BADGE_PILL_BG, vColor,
+                lowerAutoAssistEnabled ? "[V]阿锈自动:开" : "[V]阿锈自动:关", FONT_MICRO,
+                lowerAutoAssistEnabled ? ACCENT_TEAL : CAPSULE_RIM_SUBTLE);
+        x += 108.0;
+
+        drawPillTag(g, x, py, 82.0, ph, BADGE_PILL_BG, TEXT_SOFT, "[P]暂 [Tab]慢", FONT_MICRO, CAPSULE_RIM_SUBTLE);
+        g.restore();
+    }
 
     public void renderDragGhostCard(GraphicsContext g, CardView card, double mouseX, double mouseY) {
         if (g == null || card == null) {

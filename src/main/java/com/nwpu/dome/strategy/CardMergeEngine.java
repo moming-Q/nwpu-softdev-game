@@ -273,6 +273,72 @@ public final class CardMergeEngine {
         }
     }
 
+    /**
+     * 将所有非空手牌压缩对齐至 0..size-1，并按以下确定性优先级自动归类排序：
+     * <ol>
+     *   <li>待选三级分支卡牌置顶；</li>
+     *   <li>当前手牌中存在同名同级（&lt;3）可合成对子的卡牌紧邻置前；</li>
+     *   <li>元素顺序（白垩热熔 → 苔庭孢子 → 地穹声波 → 裂隙气浪）；</li>
+     *   <li>卡牌定义 ID 升序（保证同名牌必定相邻）；</li>
+     *   <li>卡牌等级降序。</li>
+     * </ol>
+     */
+    public void sortAndCompact() {
+        List<SlotSnapshot> items = new ArrayList<>(maxHandSize);
+        Map<Long, Integer> mergeableCounts = new HashMap<>();
+
+        for (Slot slot : slots) {
+            if (slot.card == null) {
+                continue;
+            }
+            items.add(new SlotSnapshot(slot.card, slot.awaitingBranchChoice, slot.branchOptionCardIds));
+            if (!slot.awaitingBranchChoice && slot.card.level() < 3) {
+                long key = (((long) slot.card.id()) << 8) | (slot.card.level() & 0xFFL);
+                mergeableCounts.merge(key, 1, Integer::sum);
+            }
+        }
+        if (items.size() <= 1 && (items.isEmpty() || slots.get(0).card != null)) {
+            return;
+        }
+
+        items.sort((a, b) -> {
+            if (a.awaitingBranchChoice != b.awaitingBranchChoice) {
+                return a.awaitingBranchChoice ? -1 : 1;
+            }
+            boolean aPair = !a.awaitingBranchChoice && a.card.level() < 3
+                    && mergeableCounts.getOrDefault((((long) a.card.id()) << 8) | (a.card.level() & 0xFFL), 0) >= 2;
+            boolean bPair = !b.awaitingBranchChoice && b.card.level() < 3
+                    && mergeableCounts.getOrDefault((((long) b.card.id()) << 8) | (b.card.level() & 0xFFL), 0) >= 2;
+            if (aPair != bPair) {
+                return aPair ? -1 : 1;
+            }
+            int elemCmp = Integer.compare(a.card.element().ordinal(), b.card.element().ordinal());
+            if (elemCmp != 0) {
+                return elemCmp;
+            }
+            int idCmp = Integer.compare(a.card.id(), b.card.id());
+            if (idCmp != 0) {
+                return idCmp;
+            }
+            return Integer.compare(b.card.level(), a.card.level());
+        });
+
+        for (int i = 0; i < slots.size(); i++) {
+            Slot slot = slots.get(i);
+            if (i < items.size()) {
+                SlotSnapshot snap = items.get(i);
+                slot.card = snap.card;
+                slot.awaitingBranchChoice = snap.awaitingBranchChoice;
+                slot.branchOptionCardIds = snap.branchOptionCardIds;
+            } else {
+                slot.clear();
+            }
+        }
+    }
+
+    private record SlotSnapshot(CardDef card, boolean awaitingBranchChoice, List<Integer> branchOptionCardIds) {
+    }
+
     private boolean isValidSlot(int slotIndex) {
         return slotIndex >= 0 && slotIndex < slots.size();
     }

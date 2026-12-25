@@ -1,6 +1,7 @@
 package com.nwpu.dome.engine;
 
 import com.nwpu.dome.api.*;
+import com.nwpu.dome.combat.CombatArenaSystem;
 import com.nwpu.dome.replay.ReplayCommandSource;
 import com.nwpu.dome.strategy.UpperStrategySystem;
 import javafx.animation.AnimationTimer;
@@ -94,6 +95,7 @@ public final class BattleCanvasView extends Pane {
     private static final Color ACCENT_HP = Color.web("#2ee59d");
     private static final Color ACCENT_DANGER = Color.web("#ef6461");
     private static final Color ACCENT_GOLD = Color.web("#ffd166");
+    private static final Color ACCENT_SONIC = Color.web("#7DD3FC");
     private static final Color AIM_RING_FILL = Color.rgb(94, 234, 212, 0.16);
     private static final Color AIM_RING_STROKE = Color.rgb(94, 234, 212, 0.85);
     private static final Color MERGE_OK_FILL = Color.rgb(255, 209, 102, 0.24);
@@ -122,7 +124,10 @@ public final class BattleCanvasView extends Pane {
     private final FixedSonicSkill fixedSonicSkill;
     private final StoryOverlay storyOverlay;
     private final SandboxTargetBridge targetBridge;
+    private final CombatArenaSystem combatSystem;
     private final AudioEngine audioEngine;
+    private int lastBreakEnemyId = -1;
+    private long lastBreakTick = -1L;
     private final P5CutInOverlay cutInOverlay;
     private final GameJuiceManager juiceManager;
     private final TacticalHudRenderer tacticalHudRenderer;
@@ -196,10 +201,14 @@ public final class BattleCanvasView extends Pane {
         this.storyOverlay = storyOverlay;
         this.audioEngine = audioEngine;
         this.targetBridge = findTargetBridge(session.getSystems());
+        this.combatSystem = findCombatSystem(session.getSystems());
         this.cutInOverlay = new P5CutInOverlay(this.assetManager);
         this.juiceManager = new GameJuiceManager(session.getVisualRandom());
         if (session.getEventBus() != null) {
             this.juiceManager.bindToEventBus(session.getEventBus());
+            if (this.combatSystem != null) {
+                bindCombatSystemJuice(session.getEventBus());
+            }
             session.getEventBus().subscribe(GameEvent.AreaEffectRequest.class, e -> {
                 if (e.radius() >= 1500.0 && Math.abs(e.centerY() - 360.0) < 1.0) {
                     cutInOverlay.trigger(session.getWorld().ashMark(), () -> {
@@ -259,6 +268,94 @@ public final class BattleCanvasView extends Pane {
             }
         }
         return null;
+    }
+
+    private static CombatArenaSystem findCombatSystem(List<GameSystem> systems) {
+        if (systems == null) {
+            return null;
+        }
+        for (GameSystem system : systems) {
+            if (system instanceof CombatArenaSystem arena) {
+                return arena;
+            }
+        }
+        return null;
+    }
+
+    private void bindCombatSystemJuice(EventBus bus) {
+        bus.subscribe(GameEvent.BreakStrikeTriggered.class, e -> {
+            lastBreakEnemyId = e.enemyId();
+            lastBreakTick = session.getWorld().tick();
+        });
+        bus.subscribe(GameEvent.DamageRequest.class, e -> {
+            EnemyView enemy = findEnemyView(session.getWorld().enemies(), e.targetEnemyId());
+            if (enemy == null) {
+                return;
+            }
+            boolean dupBreak = e.targetEnemyId() == lastBreakEnemyId
+                    && session.getWorld().tick() == lastBreakTick;
+            Color color = colorForJuiceElement(e.element());
+            if (!dupBreak && e.baseAmount() > 0) {
+                juiceManager.spawnDamagePopup(
+                        enemy.x(), enemy.y() - enemy.radius() - 14.0,
+                        "-" + e.baseAmount(), color, e.fromMelee() && e.baseAmount() >= 45);
+            }
+            if (e.fromMelee()) {
+                int slashDir = session.getWorld().lower().active()
+                        ? session.getWorld().lower().facing()
+                        : 1;
+                juiceManager.spawnHitSparks(enemy.x(), enemy.y(), slashDir, color, 10);
+                juiceManager.spawnHitCrossFlash(enemy.x(), enemy.y(), 42.0, color, dupBreak);
+            }
+        });
+        bus.subscribe(GameEvent.AreaEffectRequest.class, e -> {
+            if (e.baseAmount() <= 0) {
+                return;
+            }
+            Color color = colorForJuiceElement(e.element());
+            List<EnemyView> enemies = session.getWorld().enemies();
+            for (int i = 0; i < enemies.size(); i++) {
+                EnemyView enemy = enemies.get(i);
+                if (enemy == null || enemy.hp() <= 0) {
+                    continue;
+                }
+                double dx = enemy.x() - e.centerX();
+                double dy = enemy.y() - e.centerY();
+                double hitR = Math.max(0.0, e.radius()) + enemy.radius();
+                if (dx * dx + dy * dy <= hitR * hitR) {
+                    juiceManager.triggerEnemySquash(enemy.id());
+                    juiceManager.registerComboHit();
+                    juiceManager.spawnDamagePopup(
+                            enemy.x(), enemy.y() - enemy.radius() - 14.0,
+                            "-" + e.baseAmount(), color, false);
+                }
+            }
+        });
+    }
+
+    private static EnemyView findEnemyView(List<EnemyView> enemies, int enemyId) {
+        if (enemies == null) {
+            return null;
+        }
+        for (int i = 0; i < enemies.size(); i++) {
+            EnemyView e = enemies.get(i);
+            if (e != null && e.id() == enemyId) {
+                return e;
+            }
+        }
+        return null;
+    }
+
+    private static Color colorForJuiceElement(Element element) {
+        if (element == null) {
+            return TEXT_MAIN;
+        }
+        return switch (element) {
+            case PURIFY_HEAT -> ACCENT_PURIFY;
+            case SPORE_SLOW -> ACCENT_SYMBIOSIS;
+            case SONIC_STUN -> ACCENT_SONIC;
+            case GALE_KNOCKBACK -> ACCENT_GOLD;
+        };
     }
 
     private static int parseIntCfg(ConfigRepository config, String key, int def) {
@@ -618,7 +715,13 @@ public final class BattleCanvasView extends Pane {
                         }
                         updateAshOverloadWarning(scaledDt);
                         session.advance(rawDt);
-                        if (targetBridge != null) {
+                        if (combatSystem != null) {
+                            int slashesBefore = juiceManager.getActiveSlashCount();
+                            combatSystem.drainVisualCues(juiceManager);
+                            if (juiceManager.getActiveSlashCount() > slashesBefore && audioEngine != null) {
+                                audioEngine.playSfx(AssetKeys.SFX_MELEE_SLASH);
+                            }
+                        } else if (targetBridge != null) {
                             targetBridge.drainVisualCues(juiceManager, audioEngine);
                         }
                     }

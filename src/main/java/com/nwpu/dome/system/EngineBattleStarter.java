@@ -1,6 +1,7 @@
 package com.nwpu.dome.system;
 
 import com.nwpu.dome.api.*;
+import com.nwpu.dome.combat.CombatArenaSystem;
 import com.nwpu.dome.engine.*;
 import com.nwpu.dome.replay.ReplayCommandSource;
 import com.nwpu.dome.replay.ReplayLog;
@@ -114,20 +115,27 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
         audioEngine.bindToEventBus(eventBus);
         audioEngine.playBgm(levelId == 3 ? AssetKeys.BGM_BOSS_TIDE_THROAT : AssetKeys.BGM_ASH_PLAIN_BATTLE);
 
-        // 实时配置源（SQLiteConfigRepository）直接注入 M2 与靶场
+        // 实时配置源（SQLiteConfigRepository）直接注入 M2 与 M3 正式战斗总控
         UpperStrategySystem strategySystem = new UpperStrategySystem(eventBus, configRepository, seed, levelId);
-        SandboxTargetBridge targetBridge = new SandboxTargetBridge(eventBus, configRepository, levelId, gameplayMode);
+        CombatArenaSystem combatSystem = new CombatArenaSystem(
+                eventBus, configRepository, levelId, gameplayMode, seed);
+        combatSystem.setAutoAssistEnabled(false);
         MatchStatsCollector statsCollector = new MatchStatsCollector(eventBus);
 
         BattleWorld world = new BattleWorld(configRepository, eventBus, levelId, gameplayMode);
-        world.bindEnemies(targetBridge::snapshotEnemies);
-        world.bindLowerPlayer(targetBridge::snapshotLowerPlayer);
+        world.bindEnemies(combatSystem::snapshotEnemies);
+        world.bindLowerPlayer(combatSystem::snapshotLowerPlayer);
+        world.bindBeaconHp(combatSystem::getBeaconHp);
+        world.bindCurrentWave(combatSystem::getCurrentWave);
         world.bindHandCards(strategySystem::snapshotHandCards);
         world.bindBlueDust(strategySystem::blueDust);
         world.bindNextDrawCost(strategySystem::nextDrawCost);
         world.bindAshMark(strategySystem::ashMark);
         world.bindUltimatePoints(strategySystem::ultimatePoints);
         world.bindSuppressorCount(strategySystem::suppressorCount);
+
+        combatSystem.setMatchResultFactory(
+                victory -> statsCollector.buildMatchResult(world, configRepository, seed, victory));
 
         LocalInputCommandSource localInput = null;
         LowerAutoAssistCommandSource lowerAutoAi = null;
@@ -161,7 +169,7 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
             commandSource = activeRecorder;
         }
 
-        // statsCollector 放在 strategySystem 之前，确保在手牌变动前采集出牌与合成记录
+        // statsCollector 放在 strategySystem 与 combatSystem 之前，确保在手牌变动前采集出牌与合成记录
         BattleSession session = new BattleSession(
                 levelId,
                 seed,
@@ -170,7 +178,7 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
                 configRepository,
                 eventBus,
                 world,
-                List.of(statsCollector, targetBridge, strategySystem),
+                List.of(statsCollector, combatSystem, strategySystem),
                 commandSource
         );
 
@@ -403,8 +411,8 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
                     if (session.getGameplayMode() == GameMode.UPPER_ONLY) {
                         session.getWorld().showToast("单上层模式无下层阿锈，请切换双层模式体验自动走砍", 2.0);
                     } else if (lowerAutoAi != null) {
+                        // 统一由 LowerAutoAssistCommandSource 驱动并进入 ReplayRecorder，避免与 combatSystem 内部 AI 双控打架
                         boolean enabled = lowerAutoAi.toggle();
-                        localInput.enqueue(new Command.ToggleAiAssist(upperAiActive, enabled));
                         session.getWorld().showToast(
                                 enabled ? "阿锈自动走砍辅助: 已开启 [V]" : "阿锈自动走砍辅助: 已关闭 [V]", 1.6);
                     }

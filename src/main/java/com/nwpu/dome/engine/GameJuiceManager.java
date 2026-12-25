@@ -696,6 +696,7 @@ public final class GameJuiceManager {
 
         bus.subscribe(GameEvent.BreakStrikeTriggered.class, e -> {
             registerComboHit();
+            triggerEnemySquash(e.enemyId());
             triggerHitstop(HITSTOP_BREAK);
             addTrauma(0.55);
             spawnDamagePopup(e.x(), e.y() - 18.0, "-" + e.finalDamage(), COLOR_CRIT_GOLD, true);

@@ -1,5 +1,6 @@
 package com.nwpu.dome.engine;
 
+import com.nwpu.dome.api.AssetKeys;
 import com.nwpu.dome.api.Command;
 import com.nwpu.dome.api.ConfigRepository;
 import com.nwpu.dome.api.Element;
@@ -96,6 +97,19 @@ public final class SandboxTargetBridge implements GameSystem {
     private static final double ENEMY_BEACON_ATTACK_INTERVAL = 1.40;
     private static final int BOSS_UNINTERRUPTED_BLAST_DAMAGE = 25;
 
+    private static final double LUNGE_STEP_1 = 18.0;
+    private static final double LUNGE_STEP_2 = 24.0;
+    private static final double LUNGE_STEP_3 = 42.0;
+    private static final double LUNGE_DASH_PIERCE = 54.0;
+    private static final double LUNGE_AIR_CLEAVE = 14.0;
+    private static final double AIR_HANG_DURATION = 0.09;
+    private static final double AIR_CLEAVE_DROP_VY = 260.0;
+
+    /** 下层近战攻击招式类型（供手感校验与动作统计使用）。 */
+    public enum AttackStyle {
+        NONE, GROUND_COMBO_1, GROUND_COMBO_2, GROUND_COMBO_3, DASH_PIERCE, AIR_CLEAVE
+    }
+
     private static final double CHARGE_BAR_WIDTH = 186.0;
     private static final double CHARGE_BAR_HEIGHT = 9.0;
     private static final String BOSS_CHARGE_TEXT = "蓄力喷吐中！按 [T] 声波打断";
@@ -146,6 +160,7 @@ public final class SandboxTargetBridge implements GameSystem {
 
     // ===== 受击、控场与 Boss 蓄力状态 =====
     private double hitFlashRemaining = 0.0;
+    private double hitStaggerRemaining = 0.0;
     private double stunRemaining = 0.0;
     private double slowRemaining = 0.0;
     private boolean bossCharging = false;
@@ -168,6 +183,9 @@ public final class SandboxTargetBridge implements GameSystem {
     private double lowerAttackCooldown = 0.0;
     private int lowerComboStep = 0;
     private double lowerComboWindowRemaining = 0.0;
+    private double lowerAirHangRemaining = 0.0;
+    private boolean lowerAirCleavePending = false;
+    private AttackStyle lastAttackStyle = AttackStyle.NONE;
     private double jumpBufferRemaining = 0.0;
     private double dashBufferRemaining = 0.0;
     private double attackBufferRemaining = 0.0;
@@ -181,8 +199,10 @@ public final class SandboxTargetBridge implements GameSystem {
     // 供渲染层每帧消费的纯表现提示队列（不参与任何逻辑或确定性哈希）
     private record SlashCue(double x, double y, int facing, int comboStep, Element enchant) {}
     private record DashCue(double x, double y, int facing) {}
+    private record HitCue(double x, double y, int slashDir, Element element, boolean crit, int sparkCount) {}
     private final List<SlashCue> pendingSlashCues = new ArrayList<>(8);
     private final List<DashCue> pendingDashCues = new ArrayList<>(8);
+    private final List<HitCue> pendingHitCues = new ArrayList<>(8);
 
     // ===== 对象池与活跃特效列表 =====
     private final ObjectPool<BeamEffect> beamPool = new ObjectPool<>(BeamEffect::new, BeamEffect::reset, 8, 64);
@@ -266,14 +286,23 @@ public final class SandboxTargetBridge implements GameSystem {
 
     /** 将本帧累积的阿锈近战刀光与冲刺残影表现提示交给 GameJuiceManager 绘制。 */
     public void drainVisualCues(GameJuiceManager juiceManager) {
+        drainVisualCues(juiceManager, null);
+    }
+
+    /** 将本帧累积的刀光、残影、定向火星、十字星芒及刀风音效同步派发至表现层。 */
+    public void drainVisualCues(GameJuiceManager juiceManager, AudioEngine audioEngine) {
         if (juiceManager == null) {
             pendingSlashCues.clear();
             pendingDashCues.clear();
+            pendingHitCues.clear();
             return;
         }
         for (int i = 0; i < pendingSlashCues.size(); i++) {
             SlashCue s = pendingSlashCues.get(i);
             juiceManager.spawnMeleeSlash(s.x(), s.y(), s.facing(), s.comboStep(), s.enchant());
+            if (audioEngine != null) {
+                audioEngine.playSfx(AssetKeys.SFX_MELEE_SLASH);
+            }
         }
         pendingSlashCues.clear();
         for (int i = 0; i < pendingDashCues.size(); i++) {
@@ -281,6 +310,13 @@ public final class SandboxTargetBridge implements GameSystem {
             juiceManager.spawnDashAfterimage(d.x(), d.y(), d.facing());
         }
         pendingDashCues.clear();
+        for (int i = 0; i < pendingHitCues.size(); i++) {
+            HitCue h = pendingHitCues.get(i);
+            Color c = colorForElement(h.element());
+            juiceManager.spawnHitSparks(h.x(), h.y(), h.slashDir(), h.crit() ? COLOR_GOLD : c, h.sparkCount());
+            juiceManager.spawnHitCrossFlash(h.x(), h.y(), h.crit() ? 58.0 : 40.0, h.crit() ? COLOR_GOLD : c, h.crit());
+        }
+        pendingHitCues.clear();
     }
 
     private void onAreaEffectRequest(GameEvent.AreaEffectRequest e) {
@@ -466,6 +502,7 @@ public final class SandboxTargetBridge implements GameSystem {
 
     private void clearTransientStatuses() {
         this.hitFlashRemaining = 0.0;
+        this.hitStaggerRemaining = 0.0;
         this.stunRemaining = 0.0;
         this.slowRemaining = 0.0;
         cancelBossCharge();
@@ -484,6 +521,7 @@ public final class SandboxTargetBridge implements GameSystem {
         }
 
         hitFlashRemaining = Math.max(0.0, hitFlashRemaining - dt);
+        hitStaggerRemaining = Math.max(0.0, hitStaggerRemaining - dt);
         stunRemaining = Math.max(0.0, stunRemaining - dt);
         slowRemaining = Math.max(0.0, slowRemaining - dt);
         if (enchantRemaining > 0.0) {
@@ -508,7 +546,7 @@ public final class SandboxTargetBridge implements GameSystem {
                 }
             }
         } else {
-            if (stunRemaining <= 0.0) {
+            if (stunRemaining <= 0.0 && hitStaggerRemaining <= 0.0) {
                 double speed = moveSpeed;
                 if (slowRemaining > 0.0) {
                     speed *= SLOW_MULTIPLIER;
@@ -602,7 +640,7 @@ public final class SandboxTargetBridge implements GameSystem {
         }
         lowerX = Math.max(LOWER_MIN_X, Math.min(LOWER_MAX_X, lowerX));
 
-        // 2. 跳跃与重力（土狼时间 + 0.12s 预输入缓冲）
+        // 2. 跳跃与重力（土狼时间 + 0.12s 预输入缓冲 + 空中劈砍滞空下劈）
         boolean onGround = lowerY >= LOWER_PLAYER_Y - 0.01 && lowerVy >= 0.0;
         if (onGround) {
             coyoteRemaining = 0.08;
@@ -612,13 +650,29 @@ public final class SandboxTargetBridge implements GameSystem {
         if (jumpBufferRemaining > 0.0 && coyoteRemaining > 0.0) {
             jumpBufferRemaining = 0.0;
             coyoteRemaining = 0.0;
+            lowerAirHangRemaining = 0.0;
+            lowerAirCleavePending = false;
             lowerVy = LOWER_JUMP_VELOCITY;
         }
-        lowerVy += LOWER_GRAVITY * dt;
+        if (lowerAirHangRemaining > 0.0) {
+            lowerAirHangRemaining = Math.max(0.0, lowerAirHangRemaining - dt);
+            lowerVy += LOWER_GRAVITY * 0.20 * dt;
+            if (lowerVy > 35.0) {
+                lowerVy = 35.0;
+            }
+            if (lowerAirHangRemaining <= 0.0 && lowerAirCleavePending) {
+                lowerAirCleavePending = false;
+                lowerVy = Math.max(lowerVy, AIR_CLEAVE_DROP_VY);
+            }
+        } else {
+            lowerVy += LOWER_GRAVITY * dt;
+        }
         lowerY += lowerVy * dt;
         if (lowerY >= LOWER_PLAYER_Y) {
             lowerY = LOWER_PLAYER_Y;
             lowerVy = 0.0;
+            lowerAirHangRemaining = 0.0;
+            lowerAirCleavePending = false;
         }
 
         // 3. 三段近战斩击（带附魔增伤、破绽「破！」暴击与近战击杀 +2 蓝尘）
@@ -648,43 +702,113 @@ public final class SandboxTargetBridge implements GameSystem {
     }
 
     private void performLowerMeleeAttack() {
-        if (lowerComboWindowRemaining <= 0.0 || lowerComboStep >= 3) {
-            lowerComboStep = 1;
+        double startX = lowerX;
+        boolean dashPierce = lowerDashRemaining > 0.0;
+        boolean airCleave = !dashPierce && lowerY < LOWER_PLAYER_Y - 6.0;
+
+        double lunge;
+        int baseDmg;
+        double reach;
+        double verticalTol = LOWER_MELEE_VERTICAL_TOL;
+        double knockback;
+        double staggerSec;
+        int sparkCount;
+        int slashVisualStep;
+
+        if (dashPierce) {
+            lastAttackStyle = AttackStyle.DASH_PIERCE;
+            lowerComboStep = 2;
+            slashVisualStep = 3;
+            lunge = LUNGE_DASH_PIERCE;
+            baseDmg = 42;
+            reach = LOWER_MELEE_RANGE * 1.32;
+            knockback = boss ? 24.0 : 62.0;
+            staggerSec = boss ? 0.16 : 0.32;
+            sparkCount = 12;
+            lowerDashRemaining = Math.max(lowerDashRemaining, 0.08);
+            pendingDashCues.add(new DashCue(lowerX, lowerY, lowerFacing));
+            pendingDashCues.add(new DashCue(lowerX + lowerFacing * 24.0, lowerY, lowerFacing));
+        } else if (airCleave) {
+            lastAttackStyle = AttackStyle.AIR_CLEAVE;
+            lowerComboStep = 2;
+            slashVisualStep = 2;
+            lunge = LUNGE_AIR_CLEAVE;
+            baseDmg = 34;
+            reach = LOWER_MELEE_RANGE * 1.12;
+            verticalTol = LOWER_MELEE_VERTICAL_TOL + 48.0;
+            knockback = boss ? 12.0 : 30.0;
+            staggerSec = boss ? 0.12 : 0.26;
+            sparkCount = 10;
+            lowerAirHangRemaining = AIR_HANG_DURATION;
+            lowerAirCleavePending = true;
+            lowerVy = Math.min(lowerVy, 18.0);
         } else {
-            lowerComboStep++;
+            if (lowerComboWindowRemaining <= 0.0 || lowerComboStep >= 3) {
+                lowerComboStep = 1;
+            } else {
+                lowerComboStep++;
+            }
+            slashVisualStep = lowerComboStep;
+            switch (lowerComboStep) {
+                case 1 -> {
+                    lastAttackStyle = AttackStyle.GROUND_COMBO_1;
+                    lunge = LUNGE_STEP_1;
+                    baseDmg = 24;
+                    reach = LOWER_MELEE_RANGE;
+                    knockback = boss ? 8.0 : 18.0;
+                    staggerSec = boss ? 0.10 : 0.22;
+                    sparkCount = 8;
+                }
+                case 2 -> {
+                    lastAttackStyle = AttackStyle.GROUND_COMBO_2;
+                    lunge = LUNGE_STEP_2;
+                    baseDmg = 30;
+                    reach = LOWER_MELEE_RANGE;
+                    knockback = boss ? 10.0 : 24.0;
+                    staggerSec = boss ? 0.12 : 0.24;
+                    sparkCount = 10;
+                }
+                default -> {
+                    lastAttackStyle = AttackStyle.GROUND_COMBO_3;
+                    lunge = LUNGE_STEP_3;
+                    baseDmg = 48;
+                    reach = LOWER_MELEE_RANGE * 1.18;
+                    knockback = boss ? 28.0 : 75.0;
+                    staggerSec = boss ? 0.16 : 0.34;
+                    sparkCount = 14;
+                }
+            }
         }
+
+        lowerX = Math.max(LOWER_MIN_X, Math.min(LOWER_MAX_X, lowerX + lunge * lowerFacing));
         lowerAttackCooldown = LOWER_ATTACK_COOLDOWN;
         lowerComboWindowRemaining = LOWER_COMBO_WINDOW;
 
         Element activeEnchant = enchantRemaining > 0.0 ? enchantElement : null;
-        pendingSlashCues.add(new SlashCue(lowerX, lowerY - 8.0, lowerFacing, lowerComboStep, activeEnchant));
+        pendingSlashCues.add(new SlashCue(lowerX, lowerY - 8.0, lowerFacing, slashVisualStep, activeEnchant));
 
         if (!alive) {
             return;
         }
-        double signedDx = (enemyX - lowerX) * lowerFacing;
+        double sweepOrigin = lowerFacing >= 0 ? Math.min(startX, lowerX) : Math.max(startX, lowerX);
+        double signedDx = (enemyX - sweepOrigin) * lowerFacing;
         double absDy = Math.abs(enemyY - lowerY);
-        double reach = lowerComboStep == 3 ? LOWER_MELEE_RANGE * 1.18 : LOWER_MELEE_RANGE;
-        if (signedDx < -30.0 || signedDx > reach + currentEnemyRadius
-                || absDy > currentEnemyRadius + LOWER_MELEE_VERTICAL_TOL) {
+        if (signedDx < -30.0 || signedDx > reach + lunge + currentEnemyRadius
+                || absDy > currentEnemyRadius + verticalTol) {
             return;
         }
 
-        int baseDmg = switch (lowerComboStep) {
-            case 1 -> 24;
-            case 2 -> 30;
-            default -> 48;
-        };
         if (activeEnchant != null) {
             baseDmg = (int) Math.round(baseDmg * 1.45);
         }
         boolean breakStrike = stunRemaining > 0.0 || slowRemaining > 0.0;
         int finalDmg = breakStrike ? (int) Math.round(baseDmg * 1.6) : baseDmg;
 
-        // 第三段重斩击退 + 武器附魔元素触发
-        if (lowerComboStep == 3) {
-            enemyX = Math.min(KNOCKBACK_MAX_X, enemyX + 75.0 * lowerFacing);
-            enemyX = Math.max(MIN_X, enemyX);
+        // 敌人微击退与独立受击硬直（不污染眩晕状态）
+        enemyX = Math.max(MIN_X, Math.min(KNOCKBACK_MAX_X, enemyX + knockback * lowerFacing));
+        hitStaggerRemaining = Math.max(hitStaggerRemaining, staggerSec);
+        if (dashPierce) {
+            spawnText(enemyX, enemyY - currentEnemyRadius - 36.0, "穿刺斩!", COLOR_GOLD, true);
         }
         if (activeEnchant != null) {
             switch (activeEnchant) {
@@ -700,6 +824,9 @@ public final class SandboxTargetBridge implements GameSystem {
                 case PURIFY_HEAT -> finalDmg += 14;
             }
         }
+
+        boolean critHit = breakStrike || dashPierce || lastAttackStyle == AttackStyle.GROUND_COMBO_3;
+        pendingHitCues.add(new HitCue(enemyX, enemyY, lowerFacing, activeEnchant, critHit, sparkCount));
 
         if (breakStrike && eventBus != null) {
             hitFlashRemaining = HIT_FLASH_DURATION;
@@ -929,6 +1056,18 @@ public final class SandboxTargetBridge implements GameSystem {
 
     public double getLastHitFlashRemaining() {
         return hitFlashRemaining;
+    }
+
+    public double getEnemyHitStaggerRemaining() {
+        return hitStaggerRemaining;
+    }
+
+    public AttackStyle getLastAttackStyle() {
+        return lastAttackStyle;
+    }
+
+    public int getLowerComboStep() {
+        return lowerComboStep;
     }
 
     public boolean isBossCharging() {

@@ -1,7 +1,9 @@
 package com.nwpu.dome.engine;
 
+import com.nwpu.dome.api.CardView;
 import com.nwpu.dome.api.Command;
 import com.nwpu.dome.api.CommandSource;
+import com.nwpu.dome.api.EnemyView;
 import com.nwpu.dome.api.WorldView;
 
 import java.util.ArrayDeque;
@@ -43,6 +45,8 @@ public final class LocalInputCommandSource implements CommandSource {
     private boolean moveLeftPressed = false;
     private boolean moveRightPressed = false;
     private int lastMoveDir = 0;
+    private int pendingAimAttackDir = 0;
+    private boolean pendingMoveRestore = false;
 
     private boolean draggingCard = false;
     private int dragSlotIndex = -1;
@@ -117,6 +121,118 @@ public final class LocalInputCommandSource implements CommandSource {
         this.moveRightPressed = pressed;
     }
 
+    /**
+     * 入队一次“朝光标方向转身并立即挥砍”指令（不修改玩家持续按住的 A/D 移动键状态）。
+     */
+    public void enqueueAimedAttack(int aimDir) {
+        int dir = Integer.compare(aimDir, 0);
+        if (dir == 0) {
+            enqueue(new Command.Attack());
+            return;
+        }
+        this.pendingAimAttackDir = dir;
+    }
+
+    /**
+     * 扫描手牌中第一对同名、同级（&lt;3）且均未处于 3 级二选一待选分支状态的卡牌，返回合成指令。
+     */
+    public static Optional<Command.MergeCard> findSmartMergeCommand(List<CardView> hand) {
+        if (hand == null || hand.size() < 2) {
+            return Optional.empty();
+        }
+        for (int i = 0; i < hand.size(); i++) {
+            CardView a = hand.get(i);
+            if (a == null || a.awaitingBranchChoice() || a.level() >= 3) {
+                continue;
+            }
+            for (int j = i + 1; j < hand.size(); j++) {
+                CardView b = hand.get(j);
+                if (b == null || b.awaitingBranchChoice() || b.level() >= 3) {
+                    continue;
+                }
+                if (a.cardDefId() == b.cardDefId() && a.level() == b.level()) {
+                    int fromSlot = Math.min(a.slotIndex(), b.slotIndex());
+                    int toSlot = Math.max(a.slotIndex(), b.slotIndex());
+                    return Optional.of(new Command.MergeCard(fromSlot, toSlot));
+                }
+            }
+        }
+        return Optional.empty();
+    }
+
+    /** 查找并直接入队一键智能合成指令。 */
+    public Optional<Command.MergeCard> enqueueSmartMerge(WorldView world) {
+        if (world == null) {
+            return Optional.empty();
+        }
+        Optional<Command.MergeCard> found = findSmartMergeCommand(world.handCards());
+        found.ifPresent(this::enqueue);
+        return found;
+    }
+
+    /**
+     * 解析速发目标坐标：优先锁定距前哨信标最近（X 最小，平局取 ID 最小）的存活敌人；
+     * 无存活敌人时返回战场中央 {@code (640.0, 420.0)}。
+     */
+    public static double[] resolveQuickCastTarget(WorldView world) {
+        if (world != null && world.enemies() != null) {
+            EnemyView best = null;
+            for (int i = 0; i < world.enemies().size(); i++) {
+                EnemyView e = world.enemies().get(i);
+                if (e == null || e.hp() <= 0) {
+                    continue;
+                }
+                if (best == null || e.x() < best.x()
+                        || (e.x() == best.x() && e.id() < best.id())) {
+                    best = e;
+                }
+            }
+            if (best != null) {
+                return new double[]{best.x(), best.y()};
+            }
+        }
+        return new double[]{640.0, 420.0};
+    }
+
+    /**
+     * 无拖拽右键速发指定槽位手牌至当前最近存活敌人（无敌时落战场中央）。
+     */
+    public boolean enqueueQuickCastToNearest(WorldView world, int slotIndex) {
+        if (world == null || slotIndex < 0 || world.handCards() == null) {
+            return false;
+        }
+        CardView targetCard = null;
+        for (int i = 0; i < world.handCards().size(); i++) {
+            CardView c = world.handCards().get(i);
+            if (c != null && c.slotIndex() == slotIndex) {
+                targetCard = c;
+                break;
+            }
+        }
+        if (targetCard == null || targetCard.awaitingBranchChoice()) {
+            return false;
+        }
+        double[] xy = resolveQuickCastTarget(world);
+        enqueue(new Command.CastCard(slotIndex, xy[0], xy[1], false));
+        return true;
+    }
+
+    /** 判断本 tick 玩家是否存在主动下层操控输入（用于覆盖下层自动辅助 AI）。 */
+    public boolean hasManualLowerInput() {
+        if (moveLeftPressed || moveRightPressed || pendingAimAttackDir != 0) {
+            return true;
+        }
+        for (Command cmd : commandQueue) {
+            if (cmd instanceof Command.Move
+                    || cmd instanceof Command.Jump
+                    || cmd instanceof Command.Dash
+                    || cmd instanceof Command.Attack) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // ===== 手牌拖拽辅助 =====
 
     /** 开始拖拽指定槽位的手牌。 */
@@ -172,6 +288,8 @@ public final class LocalInputCommandSource implements CommandSource {
         moveLeftPressed = false;
         moveRightPressed = false;
         lastMoveDir = 0;
+        pendingAimAttackDir = 0;
+        pendingMoveRestore = false;
         resetDragState();
     }
 
@@ -184,8 +302,29 @@ public final class LocalInputCommandSource implements CommandSource {
 
     @Override
     public List<Command> poll(WorldView world, long tick) {
+        if (pendingAimAttackDir != 0) {
+            int aimDir = pendingAimAttackDir;
+            pendingAimAttackDir = 0;
+            pendingMoveRestore = true;
+            lastMoveDir = aimDir;
+
+            List<Command> batch = new ArrayList<>(commandQueue.size() + 2);
+            batch.add(new Command.Move(aimDir));
+            batch.add(new Command.Attack());
+            while (!commandQueue.isEmpty()) {
+                batch.add(commandQueue.pollFirst());
+            }
+            return List.copyOf(batch);
+        }
+
         int dir = (moveRightPressed ? 1 : 0) - (moveLeftPressed ? 1 : 0);
-        boolean emitMove = (dir != 0) || (lastMoveDir != 0);
+        boolean emitMove;
+        if (pendingMoveRestore) {
+            pendingMoveRestore = false;
+            emitMove = true;
+        } else {
+            emitMove = (dir != 0) || (lastMoveDir != 0);
+        }
         lastMoveDir = dir;
 
         if (!emitMove && commandQueue.isEmpty()) {

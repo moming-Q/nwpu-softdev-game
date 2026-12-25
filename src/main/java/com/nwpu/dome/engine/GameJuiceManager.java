@@ -53,6 +53,8 @@ public final class GameJuiceManager {
     public static final double HITSTOP_HEAVY = 4.0 / 60.0;
     /** 触发「破！」双倍重击顿帧时长（6 帧 @ 60Hz）。 */
     public static final double HITSTOP_BREAK = 6.0 / 60.0;
+    /** COMBO 连击维持窗口（秒）。 */
+    public static final double COMBO_WINDOW_SECONDS = 2.5;
 
     /** 顶部蓝尘 HUD 图标磁吸终点 X 坐标（逻辑分辨率 1280×720）。 */
     public static final double HUD_DUST_TARGET_X = 355.0;
@@ -104,7 +106,7 @@ public final class GameJuiceManager {
     private static final Color COLOR_AIM_FILL_GALE = Color.rgb(255, 209, 102, 0.14);
     private static final Color COLOR_LOCK_BRACKET = Color.web("#FFD166");
 
-    // 四元素战术法术几何特效预缓存配色（BlendMode.ADD 叠加层）
+    // 四元素战术法术几何特效预缓存配色（全量 SRC_OVER 分层发光绘制）
     private static final Color COLOR_HEAT_OUTER = Color.rgb(255, 134, 32, 0.72);
     private static final Color COLOR_HEAT_MID = Color.rgb(255, 198, 76, 0.86);
     private static final Color COLOR_HEAT_CORE = Color.rgb(255, 250, 224, 0.96);
@@ -120,6 +122,14 @@ public final class GameJuiceManager {
     private static final Font FONT_POPUP_NORMAL = Font.font("Microsoft YaHei UI", FontWeight.BOLD, 18);
     private static final Font FONT_POPUP_CRIT = Font.font("Microsoft YaHei UI", FontWeight.EXTRA_BOLD, 24);
     private static final Font FONT_BREAK_STAMP = Font.font("Microsoft YaHei UI", FontWeight.EXTRA_BOLD, 34);
+    private static final Font FONT_COMBO_LABEL = Font.font("Consolas", FontWeight.BOLD, 11);
+    private static final Font FONT_COMBO_NUM = Font.font("Consolas", FontWeight.EXTRA_BOLD, 28);
+    private static final Color COLOR_COMBO_BG = Color.rgb(10, 22, 32, 0.88);
+    private static final Color COLOR_COMBO_TRACK = Color.rgb(255, 255, 255, 0.16);
+    private static final Color COLOR_COMBO_HIGH = Color.web("#FF8844");
+    private static final double SPARK_GRAVITY = 640.0;
+    private static final double COMBO_HUD_X = 1142.0;
+    private static final double COMBO_HUD_Y = 108.0;
 
     // 预缓存瞄准虚线数组
     private static final double[] AIM_ARC_DASH = {12.0, 8.0};
@@ -130,6 +140,8 @@ public final class GameJuiceManager {
     private final double[] hexY = new double[6];
     private final double[] flameX = new double[4];
     private final double[] flameY = new double[4];
+    private final double[] starX = new double[4];
+    private final double[] starY = new double[4];
 
     private final Random visualRandom;
 
@@ -139,8 +151,12 @@ public final class GameJuiceManager {
     private double shakeOffsetX = 0.0;
     private double shakeOffsetY = 0.0;
 
-    // 2. 蓝尘 HUD 弹跳缩放
+    // 2. 蓝尘 HUD 弹跳缩放与 COMBO 连击状态
     private double blueDustHudScale = 1.0;
+    private int comboCount = 0;
+    private double comboRemaining = 0.0;
+    private int maxComboAchieved = 0;
+    private double comboPopScale = 1.0;
 
     // 3. 弹簧手牌悬停插值状态（6 槽）
     private final double[] handSlotLift = new double[HAND_SLOT_COUNT];
@@ -174,6 +190,12 @@ public final class GameJuiceManager {
     private final ObjectPool<ElementalSpellVfx> spellVfxPool = new ObjectPool<>(
             ElementalSpellVfx::new, ElementalSpellVfx::reset, 12, 48
     );
+    private final ObjectPool<HitSpark> sparkPool = new ObjectPool<>(
+            HitSpark::new, HitSpark::reset, 32, 192
+    );
+    private final ObjectPool<HitCrossFlash> crossFlashPool = new ObjectPool<>(
+            HitCrossFlash::new, HitCrossFlash::reset, 8, 32
+    );
 
     private final List<DamagePopup> activePopups = new ArrayList<>(32);
     private final List<BreakStamp> activeStamps = new ArrayList<>(8);
@@ -182,6 +204,8 @@ public final class GameJuiceManager {
     private final List<MeleeSlash> activeSlashes = new ArrayList<>(16);
     private final List<DashAfterimage> activeAfterimages = new ArrayList<>(16);
     private final List<ElementalSpellVfx> activeSpellVfx = new ArrayList<>(16);
+    private final List<HitSpark> activeHitSparks = new ArrayList<>(48);
+    private final List<HitCrossFlash> activeCrossFlashes = new ArrayList<>(16);
 
     /**
      * 构造打击感与特效管理器。
@@ -324,7 +348,7 @@ public final class GameJuiceManager {
     }
 
     /**
-     * 生成四元素战术法术标志性几何特效（对象池复用，渲染时启用 {@link BlendMode#ADD} 叠加光效）。
+     * 生成四元素战术法术标志性几何特效（对象池复用，使用 {@link BlendMode#SRC_OVER} 分层发光绘制）。
      */
     public void spawnElementalSpellVfx(double x, double y, double radius, Element element) {
         if (element == null) {
@@ -344,6 +368,74 @@ public final class GameJuiceManager {
         };
         vfx.seed = visualRandom.nextDouble() * Math.PI * 2.0;
         activeSpellVfx.add(vfx);
+    }
+
+    /**
+     * 生成高速受击火星粒子（对象池复用；{@code count <= 0} 时随机 8–14 枚顺挥刀方向炸射）。
+     */
+    public void spawnHitSparks(double x, double y, int slashDir, Color color, int count) {
+        int actualCount = count <= 0
+                ? (8 + visualRandom.nextInt(7))
+                : Math.max(1, Math.min(24, count));
+        Color sparkColor = color != null ? color : COLOR_CRIT_GOLD;
+        double baseAngle = slashDir > 0 ? 0.0 : (slashDir < 0 ? Math.PI : 0.0);
+        double spread = slashDir == 0 ? Math.PI * 2.0 : Math.PI * 0.62;
+        for (int i = 0; i < actualCount; i++) {
+            HitSpark spark = sparkPool.acquire();
+            double angle = baseAngle + (visualRandom.nextDouble() - 0.5) * spread;
+            double speed = 260.0 + visualRandom.nextDouble() * 380.0;
+            spark.x = x;
+            spark.y = y;
+            spark.vx = Math.cos(angle) * speed;
+            spark.vy = Math.sin(angle) * speed - (slashDir == 0 ? 40.0 : 85.0);
+            spark.color = sparkColor;
+            spark.age = 0.0;
+            spark.life = 0.16 + visualRandom.nextDouble() * 0.16;
+            spark.width = 2.0 + visualRandom.nextDouble() * 1.4;
+            activeHitSparks.add(spark);
+        }
+    }
+
+    /**
+     * 生成倾斜交叉的十字斩击星芒（对象池复用，全量 {@link BlendMode#SRC_OVER}）。
+     */
+    public void spawnHitCrossFlash(double x, double y, double size, Color color, boolean crit) {
+        HitCrossFlash flash = crossFlashPool.acquire();
+        flash.x = x;
+        flash.y = y;
+        flash.size = Math.max(18.0, size);
+        flash.color = color != null ? color : COLOR_CRIT_GOLD;
+        flash.crit = crit;
+        flash.angleDeg = crit ? -14.0 : (visualRandom.nextDouble() * 28.0 - 14.0);
+        flash.age = 0.0;
+        flash.life = crit ? 0.22 : 0.14;
+        activeCrossFlashes.add(flash);
+    }
+
+    /** 登记一次有效命中，刷新 2.5s COMBO 连击窗口并触发徽标弹跳。 */
+    public void registerComboHit() {
+        comboCount++;
+        comboRemaining = COMBO_WINDOW_SECONDS;
+        if (comboCount > maxComboAchieved) {
+            maxComboAchieved = comboCount;
+        }
+        comboPopScale = Math.min(1.48, 1.24 + comboCount * 0.015);
+    }
+
+    public int getComboCount() {
+        return comboCount;
+    }
+
+    public double getComboRemaining() {
+        return comboRemaining;
+    }
+
+    public int getMaxComboAchieved() {
+        return maxComboAchieved;
+    }
+
+    public double getComboPopScale() {
+        return comboPopScale;
     }
 
     // ==================== 5. 死亡磁吸贝塞尔蓝尘飞球 ====================
@@ -572,6 +664,7 @@ public final class GameJuiceManager {
         }
 
         bus.subscribe(GameEvent.DamageRequest.class, e -> {
+            registerComboHit();
             if (e.fromMelee()) {
                 triggerHitstop(HITSTOP_LIGHT);
                 addTrauma(0.14);
@@ -586,6 +679,10 @@ public final class GameJuiceManager {
             if (e.element() != null) {
                 spawnElementalSpellVfx(e.centerX(), e.centerY(), e.radius(), e.element());
             }
+            if (e.baseAmount() > 0) {
+                spawnHitSparks(e.centerX(), e.centerY(), 0, color, 10);
+                spawnHitCrossFlash(e.centerX(), e.centerY(), 46.0, color, false);
+            }
             if (e.radius() >= 1500.0) {
                 triggerHitstop(HITSTOP_HEAVY);
                 addTrauma(0.55);
@@ -598,11 +695,14 @@ public final class GameJuiceManager {
         });
 
         bus.subscribe(GameEvent.BreakStrikeTriggered.class, e -> {
+            registerComboHit();
             triggerHitstop(HITSTOP_BREAK);
             addTrauma(0.55);
             spawnDamagePopup(e.x(), e.y() - 18.0, "-" + e.finalDamage(), COLOR_CRIT_GOLD, true);
             spawnBreakStamp(e.x(), e.y() - 28.0, true);
             spawnShockwave(e.x(), e.y(), 120.0, COLOR_CYAN_ACCENT);
+            spawnHitSparks(e.x(), e.y(), 0, COLOR_CRIT_GOLD, 14);
+            spawnHitCrossFlash(e.x(), e.y(), 64.0, COLOR_CRIT_GOLD, true);
         });
 
         bus.subscribe(GameEvent.EnemyKilled.class, e -> {
@@ -651,11 +751,24 @@ public final class GameJuiceManager {
             shakeOffsetY = 0.0;
         }
 
-        // 3. 蓝尘 HUD 弹跳衰减回 1.0
+        // 3. 蓝尘 HUD 弹跳衰减与 COMBO 连击窗口倒计时
         if (blueDustHudScale > 1.0) {
             blueDustHudScale = 1.0 + (blueDustHudScale - 1.0) * Math.exp(-12.0 * dt);
             if (blueDustHudScale < 1.002) {
                 blueDustHudScale = 1.0;
+            }
+        }
+        if (comboRemaining > 0.0) {
+            comboRemaining = Math.max(0.0, comboRemaining - dt);
+            if (comboRemaining <= 0.0) {
+                comboCount = 0;
+                comboPopScale = 1.0;
+            }
+        }
+        if (comboPopScale > 1.0) {
+            comboPopScale = 1.0 + (comboPopScale - 1.0) * Math.exp(-14.0 * dt);
+            if (comboPopScale < 1.004) {
+                comboPopScale = 1.0;
             }
         }
 
@@ -770,33 +883,61 @@ public final class GameJuiceManager {
                 swapRemove(activeSpellVfx, i, spellVfxPool);
             }
         }
+
+        // 12. 更新高速受击火星粒子
+        double sparkDrag = Math.exp(-4.2 * dt);
+        for (int i = activeHitSparks.size() - 1; i >= 0; i--) {
+            HitSpark s = activeHitSparks.get(i);
+            s.age += dt;
+            if (s.age >= s.life) {
+                swapRemove(activeHitSparks, i, sparkPool);
+                continue;
+            }
+            s.vx *= sparkDrag;
+            s.vy = s.vy * sparkDrag + SPARK_GRAVITY * dt;
+            s.x += s.vx * dt;
+            s.y += s.vy * dt;
+        }
+
+        // 13. 更新交叉十字斩击星芒
+        for (int i = activeCrossFlashes.size() - 1; i >= 0; i--) {
+            HitCrossFlash f = activeCrossFlashes.get(i);
+            f.age += dt;
+            if (f.age >= f.life) {
+                swapRemove(activeCrossFlashes, i, crossFlashPool);
+            }
+        }
     }
 
     /**
-     * 渲染世界空间特效层（随相机震屏偏移）：冲刺残影 → 冲击波 → 元素战术法术几何特效 → 弯月刀光 → 抛物线飘字 → 「破！」印章。
+     * 渲染世界空间特效层（随相机震屏偏移）：冲刺残影 → 冲击波 → 元素法术 → 弯月刀光 → 十字星芒 → 受击火星 → 抛物线飘字 → 「破！」印章。
      */
     public void renderWorldEffects(GraphicsContext g) {
         if (g == null) {
             return;
         }
         g.save();
+        g.setGlobalBlendMode(BlendMode.SRC_OVER);
         renderAfterimages(g);
         renderShockwaves(g);
         renderElementalSpellVfx(g);
         renderMeleeSlashes(g);
+        renderHitCrossFlashes(g);
+        renderHitSparks(g);
         renderDamagePopups(g);
         renderBreakStamps(g);
         g.restore();
     }
 
     /**
-     * 渲染屏幕空间特效层（不受相机震屏影响）：磁吸贝塞尔蓝尘飞球。
+     * 渲染屏幕空间特效层（不受相机震屏影响）：磁吸贝塞尔蓝尘飞球 + COMBO 连击徽标。
      */
     public void renderScreenEffects(GraphicsContext g) {
-        if (g == null || activeDustOrbs.isEmpty()) {
+        if (g == null) {
             return;
         }
         g.save();
+        g.setGlobalBlendMode(BlendMode.SRC_OVER);
         for (int i = 0; i < activeDustOrbs.size(); i++) {
             DustOrb o = activeDustOrbs.get(i);
             double progress = o.age / o.life;
@@ -819,7 +960,127 @@ public final class GameJuiceManager {
             g.setFill(COLOR_DUST_CORE);
             g.fillOval(o.x - o.radius * 0.72, o.y - o.radius * 0.72, o.radius * 1.44, o.radius * 1.44);
         }
+        renderComboBadge(g);
         g.restore();
+    }
+
+    private void renderComboBadge(GraphicsContext g) {
+        if (comboCount < 2 || comboRemaining <= 0.0) {
+            return;
+        }
+        double ratio = clamp01(comboRemaining / COMBO_WINDOW_SECONDS);
+        Color accent = comboCount >= 10 ? COLOR_COMBO_HIGH
+                : (comboCount >= 5 ? COLOR_CRIT_GOLD : COLOR_CYAN_ACCENT);
+        double fadeAlpha = ratio < 0.25 ? (ratio / 0.25) : 1.0;
+
+        g.save();
+        g.translate(COMBO_HUD_X, COMBO_HUD_Y);
+        g.rotate(-6.0);
+        g.scale(comboPopScale, comboPopScale);
+        g.setGlobalAlpha(fadeAlpha);
+
+        g.setFill(COLOR_COMBO_BG);
+        g.fillRoundRect(-62.0, -28.0, 124.0, 56.0, 8.0, 8.0);
+        g.setStroke(accent);
+        g.setLineWidth(2.2);
+        g.strokeRoundRect(-62.0, -28.0, 124.0, 56.0, 8.0, 8.0);
+
+        g.setTextAlign(TextAlignment.CENTER);
+        g.setFont(FONT_COMBO_LABEL);
+        g.setFill(COLOR_DEFAULT_STEEL);
+        g.fillText("COMBO", -22.0, -10.0);
+
+        g.setFont(FONT_COMBO_NUM);
+        g.setFill(COLOR_SHADOW);
+        g.fillText("×" + comboCount, 12.0, 13.0);
+        g.setFill(accent);
+        g.fillText("×" + comboCount, 10.0, 11.0);
+
+        // 2.5s 衰减倒计时槽
+        double barW = 104.0;
+        g.setFill(COLOR_COMBO_TRACK);
+        g.fillRoundRect(-52.0, 18.0, barW, 4.5, 2.2, 2.2);
+        g.setFill(accent);
+        g.fillRoundRect(-52.0, 18.0, barW * ratio, 4.5, 2.2, 2.2);
+
+        g.restore();
+    }
+
+    private void renderHitSparks(GraphicsContext g) {
+        if (activeHitSparks.isEmpty()) {
+            return;
+        }
+        g.save();
+        g.setGlobalBlendMode(BlendMode.SRC_OVER);
+        for (int i = 0; i < activeHitSparks.size(); i++) {
+            HitSpark s = activeHitSparks.get(i);
+            double t = clamp01(s.age / s.life);
+            double alpha = 1.0 - t * t;
+            double tailX = s.x - s.vx * 0.032;
+            double tailY = s.y - s.vy * 0.032;
+
+            g.setGlobalAlpha(alpha * 0.86);
+            g.setStroke(s.color);
+            g.setLineWidth(s.width * (1.0 - t * 0.45));
+            g.strokeLine(tailX, tailY, s.x, s.y);
+
+            g.setGlobalAlpha(alpha);
+            g.setStroke(COLOR_PURE_WHITE);
+            g.setLineWidth(Math.max(1.0, s.width * 0.48));
+            g.strokeLine(s.x - s.vx * 0.015, s.y - s.vy * 0.015, s.x, s.y);
+        }
+        g.restore();
+    }
+
+    private void renderHitCrossFlashes(GraphicsContext g) {
+        if (activeCrossFlashes.isEmpty()) {
+            return;
+        }
+        g.save();
+        g.setGlobalBlendMode(BlendMode.SRC_OVER);
+        for (int i = 0; i < activeCrossFlashes.size(); i++) {
+            HitCrossFlash f = activeCrossFlashes.get(i);
+            double t = clamp01(f.age / f.life);
+            double alpha = 1.0 - t * t;
+            double arm = f.size * (0.45 + 0.72 * easeOutCubic(t));
+            double thick = Math.max(2.0, (f.crit ? 10.5 : 7.0) * (1.0 - t * 0.78));
+
+            g.save();
+            g.translate(f.x, f.y);
+            g.rotate(f.angleDeg);
+
+            drawDiamondCross(g, arm, thick, f.color, alpha * 0.78);
+            drawDiamondCross(g, arm * 0.72, thick * 0.48, COLOR_PURE_WHITE, alpha);
+            g.restore();
+        }
+        g.restore();
+    }
+
+    private void drawDiamondCross(GraphicsContext g, double arm, double thick, Color color, double alpha) {
+        g.setGlobalAlpha(alpha);
+        g.setFill(color);
+        // 水平锋芒
+        starX[0] = -arm;
+        starY[0] = 0.0;
+        starX[1] = 0.0;
+        starY[1] = -thick;
+        starX[2] = arm;
+        starY[2] = 0.0;
+        starX[3] = 0.0;
+        starY[3] = thick;
+        g.fillPolygon(starX, starY, 4);
+
+        // 垂直锋芒
+        double vArm = arm * 0.86;
+        starX[0] = 0.0;
+        starY[0] = -vArm;
+        starX[1] = thick;
+        starY[1] = 0.0;
+        starX[2] = 0.0;
+        starY[2] = vArm;
+        starX[3] = -thick;
+        starY[3] = 0.0;
+        g.fillPolygon(starX, starY, 4);
     }
 
     private void renderAfterimages(GraphicsContext g) {
@@ -1272,6 +1533,26 @@ public final class GameJuiceManager {
         return activeSpellVfx.size();
     }
 
+    /** 当前活跃受击火星粒子数量。 */
+    public int getActiveHitSparkCount() {
+        return activeHitSparks.size();
+    }
+
+    /** 当前活跃十字斩击星芒数量。 */
+    public int getActiveHitCrossFlashCount() {
+        return activeCrossFlashes.size();
+    }
+
+    /** 返回受击火星粒子对象池。 */
+    public ObjectPool<HitSpark> getHitSparkPool() {
+        return sparkPool;
+    }
+
+    /** 返回十字斩击星芒对象池。 */
+    public ObjectPool<HitCrossFlash> getHitCrossFlashPool() {
+        return crossFlashPool;
+    }
+
     /** 返回四元素法术特效对象池（供 F3 / 单测读取复用率）。 */
     public ObjectPool<ElementalSpellVfx> getSpellVfxPool() {
         return spellVfxPool;
@@ -1286,16 +1567,22 @@ public final class GameJuiceManager {
                 + dustOrbPool.getReusedCount()
                 + slashPool.getReusedCount()
                 + afterimagePool.getReusedCount()
-                + spellVfxPool.getReusedCount();
+                + spellVfxPool.getReusedCount()
+                + sparkPool.getReusedCount()
+                + crossFlashPool.getReusedCount();
     }
 
-    /** 清空全部活跃特效并将实体归还各自对象池，同时复位顿帧、震屏与挤压状态。 */
+    /** 清空全部活跃特效并将实体归还各自对象池，同时复位顿帧、震屏、连击与挤压状态。 */
     public void clear() {
         hitstopRemaining = 0.0;
         trauma = 0.0;
         shakeOffsetX = 0.0;
         shakeOffsetY = 0.0;
         blueDustHudScale = 1.0;
+        comboCount = 0;
+        comboRemaining = 0.0;
+        maxComboAchieved = 0;
+        comboPopScale = 1.0;
 
         for (SquashState s : enemySquashes.values()) {
             squashPool.release(s);
@@ -1309,6 +1596,8 @@ public final class GameJuiceManager {
         releaseAll(activeSlashes, slashPool);
         releaseAll(activeAfterimages, afterimagePool);
         releaseAll(activeSpellVfx, spellVfxPool);
+        releaseAll(activeHitSparks, sparkPool);
+        releaseAll(activeCrossFlashes, crossFlashPool);
     }
 
     private static <T> void releaseAll(List<T> list, ObjectPool<T> pool) {
@@ -1544,6 +1833,52 @@ public final class GameJuiceManager {
             age = 0.0;
             life = 0.62;
             seed = 0.0;
+        }
+    }
+
+    /** 池化高速受击火星粒子实体。 */
+    public static final class HitSpark {
+        double x;
+        double y;
+        double vx;
+        double vy;
+        Color color = COLOR_CRIT_GOLD;
+        double age;
+        double life = 0.22;
+        double width = 2.4;
+
+        void reset() {
+            x = 0.0;
+            y = 0.0;
+            vx = 0.0;
+            vy = 0.0;
+            color = COLOR_CRIT_GOLD;
+            age = 0.0;
+            life = 0.22;
+            width = 2.4;
+        }
+    }
+
+    /** 池化交叉十字斩击星芒实体。 */
+    public static final class HitCrossFlash {
+        double x;
+        double y;
+        double size = 48.0;
+        Color color = COLOR_CRIT_GOLD;
+        boolean crit;
+        double angleDeg;
+        double age;
+        double life = 0.16;
+
+        void reset() {
+            x = 0.0;
+            y = 0.0;
+            size = 48.0;
+            color = COLOR_CRIT_GOLD;
+            crit = false;
+            angleDeg = 0.0;
+            age = 0.0;
+            life = 0.16;
         }
     }
 }

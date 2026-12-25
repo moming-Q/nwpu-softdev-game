@@ -1,5 +1,6 @@
 package com.nwpu.dome.engine;
 
+import com.nwpu.dome.api.CardView;
 import com.nwpu.dome.api.Command;
 import com.nwpu.dome.api.CommandSource;
 import com.nwpu.dome.api.ConfigRepository;
@@ -39,6 +40,8 @@ public final class BattleSession {
 
     private static final long VISUAL_SEED_SALT = 0x9E3779B97F4A7C15L;
     private static final double DEFAULT_DRAG_TIME_SCALE = 0.2;
+    /** Tab 主动战术慢放与三级分支弹窗自动慢放倍率。 */
+    public static final double TACTICAL_SLOW_TIME_SCALE = 0.15;
 
     private final int levelId;
     private final long randomSeed;
@@ -56,6 +59,8 @@ public final class BattleSession {
     private final double dragTimeScale;
 
     private boolean dragSlowMotion = false;
+    private boolean tacticalSlowMotion = false;
+    private boolean branchChoiceSlowMotion = false;
     private long dispatchedCommandCount = 0L;
 
     /**
@@ -128,16 +133,74 @@ public final class BattleSession {
         return visualRandom;
     }
 
-    // ===== 拖牌战术慢放控制 =====
+    // ===== 拖牌 / 主动 / 分支弹窗战术慢放控制 =====
 
     /** 开启或关闭拖牌慢放（默认缩放至 0.2x，不改变固定逻辑步长）。 */
     public void setDragSlowMotion(boolean active) {
         this.dragSlowMotion = active;
-        this.loop.setTimeScale(active ? dragTimeScale : 1.0);
+        recomputeTimeScale();
     }
 
     public boolean isDragSlowMotion() {
         return dragSlowMotion;
+    }
+
+    /** 开启或关闭按住 Tab 触发的 0.15x 主动战术慢放。 */
+    public void setTacticalSlowMotion(boolean active) {
+        this.tacticalSlowMotion = active;
+        recomputeTimeScale();
+    }
+
+    public boolean isTacticalSlowMotion() {
+        return tacticalSlowMotion;
+    }
+
+    /** 开启或关闭三级合成二选一分支弹窗自动触发的 0.15x 慢放。 */
+    public void setBranchChoiceSlowMotion(boolean active) {
+        this.branchChoiceSlowMotion = active;
+        recomputeTimeScale();
+    }
+
+    public boolean isBranchChoiceSlowMotion() {
+        return branchChoiceSlowMotion;
+    }
+
+    /** 任一战术慢放源处于激活状态时返回 true。 */
+    public boolean isSlowMotionActive() {
+        return dragSlowMotion || tacticalSlowMotion || branchChoiceSlowMotion;
+    }
+
+    /** 根据当前手牌是否存在待选 3 级分支卡牌，自动同步分支慢放状态（回放模式不干预）。 */
+    public void syncBranchChoiceSlowMotion() {
+        if (replaying) {
+            setBranchChoiceSlowMotion(false);
+            return;
+        }
+        boolean awaiting = false;
+        List<CardView> hand = world.handCards();
+        if (hand != null) {
+            for (int i = 0; i < hand.size(); i++) {
+                CardView c = hand.get(i);
+                if (c != null && c.awaitingBranchChoice()) {
+                    awaiting = true;
+                    break;
+                }
+            }
+        }
+        if (awaiting != branchChoiceSlowMotion) {
+            setBranchChoiceSlowMotion(awaiting);
+        }
+    }
+
+    private void recomputeTimeScale() {
+        if (tacticalSlowMotion || branchChoiceSlowMotion) {
+            double base = dragSlowMotion ? dragTimeScale : 1.0;
+            this.loop.setTimeScale(Math.min(base, TACTICAL_SLOW_TIME_SCALE));
+        } else if (dragSlowMotion) {
+            this.loop.setTimeScale(dragTimeScale);
+        } else {
+            this.loop.setTimeScale(1.0);
+        }
     }
 
     // ===== 60Hz 主循环推进管线 =====
@@ -198,6 +261,7 @@ public final class BattleSession {
         }
 
         world.decayToast(dt);
+        syncBranchChoiceSlowMotion();
     }
 
     private boolean shouldFilterCommand(Command cmd) {

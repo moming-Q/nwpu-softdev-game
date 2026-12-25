@@ -776,6 +776,16 @@ public final class TacticalHudRenderer {
                                      double mouseX,
                                      double mouseY,
                                      double elapsedSeconds) {
+        renderLeftActionDock(g, world, isReplaying, false, mouseX, mouseY, elapsedSeconds);
+    }
+
+    public void renderLeftActionDock(GraphicsContext g,
+                                     BattleWorld world,
+                                     boolean isReplaying,
+                                     boolean lowerAutoAssistEnabled,
+                                     double mouseX,
+                                     double mouseY,
+                                     double elapsedSeconds) {
         if (g == null || world == null) {
             return;
         }
@@ -840,13 +850,28 @@ public final class TacticalHudRenderer {
         g.fillText("共鸣 " + pts + "/" + ultimatePointsRequired + " · 需 " + ultimateDustCost + " 蓝尘",
                 ULT_BTN_X + 14.0, ULT_BTN_Y + 52.0);
 
-        // 下层阿锈激活时，在地面左侧上方显示轻量键位条，确保玩家一眼会控近战
-        if (world.lower() != null && world.lower().active() && !isReplaying) {
-            drawCapsule(g, 18.0, 526.0, 356.0, 22.0, CAPSULE_BG, CAPSULE_RIM_SUBTLE, 0.9);
-            g.setTextAlign(TextAlignment.LEFT);
-            g.setFont(FONT_CAPSULE_SMALL);
-            g.setFill(ACCENT_TEAL);
-            g.fillText("阿锈操控: [A/D]移动  [W]跳  [J]三段斩  [K/Shift]冲刺  ·  拖牌附魔", 26.0, 541.0);
+        // 地面左侧上方轻量 PC 键鼠提示条（同步显示 [V] 阿锈自动辅助开关状态）
+        if (!isReplaying) {
+            if (world.lower() != null && world.lower().active()) {
+                drawCapsule(g, 18.0, 524.0, 696.0, 24.0, CAPSULE_BG, CAPSULE_RIM_SUBTLE, 0.95);
+                g.setTextAlign(TextAlignment.LEFT);
+                g.setFont(FONT_CAPSULE_SMALL);
+                g.setFill(TEXT_SOFT);
+                g.fillText("[A/D]移  [Space/W]跳  [Shift]冲  [左键/J]斩  [Q]抽  [F]合  [右键牌]速发  [Tab]慢放  [P]暂停",
+                        28.0, 540.0);
+
+                Color vColor = lowerAutoAssistEnabled ? ACCENT_HP : TEXT_MUTED;
+                Color vBorder = lowerAutoAssistEnabled ? ACCENT_TEAL : CAPSULE_RIM_SUBTLE;
+                String vLabel = lowerAutoAssistEnabled ? "[V]阿锈自动:开" : "[V]阿锈自动:关";
+                drawPillTag(g, 606.0, 527.0, 100.0, 18.0, BADGE_PILL_BG, vColor, vLabel, FONT_MICRO, vBorder);
+            } else {
+                drawCapsule(g, 18.0, 524.0, 442.0, 24.0, CAPSULE_BG, CAPSULE_RIM_SUBTLE, 0.95);
+                g.setTextAlign(TextAlignment.LEFT);
+                g.setFont(FONT_CAPSULE_SMALL);
+                g.setFill(TEXT_SOFT);
+                g.fillText("[Q]抽  [F]合  [右键牌]速发  [E]抑制  [R]大招  [Tab]慢放  [P]暂停",
+                        28.0, 540.0);
+            }
         }
 
         // 右侧微型充能晶点
@@ -1033,7 +1058,7 @@ public final class TacticalHudRenderer {
         g.setTextAlign(TextAlignment.CENTER);
         g.setFont(FONT_SLOW_PILL);
         g.setFill(ACCENT_TEAL);
-        g.fillText(formatOneDecimal(timeScale, "TACTICAL SLOW · ", "x"), LOGICAL_WIDTH * 0.5, py + 17.5);
+        g.fillText(formatTimeScale(timeScale, "TACTICAL SLOW · ", "x"), LOGICAL_WIDTH * 0.5, py + 17.5);
 
         g.restore();
     }
@@ -1288,6 +1313,15 @@ public final class TacticalHudRenderer {
     private static String formatOneDecimal(double value, String prefix, String suffix) {
         long tenths = Math.round(Math.max(0.0, value) * 10.0);
         return prefix + (tenths / 10L) + "." + (tenths % 10L) + suffix;
+    }
+
+    private static String formatTimeScale(double value, String prefix, String suffix) {
+        long hundredths = Math.round(Math.max(0.0, value) * 100.0);
+        if (hundredths % 10L == 0L) {
+            return formatOneDecimal(value, prefix, suffix);
+        }
+        long frac = hundredths % 100L;
+        return prefix + (hundredths / 100L) + "." + (frac < 10L ? "0" : "") + frac + suffix;
     }
 
     private static boolean hitRect(double mx, double my, double x, double y, double w, double h) {

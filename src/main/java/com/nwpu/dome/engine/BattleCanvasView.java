@@ -14,6 +14,8 @@ import javafx.scene.text.FontWeight;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
+import java.util.function.BooleanSupplier;
 
 /**
  * 逻辑分辨率固定 1280×720、整体等比缩放适配高分屏与教室投影仪的战斗主画布（M1 核心视图）。
@@ -132,6 +134,7 @@ public final class BattleCanvasView extends Pane {
     private final int ultimateDustCost;
 
     private final boolean recordingMode;
+    private BooleanSupplier lowerAutoAssistSupplier = () -> false;
     private AnimationTimer timer;
     private long lastNs = 0L;
     private double elapsedSeconds = 0.0;
@@ -329,12 +332,22 @@ public final class BattleCanvasView extends Pane {
                     draggingCardView = null;
                     localInput.endCardDrag(false, false);
                     session.setDragSlowMotion(false);
-                } else {
-                    CardView firstCard = findCardBySlot(session.getWorld(), 0);
-                    if (firstCard != null && !firstCard.awaitingBranchChoice()) {
-                        rightDragging = true;
-                        localInput.beginCardDrag(0, lastMouseX, lastMouseY);
-                        session.setDragSlowMotion(true);
+                } else if (findPendingBranchCard(session.getWorld()) == null) {
+                    int slot = findHandSlotAt(lastMouseX, lastMouseY);
+                    if (slot >= 0) {
+                        // 右键点击手牌槽位：无需拖拽，直接速发至最近存活敌人（无敌时落战场中央）
+                        if (localInput.enqueueQuickCastToNearest(session.getWorld(), slot)) {
+                            if (audioEngine != null) {
+                                audioEngine.playSfx(AssetKeys.SFX_CARD_DRAW);
+                            }
+                        }
+                    } else {
+                        CardView firstCard = findCardBySlot(session.getWorld(), 0);
+                        if (firstCard != null && !firstCard.awaitingBranchChoice()) {
+                            rightDragging = true;
+                            localInput.beginCardDrag(0, lastMouseX, lastMouseY);
+                            session.setDragSlowMotion(true);
+                        }
                     }
                 }
             }
@@ -385,6 +398,9 @@ public final class BattleCanvasView extends Pane {
         // 2. 左下战术按钮：抽卡 / 抑制剂 / 共鸣大招
         if (hitRect(mx, my, DRAW_BTN_X, DRAW_BTN_Y, DRAW_BTN_W, DRAW_BTN_H)) {
             localInput.enqueue(new Command.DrawCard());
+            if (audioEngine != null) {
+                audioEngine.playSfx(AssetKeys.SFX_CARD_DRAW);
+            }
             return;
         }
         if (hitRect(mx, my, SUPP_BTN_X, SUPP_BTN_Y, SUPP_BTN_W, SUPP_BTN_H)) {
@@ -413,6 +429,14 @@ public final class BattleCanvasView extends Pane {
                 localInput.beginCardDrag(slot, mx, my);
                 session.setDragSlowMotion(true);
             }
+            return;
+        }
+
+        // 5. 战场区域左键单击：左手移动 + 右手全程握鼠朝光标转身挥砍
+        PlayerView lower = world.lower();
+        if (my < BATTLEFIELD_DROP_MAX_Y && lower != null && lower.active() && !lower.downed()) {
+            int aimDir = mx >= lower.x() ? 1 : -1;
+            localInput.enqueueAimedAttack(aimDir);
         }
     }
 
@@ -431,6 +455,9 @@ public final class BattleCanvasView extends Pane {
             // 拖到另一手牌槽 -> 取消施法拖拽，改发合成指令
             localInput.endCardDrag(false, false);
             localInput.enqueue(new Command.MergeCard(fromSlot, targetSlot));
+            if (audioEngine != null) {
+                audioEngine.playSfx(AssetKeys.SFX_CARD_MERGE);
+            }
         } else if (my < BATTLEFIELD_DROP_MAX_Y) {
             localInput.updateCardDrag(mx, my);
             localInput.endCardDrag(true, isEnchantingLower(mx, my));
@@ -457,6 +484,39 @@ public final class BattleCanvasView extends Pane {
                     fixedSonicSkill.getCooldownRemaining()), 1.4);
         }
         return fired;
+    }
+
+    /** 供键盘 [F] 调用的一键智能合成入口：自动合成手牌中第一对同名同级且未待选分支的卡牌。 */
+    public boolean triggerSmartMerge() {
+        if (localInput == null || session.isReplaying()) {
+            return false;
+        }
+        BattleWorld world = session.getWorld();
+        if (findPendingBranchCard(world) != null) {
+            world.showToast("请先完成三级卡牌二选一分支（按 [1]/[2] 或点击）", 1.8);
+            return false;
+        }
+        Optional<Command.MergeCard> cmdOpt = localInput.enqueueSmartMerge(world);
+        if (cmdOpt.isPresent()) {
+            Command.MergeCard merge = cmdOpt.get();
+            CardView card = findCardBySlot(world, merge.fromSlot());
+            if (audioEngine != null) {
+                audioEngine.playSfx(AssetKeys.SFX_CARD_MERGE);
+            }
+            if (card != null) {
+                world.showToast("智能合成：" + card.name() + " → L" + (card.level() + 1), 1.4);
+            } else {
+                world.showToast("已触发智能合成", 1.2);
+            }
+            return true;
+        }
+        world.showToast("暂无可合成的同名同级卡牌", 1.2);
+        return false;
+    }
+
+    /** 绑定下层阿锈自动走砍辅助 AI 开关状态查询源（供 HUD 提示条实时渲染）。 */
+    public void setLowerAutoAssistSupplier(BooleanSupplier supplier) {
+        this.lowerAutoAssistSupplier = supplier != null ? supplier : () -> false;
     }
 
     /** 获取当前等待选择 3 级分支的手牌槽位（无则返回 -1）。 */
@@ -542,6 +602,7 @@ public final class BattleCanvasView extends Pane {
                 boolean storyBlocking = storyOverlay != null && storyOverlay.isVisible();
                 long logicStart = System.nanoTime();
                 if (!session.getLoop().isPaused() && !storyBlocking) {
+                    session.syncBranchChoiceSlowMotion();
                     cutInOverlay.update(clampedDt);
                     juiceManager.update(clampedDt);
                     juiceManager.updateHandHover(findHandSlotAt(lastMouseX, lastMouseY), clampedDt);
@@ -558,7 +619,7 @@ public final class BattleCanvasView extends Pane {
                         updateAshOverloadWarning(scaledDt);
                         session.advance(rawDt);
                         if (targetBridge != null) {
-                            targetBridge.drainVisualCues(juiceManager);
+                            targetBridge.drainVisualCues(juiceManager, audioEngine);
                         }
                     }
                 }
@@ -598,6 +659,8 @@ public final class BattleCanvasView extends Pane {
             draggingCardView = null;
             session.setDragSlowMotion(false);
         }
+        session.setTacticalSlowMotion(false);
+        session.setBranchChoiceSlowMotion(false);
     }
 
     public void togglePause() {
@@ -682,7 +745,8 @@ public final class BattleCanvasView extends Pane {
                 session.isReplaying(),
                 elapsedSeconds
         );
-        tacticalHudRenderer.renderLeftActionDock(g, world, session.isReplaying(), lastMouseX, lastMouseY, elapsedSeconds);
+        tacticalHudRenderer.renderLeftActionDock(g, world, session.isReplaying(),
+                lowerAutoAssistSupplier.getAsBoolean(), lastMouseX, lastMouseY, elapsedSeconds);
         tacticalHudRenderer.renderRightStatusDock(g, world, fixedSonicSkill, session.getLevelId(),
                 session.isReplaying(), lastMouseX, lastMouseY, elapsedSeconds);
         if (leftDraggingCard && draggingCardView != null) {
@@ -705,7 +769,7 @@ public final class BattleCanvasView extends Pane {
 
         // Layer 5: 灰纹 40/80/100 屏幕边缘警示、慢放暗角、悬浮顶栏胶囊、回放条、Toast 与暂停标
         renderAshEdgeWarning(g, world.ashMark());
-        if (session.isDragSlowMotion()) {
+        if (session.isSlowMotionActive()) {
             tacticalHudRenderer.renderSlowMotionVignette(g, session.getLoop().getTimeScale(), elapsedSeconds);
         }
         tacticalHudRenderer.renderTopFloatingHud(
@@ -931,7 +995,7 @@ public final class BattleCanvasView extends Pane {
         g.strokeRoundRect(570, 320, 140, 44, 10, 10);
         g.setFont(FONT_HUD_TITLE);
         g.setFill(TEXT_MAIN);
-        g.fillText("已暂停 [Space]", 590, 347);
+        g.fillText("已暂停 [P]", 602, 347);
     }
 
     private static boolean hitRect(double mx, double my, double x, double y, double w, double h) {

@@ -1,6 +1,7 @@
 package com.nwpu.dome.engine;
 
 import com.nwpu.dome.api.AssetKeys;
+import com.nwpu.dome.api.Element;
 import com.nwpu.dome.api.EventBus;
 import com.nwpu.dome.api.GameEvent;
 import javafx.scene.media.AudioClip;
@@ -8,6 +9,8 @@ import javafx.scene.media.Media;
 import javafx.scene.media.MediaPlayer;
 
 import java.net.URL;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -43,10 +46,13 @@ public final class AudioEngine {
     private static final double BOSS_INTENSITY_FACTOR = 1.00;
     public static final double JITTER_MIN = 0.92;
     public static final double JITTER_MAX = 1.05;
+    public static final String SFX_HIT_IMPACT = "audio/sfx_hit_impact.wav";
     public static final String ULTIMATE_CUTIN_SFX_KEY = "audio/sfx_ultimate_cutin.wav";
 
     private final Map<String, AudioClip> sfxCache = new HashMap<>();
     private final Set<String> missingAudioKeys = new HashSet<>();
+    private final Set<String> proceduralFallbackKeys = new HashSet<>();
+    private final Map<String, Path> proceduralWavFiles = new HashMap<>();
     private final Random sfxJitterRandom = new Random(0xA0D102026L);
 
     private MediaPlayer activeBgmPlayer;
@@ -60,6 +66,7 @@ public final class AudioEngine {
     private boolean muted = false;
     private boolean bossIntensity = false;
     private boolean sfxVolumeJitterEnabled = true;
+    private boolean hardwarePlaybackEnabled = System.getProperty("surefire.test.class.path") == null;
     private double lastEffectiveSfxVolume = 0.0;
 
     /**
@@ -115,7 +122,8 @@ public final class AudioEngine {
     }
 
     /**
-     * 触发一次低延迟音效。无论音频文件是否存在或是否处于无头环境，都会记录触发次数与键名并安全返回。
+     * 触发一次低延迟音效。优先加载 {@code /assets/<assetKey>} 外部高质感 WAV 素材；
+     * 若缺失外部文件则自动回退到物理质感程序化合成 WAV 并缓存复用。
      */
     public void playSfx(String assetKey) {
         if (assetKey == null || assetKey.isBlank()) {
@@ -132,17 +140,25 @@ public final class AudioEngine {
         AudioClip clip = sfxCache.get(assetKey);
         if (clip == null) {
             URL url = getClass().getResource(ASSET_PREFIX + assetKey);
-            if (url == null) {
+            if (url != null) {
+                proceduralFallbackKeys.remove(assetKey);
+                clip = tryCreateAudioClip(assetKey, url.toExternalForm());
+            } else if (ProceduralSfxSynthesizer.supportsKey(assetKey)) {
+                proceduralFallbackKeys.add(assetKey);
+                Path wavPath = getOrSynthesizeFallbackWav(assetKey);
+                if (wavPath != null && hardwarePlaybackEnabled) {
+                    clip = tryCreateAudioClip(assetKey, wavPath.toUri().toString());
+                }
+            } else {
                 missingAudioKeys.add(assetKey);
                 return;
             }
-            try {
-                clip = new AudioClip(url.toExternalForm());
+            if (clip != null) {
                 sfxCache.put(assetKey, clip);
-            } catch (Throwable t) {
-                missingAudioKeys.add(assetKey);
-                return;
             }
+        }
+        if (clip == null || !hardwarePlaybackEnabled) {
+            return;
         }
         try {
             clip.play(effective);
@@ -152,14 +168,53 @@ public final class AudioEngine {
     }
 
     /**
-     * 播放大招切入音效；若尚未提供专属切入音频资源，则回退播放音爆打断音效。
+     * 获取或生成指定音效键的程序化兜底 WAV 文件（缓存于系统临时目录）。
+     */
+    public Path getOrSynthesizeFallbackWav(String assetKey) {
+        if (!ProceduralSfxSynthesizer.supportsKey(assetKey)) {
+            return null;
+        }
+        Path cached = proceduralWavFiles.get(assetKey);
+        if (cached != null && Files.exists(cached)) {
+            return cached;
+        }
+        try {
+            byte[] wav = ProceduralSfxSynthesizer.synthesizeWavBytes(assetKey);
+            if (wav.length == 0) {
+                return null;
+            }
+            Path dir = Path.of(System.getProperty("java.io.tmpdir"), "above-the-dome-sfx");
+            Files.createDirectories(dir);
+            String fileName = assetKey.replace('/', '_').replace('\\', '_');
+            Path out = dir.resolve(fileName);
+            Files.write(out, wav);
+            proceduralWavFiles.put(assetKey, out);
+            return out;
+        } catch (Exception ex) {
+            LOGGER.log(Level.FINE, "生成程序化兜底音效失败: " + assetKey, ex);
+            return null;
+        }
+    }
+
+    public boolean isUsingProceduralFallback(String assetKey) {
+        return assetKey != null && proceduralFallbackKeys.contains(assetKey);
+    }
+
+    private AudioClip tryCreateAudioClip(String assetKey, String uri) {
+        try {
+            return new AudioClip(uri);
+        } catch (Throwable t) {
+            LOGGER.log(Level.FINE, "无法初始化 AudioClip（无声卡或无头环境）: " + assetKey, t);
+            missingAudioKeys.add(assetKey);
+            return null;
+        }
+    }
+
+    /**
+     * 播放大招切入音效（优先外部文件，缺失时自动回退至大招物理合成音）。
      */
     public void playUltimateCutInSfx() {
-        if (getClass().getResource(ASSET_PREFIX + ULTIMATE_CUTIN_SFX_KEY) != null) {
-            playSfx(ULTIMATE_CUTIN_SFX_KEY);
-        } else {
-            playSfx(AssetKeys.SFX_SONIC_INTERRUPT);
-        }
+        playSfx(ULTIMATE_CUTIN_SFX_KEY);
     }
 
     public void setBossIntensity(boolean intense) {
@@ -214,6 +269,14 @@ public final class AudioEngine {
         return sfxVolumeJitterEnabled;
     }
 
+    public void setHardwarePlaybackEnabled(boolean enabled) {
+        this.hardwarePlaybackEnabled = enabled;
+    }
+
+    public boolean isHardwarePlaybackEnabled() {
+        return hardwarePlaybackEnabled;
+    }
+
     public double getLastEffectiveSfxVolume() {
         return lastEffectiveSfxVolume;
     }
@@ -245,6 +308,18 @@ public final class AudioEngine {
                 event -> playSfx(AssetKeys.SFX_BREAK_STRIKE));
         bus.subscribe(GameEvent.WeaponEnchanted.class,
                 event -> playSfx(AssetKeys.SFX_CARD_MERGE));
+        bus.subscribe(GameEvent.DamageRequest.class, event -> {
+            if (event.fromMelee()) {
+                playSfx(SFX_HIT_IMPACT);
+            }
+        });
+        bus.subscribe(GameEvent.AreaEffectRequest.class, event -> {
+            if (event.element() == Element.SONIC_STUN) {
+                playSfx(AssetKeys.SFX_SONIC_INTERRUPT);
+            } else if (event.baseAmount() > 0) {
+                playSfx(SFX_HIT_IMPACT);
+            }
+        });
     }
 
     /**
@@ -254,6 +329,7 @@ public final class AudioEngine {
         stopBgm();
         sfxCache.clear();
         missingAudioKeys.clear();
+        proceduralFallbackKeys.clear();
     }
 
     private void applyBgmVolume() {

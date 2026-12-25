@@ -51,6 +51,7 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
     private BattleCanvasView activeBattleView;
     private ReplayRecorder activeRecorder;
     private javafx.beans.value.ChangeListener<Boolean> iconifiedListener;
+    private javafx.beans.value.ChangeListener<Boolean> focusedListener;
     private Stage boundStage;
 
     public EngineBattleStarter(ConfigRepository configRepository) {
@@ -66,9 +67,15 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
 
     /** 停止当前活跃战斗画布并解绑最小化监听。 */
     public void stopActiveBattle() {
-        if (boundStage != null && iconifiedListener != null) {
-            boundStage.iconifiedProperty().removeListener(iconifiedListener);
-            iconifiedListener = null;
+        if (boundStage != null) {
+            if (iconifiedListener != null) {
+                boundStage.iconifiedProperty().removeListener(iconifiedListener);
+                iconifiedListener = null;
+            }
+            if (focusedListener != null) {
+                boundStage.focusedProperty().removeListener(focusedListener);
+                focusedListener = null;
+            }
             boundStage = null;
         }
         if (activeBattleView != null) {
@@ -123,18 +130,33 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
         world.bindSuppressorCount(strategySystem::suppressorCount);
 
         LocalInputCommandSource localInput = null;
+        LowerAutoAssistCommandSource lowerAutoAi = null;
+        final boolean upperAiActive = gameplayMode == GameMode.AI_ASSIST_UPPER;
         CommandSource commandSource;
         if (isReplaying) {
             activeRecorder = null;
             commandSource = new ReplayCommandSource(replayLog);
         } else {
             localInput = new LocalInputCommandSource();
-            CommandSource effectiveInput = localInput;
-            if (gameplayMode == GameMode.AI_ASSIST_UPPER) {
-                RuleBasedAiCommandSource upperAi = new RuleBasedAiCommandSource(configRepository, true, false);
-                LocalInputCommandSource playerInput = localInput;
-                effectiveInput = (w, tick) -> combineCommands(playerInput.poll(w, tick), upperAi.poll(w, tick));
-            }
+            lowerAutoAi = new LowerAutoAssistCommandSource(gameplayMode == GameMode.AI_ASSIST_LOWER);
+            final LocalInputCommandSource playerInput = localInput;
+            final LowerAutoAssistCommandSource lowerAi = lowerAutoAi;
+            final RuleBasedAiCommandSource upperAi = upperAiActive
+                    ? new RuleBasedAiCommandSource(configRepository, true, false)
+                    : null;
+            CommandSource effectiveInput = (w, tick) -> {
+                List<Command> pCmds = playerInput.poll(w, tick);
+                List<Command> lCmds = List.of();
+                if (gameplayMode != GameMode.UPPER_ONLY) {
+                    boolean playerControlsLower = playerInput.hasManualLowerInput()
+                            || hasLowerCommand(pCmds);
+                    if (!playerControlsLower) {
+                        lCmds = lowerAi.poll(w, tick);
+                    }
+                }
+                List<Command> uCmds = upperAi != null ? upperAi.poll(w, tick) : List.of();
+                return combineCommands(combineCommands(pCmds, lCmds), uCmds);
+            };
             activeRecorder = new ReplayRecorder(effectiveInput, levelId, seed, gameplayMode);
             commandSource = activeRecorder;
         }
@@ -170,10 +192,20 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
                 audioEngine
         );
         this.activeBattleView = view;
+        if (lowerAutoAi != null) {
+            final LowerAutoAssistCommandSource lowerAiRef = lowerAutoAi;
+            view.setLowerAutoAssistSupplier(lowerAiRef::isEnabled);
+        }
 
         this.boundStage = stage;
         this.iconifiedListener = (obs, oldVal, minimized) -> view.getLoop().setPaused(minimized);
         stage.iconifiedProperty().addListener(iconifiedListener);
+        this.focusedListener = (obs, oldVal, focused) -> {
+            if (!focused) {
+                session.setTacticalSlowMotion(false);
+            }
+        };
+        stage.focusedProperty().addListener(focusedListener);
 
         Scene scene = new Scene(view, 1280, 720);
         SystemStyles.apply(scene);
@@ -196,8 +228,8 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
             });
         });
 
-        bindBattleKeys(scene, stage, request, seed, session, localInput, stressRunner,
-                strategySystem, statsCollector, storyOverlay, view, resolved, onCancelled, onFinished);
+        bindBattleKeys(scene, stage, request, seed, session, localInput, lowerAutoAi, upperAiActive,
+                stressRunner, strategySystem, statsCollector, storyOverlay, view, resolved, onCancelled, onFinished);
 
         stage.setTitle(isReplaying
                 ? "地穹之上 · 确定性回放 REPLAY"
@@ -212,6 +244,8 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
                                 long seed,
                                 BattleSession session,
                                 LocalInputCommandSource localInput,
+                                LowerAutoAssistCommandSource lowerAutoAi,
+                                boolean upperAiActive,
                                 StressBenchmarkRunner stressRunner,
                                 UpperStrategySystem strategySystem,
                                 MatchStatsCollector statsCollector,
@@ -315,8 +349,15 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
                     view.triggerFixedSonicSkill();
                     return;
                 }
-                case SPACE -> {
+                case P -> {
                     view.togglePause();
+                    return;
+                }
+                case TAB -> {
+                    e.consume();
+                    if (!session.isReplaying()) {
+                        session.setTacticalSlowMotion(true);
+                    }
                     return;
                 }
                 case ESCAPE -> {
@@ -350,10 +391,24 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
             switch (code) {
                 case A, LEFT -> localInput.setMoveLeft(true);
                 case D, RIGHT -> localInput.setMoveRight(true);
-                case W, UP -> localInput.enqueue(new Command.Jump());
+                case W, UP, SPACE -> localInput.enqueue(new Command.Jump());
                 case K, SHIFT -> localInput.enqueue(new Command.Dash());
                 case J -> localInput.enqueue(new Command.Attack());
-                case Q -> localInput.enqueue(new Command.DrawCard());
+                case Q -> {
+                    localInput.enqueue(new Command.DrawCard());
+                    audioEngine.playSfx(AssetKeys.SFX_CARD_DRAW);
+                }
+                case F -> view.triggerSmartMerge();
+                case V -> {
+                    if (session.getGameplayMode() == GameMode.UPPER_ONLY) {
+                        session.getWorld().showToast("单上层模式无下层阿锈，请切换双层模式体验自动走砍", 2.0);
+                    } else if (lowerAutoAi != null) {
+                        boolean enabled = lowerAutoAi.toggle();
+                        localInput.enqueue(new Command.ToggleAiAssist(upperAiActive, enabled));
+                        session.getWorld().showToast(
+                                enabled ? "阿锈自动走砍辅助: 已开启 [V]" : "阿锈自动走砍辅助: 已关闭 [V]", 1.6);
+                    }
+                }
                 case E -> localInput.enqueue(new Command.UseSuppressor());
                 case R -> localInput.enqueue(new Command.CastUltimate());
                 case DIGIT1 -> enqueueQuickCast(localInput, view, 0);
@@ -369,6 +424,11 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
         });
 
         scene.setOnKeyReleased(e -> {
+            if (e.getCode() == KeyCode.TAB) {
+                e.consume();
+                session.setTacticalSlowMotion(false);
+                return;
+            }
             if (localInput == null) {
                 return;
             }
@@ -389,6 +449,21 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
                 onCancelled.run();
             }
         }
+    }
+
+    private static boolean hasLowerCommand(List<Command> cmds) {
+        if (cmds == null || cmds.isEmpty()) {
+            return false;
+        }
+        for (Command cmd : cmds) {
+            if (cmd instanceof Command.Move
+                    || cmd instanceof Command.Jump
+                    || cmd instanceof Command.Dash
+                    || cmd instanceof Command.Attack) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static List<Command> combineCommands(List<Command> playerCmds, List<Command> aiCmds) {

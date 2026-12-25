@@ -134,9 +134,30 @@ public final class FixedSonicSkill {
         if (cooldownRemaining > 0.0 || eventBus == null) {
             return false;
         }
+        double centerX = SONIC_CENTER_X;
+        double centerY = SONIC_CENTER_Y;
+        if (world != null && world.enemies() != null && !world.enemies().isEmpty()) {
+            EnemyView focus = null;
+            for (EnemyView enemy : world.enemies()) {
+                if (enemy == null) {
+                    continue;
+                }
+                if (enemy.boss()) {
+                    focus = enemy;
+                    break;
+                }
+                if (focus == null || enemy.x() < focus.x()) {
+                    focus = enemy;
+                }
+            }
+            if (focus != null) {
+                centerX = focus.x();
+                centerY = focus.y();
+            }
+        }
         eventBus.publish(new GameEvent.AreaEffectRequest(
-                SONIC_CENTER_X,
-                SONIC_CENTER_Y,
+                centerX,
+                centerY,
                 SONIC_RADIUS,
                 SONIC_DAMAGE,
                 Element.SONIC_STUN,

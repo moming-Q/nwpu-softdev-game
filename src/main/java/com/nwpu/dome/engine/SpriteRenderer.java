@@ -324,10 +324,16 @@ public final class SpriteRenderer {
         Color bladeColor = resolveEnchantColor(player.enchant());
 
         g.save();
-        // 脚下接地椭圆阴影（倒地态横向拉宽）
+        // 脚下接地椭圆阴影（跳跃离地时投影固定在地面并随高度微缩，倒地态横向拉宽）
+        double groundFloorY = 510.0;
+        double airHeight = Math.max(0.0, groundFloorY - y);
+        double airScale = Math.max(0.45, 1.0 - airHeight / 260.0);
         g.setFill(SHADOW_COLOR);
-        double shadowHalfW = downed ? 28.0 : (21.0 - bob * 0.6);
-        g.fillOval(x - shadowHalfW, y + 18.0, shadowHalfW * 2.0, 10.0);
+        g.setGlobalAlpha(downed ? 0.85 : (0.85 * airScale));
+        double shadowHalfW = downed ? 28.0 : ((21.0 - bob * 0.6) * airScale);
+        double shadowY = Math.max(y + 18.0, groundFloorY + 18.0);
+        g.fillOval(x - shadowHalfW, shadowY, shadowHalfW * 2.0, 10.0 * airScale);
+        g.setGlobalAlpha(1.0);
 
         // 朝向、倒地与体积守恒呼吸变换
         g.save();
@@ -741,12 +747,12 @@ public final class SpriteRenderer {
         double pulse = 0.5 + 0.5 * Math.sin(timeSec * (3.2 + phase * 1.6));
         double jawOpen = r * (0.24 + 0.16 * pulse);
 
-        // 躯体主体
-        g.setFill(hitFlash ? FLASH_WHITE : BOSS_BODY);
+        // 躯体主体（受击闪白改用轮廓高光 + 轻柔半透叠白，避免整只 Boss 糊成刺眼白圆盘）
+        g.setFill(BOSS_BODY);
         g.fillOval(x - r * 0.98, y - r * 0.86, r * 1.96, r * 1.72);
 
         // 巨型裂颚（上颚 + 下颚张合）
-        g.setFill(hitFlash ? FLASH_WHITE : BOSS_JAW);
+        g.setFill(BOSS_JAW);
         polyX[0] = x - r * 1.32;
         polyY[0] = y - jawOpen * 0.9;
         polyX[1] = x - r * 0.35;
@@ -765,23 +771,32 @@ public final class SpriteRenderer {
 
         // 背部锯齿骨脊
         g.setStroke(hitFlash ? FLASH_WHITE : BOSS_EDGE);
-        g.setLineWidth(3.0);
+        g.setLineWidth(hitFlash ? 3.8 : 3.0);
         g.strokeLine(x - r * 0.45, y - r * 0.76, x - r * 0.1, y - r * 1.12);
         g.strokeLine(x + r * 0.08, y - r * 0.82, x + r * 0.42, y - r * 1.18);
         g.strokeLine(x + r * 0.56, y - r * 0.62, x + r * 0.92, y - r * 0.94);
 
-        // 阶段核心（1 琥珀 / 2 猩红 / 3+ 紫金）
-        if (!hitFlash) {
-            Color core = (phase >= 3) ? BOSS_CORE_P3 : (phase == 2 ? BOSS_CORE_P2 : BOSS_CORE_P1);
-            double coreR = r * (0.28 + 0.08 * pulse);
-            g.setFill(core);
-            g.setGlobalAlpha(0.32 + 0.25 * pulse);
-            g.fillOval(x - r * 0.28 - coreR * 1.5, y - coreR * 1.5, coreR * 3.0, coreR * 3.0);
-            g.setGlobalAlpha(1.0);
-            g.fillOval(x - r * 0.28 - coreR, y - coreR, coreR * 2.0, coreR * 2.0);
+        if (hitFlash) {
             g.setFill(FLASH_WHITE);
-            g.fillOval(x - r * 0.28 - coreR * 0.38, y - coreR * 0.38, coreR * 0.76, coreR * 0.76);
+            g.setGlobalAlpha(0.32);
+            g.fillOval(x - r * 0.98, y - r * 0.86, r * 1.96, r * 1.72);
+            g.setGlobalAlpha(0.92);
+            g.setStroke(FLASH_WHITE);
+            g.setLineWidth(2.6);
+            g.strokeOval(x - r * 0.98, y - r * 0.86, r * 1.96, r * 1.72);
+            g.setGlobalAlpha(1.0);
         }
+
+        // 阶段核心（1 琥珀 / 2 猩红 / 3+ 紫金，受击帧依然保持清晰可见）
+        Color core = (phase >= 3) ? BOSS_CORE_P3 : (phase == 2 ? BOSS_CORE_P2 : BOSS_CORE_P1);
+        double coreR = r * (0.28 + 0.08 * pulse);
+        g.setFill(core);
+        g.setGlobalAlpha(0.32 + 0.25 * pulse);
+        g.fillOval(x - r * 0.28 - coreR * 1.5, y - coreR * 1.5, coreR * 3.0, coreR * 3.0);
+        g.setGlobalAlpha(1.0);
+        g.fillOval(x - r * 0.28 - coreR, y - coreR, coreR * 2.0, coreR * 2.0);
+        g.setFill(FLASH_WHITE);
+        g.fillOval(x - r * 0.28 - coreR * 0.38, y - coreR * 0.38, coreR * 0.76, coreR * 0.76);
     }
 
     private static void drawBar(GraphicsContext g, double centerX, double y,

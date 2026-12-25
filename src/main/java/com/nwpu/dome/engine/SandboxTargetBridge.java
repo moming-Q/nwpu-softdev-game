@@ -1,5 +1,6 @@
 package com.nwpu.dome.engine;
 
+import com.nwpu.dome.api.Command;
 import com.nwpu.dome.api.ConfigRepository;
 import com.nwpu.dome.api.Element;
 import com.nwpu.dome.api.EventBus;
@@ -75,6 +76,25 @@ public final class SandboxTargetBridge implements GameSystem {
 
     private static final double LOWER_PLAYER_X = 360.0;
     private static final double LOWER_PLAYER_Y = 510.0;
+    private static final double LOWER_MIN_X = 185.0;
+    private static final double LOWER_MAX_X = 1225.0;
+    private static final double LOWER_MOVE_SPEED = 315.0;
+    private static final double LOWER_JUMP_VELOCITY = -520.0;
+    private static final double LOWER_GRAVITY = 1450.0;
+    private static final double LOWER_DASH_SPEED = 680.0;
+    private static final double LOWER_DASH_DURATION = 0.18;
+    private static final double LOWER_DASH_COOLDOWN = 0.58;
+    private static final double LOWER_AFTERIMAGE_INTERVAL = 0.045;
+    private static final double LOWER_ATTACK_COOLDOWN = 0.22;
+    private static final double LOWER_COMBO_WINDOW = 0.80;
+    private static final double LOWER_INPUT_BUFFER = 0.12;
+    private static final double LOWER_MELEE_RANGE = 132.0;
+    private static final double LOWER_MELEE_VERTICAL_TOL = 82.0;
+    private static final int LOWER_MAX_HP = 100;
+    private static final double LOWER_HURT_INVULN = 0.90;
+    private static final double LOWER_REVIVE_SECONDS = 3.0;
+    private static final double ENEMY_BEACON_ATTACK_INTERVAL = 1.40;
+    private static final int BOSS_UNINTERRUPTED_BLAST_DAMAGE = 25;
 
     private static final double CHARGE_BAR_WIDTH = 186.0;
     private static final double CHARGE_BAR_HEIGHT = 9.0;
@@ -132,9 +152,37 @@ public final class SandboxTargetBridge implements GameSystem {
     private double bossChargeTimer = 0.0;
     private double bossChargeRemaining = 0.0;
 
-    // ===== 下层先锋附魔快照 =====
+    // ===== 下层先锋阿锈动作、物理、连段与附魔状态 =====
+    private double lowerX = LOWER_PLAYER_X;
+    private double lowerY = LOWER_PLAYER_Y;
+    private double lowerVy = 0.0;
+    private int lowerMoveDir = 0;
+    private int lowerFacing = 1;
+    private int lowerHp = LOWER_MAX_HP;
+    private boolean lowerDowned = false;
+    private double lowerReviveRemaining = 0.0;
+    private double lowerHurtInvuln = 0.0;
+    private double lowerDashRemaining = 0.0;
+    private double lowerDashCooldown = 0.0;
+    private double lowerAfterimageTimer = 0.0;
+    private double lowerAttackCooldown = 0.0;
+    private int lowerComboStep = 0;
+    private double lowerComboWindowRemaining = 0.0;
+    private double jumpBufferRemaining = 0.0;
+    private double dashBufferRemaining = 0.0;
+    private double attackBufferRemaining = 0.0;
+    private double coyoteRemaining = 0.0;
+    private double enemyBeaconAttackCooldown = 0.0;
+    private int enemyContactDamage = 10;
+
     private Element enchantElement = null;
     private double enchantRemaining = 0.0;
+
+    // 供渲染层每帧消费的纯表现提示队列（不参与任何逻辑或确定性哈希）
+    private record SlashCue(double x, double y, int facing, int comboStep, Element enchant) {}
+    private record DashCue(double x, double y, int facing) {}
+    private final List<SlashCue> pendingSlashCues = new ArrayList<>(8);
+    private final List<DashCue> pendingDashCues = new ArrayList<>(8);
 
     // ===== 对象池与活跃特效列表 =====
     private final ObjectPool<BeamEffect> beamPool = new ObjectPool<>(BeamEffect::new, BeamEffect::reset, 8, 64);
@@ -187,9 +235,52 @@ public final class SandboxTargetBridge implements GameSystem {
         }
         int dmg = Math.max(0, e.baseAmount());
         hitFlashRemaining = HIT_FLASH_DURATION;
-        spawnBeam(BEACON_MUZZLE_X, BEACON_MUZZLE_Y, enemyX, enemyY, e.element());
-        spawnText(enemyX, enemyY - currentEnemyRadius - 14.0, "-" + dmg, colorForElement(e.element()), false);
+        if (!e.fromMelee()) {
+            spawnBeam(BEACON_MUZZLE_X, BEACON_MUZZLE_Y, enemyX, enemyY, e.element());
+        }
+        spawnText(enemyX, enemyY - currentEnemyRadius - 14.0, "-" + dmg, colorForElement(e.element()), e.fromMelee() && dmg >= 40);
         applyDamage(dmg, e.element(), e.fromMelee());
+    }
+
+    @Override
+    public void handle(Command command, WorldView world) {
+        if (command == null || gameplayMode == GameMode.UPPER_ONLY) {
+            return;
+        }
+        switch (command) {
+            case Command.Move move -> {
+                int clamped = Integer.compare(move.dir(), 0);
+                lowerMoveDir = clamped;
+                if (clamped != 0 && !lowerDowned) {
+                    lowerFacing = clamped;
+                }
+            }
+            case Command.Jump ignored -> jumpBufferRemaining = LOWER_INPUT_BUFFER;
+            case Command.Dash ignored -> dashBufferRemaining = LOWER_INPUT_BUFFER;
+            case Command.Attack ignored -> attackBufferRemaining = LOWER_INPUT_BUFFER;
+            default -> {
+                // 上层卡牌/策略指令由 UpperStrategySystem 处理
+            }
+        }
+    }
+
+    /** 将本帧累积的阿锈近战刀光与冲刺残影表现提示交给 GameJuiceManager 绘制。 */
+    public void drainVisualCues(GameJuiceManager juiceManager) {
+        if (juiceManager == null) {
+            pendingSlashCues.clear();
+            pendingDashCues.clear();
+            return;
+        }
+        for (int i = 0; i < pendingSlashCues.size(); i++) {
+            SlashCue s = pendingSlashCues.get(i);
+            juiceManager.spawnMeleeSlash(s.x(), s.y(), s.facing(), s.comboStep(), s.enchant());
+        }
+        pendingSlashCues.clear();
+        for (int i = 0; i < pendingDashCues.size(); i++) {
+            DashCue d = pendingDashCues.get(i);
+            juiceManager.spawnDashAfterimage(d.x(), d.y(), d.facing());
+        }
+        pendingDashCues.clear();
     }
 
     private void onAreaEffectRequest(GameEvent.AreaEffectRequest e) {
@@ -282,6 +373,17 @@ public final class SandboxTargetBridge implements GameSystem {
         }
         int safeAmount = Math.max(0, amount);
         hp -= safeAmount;
+        if (boss && alive && hp > 0) {
+            double hpRatio = (double) hp / Math.max(1, maxHp);
+            int targetPhase = hpRatio <= 0.35 ? 3 : (hpRatio <= 0.70 ? 2 : 1);
+            if (targetPhase > bossPhase) {
+                bossPhase = targetPhase;
+                moveSpeed = BOSS_SPEED * (1.0 + (bossPhase - 1) * 0.25);
+                if (eventBus != null) {
+                    eventBus.publish(new GameEvent.WaveOrBossChanged(3, "潮喉进入阶段 " + bossPhase, true, bossPhase));
+                }
+            }
+        }
         if (alive && hp <= 0) {
             hp = 0;
             alive = false;
@@ -332,6 +434,8 @@ public final class SandboxTargetBridge implements GameSystem {
         this.bossPhase = 0;
         this.blueDustReward = def != null ? Math.max(1, def.blueDustReward()) : 12;
         this.scoreReward = def != null ? Math.max(0, def.scoreReward()) : 100;
+        this.enemyContactDamage = def != null ? Math.max(1, def.damage()) : 10;
+        this.enemyBeaconAttackCooldown = 0.0;
         this.enemyX = startX;
         this.enemyY = NORMAL_Y;
         this.alive = true;
@@ -351,6 +455,8 @@ public final class SandboxTargetBridge implements GameSystem {
         this.bossPhase = Math.max(1, phase);
         this.blueDustReward = def != null ? Math.max(1, def.blueDustReward()) : 50;
         this.scoreReward = def != null ? Math.max(0, def.scoreReward()) : 2000;
+        this.enemyContactDamage = def != null ? Math.max(5, def.damage()) : 18;
+        this.enemyBeaconAttackCooldown = 0.0;
         this.enemyX = startX;
         this.enemyY = BOSS_Y;
         this.alive = true;
@@ -387,12 +493,16 @@ public final class SandboxTargetBridge implements GameSystem {
             }
         }
 
+        if (gameplayMode != GameMode.UPPER_ONLY) {
+            updateLowerPlayer(dt, world);
+        }
+
         if (!alive) {
             respawnRemaining -= dt;
             if (respawnRemaining <= 0.0) {
                 currentEnemyId++;
                 if (boss) {
-                    configureAsBoss(bossPhase, RESPAWN_X);
+                    configureAsBoss(1, RESPAWN_X);
                 } else {
                     configureAsMite(RESPAWN_X);
                 }
@@ -403,9 +513,16 @@ public final class SandboxTargetBridge implements GameSystem {
                 if (slowRemaining > 0.0) {
                     speed *= SLOW_MULTIPLIER;
                 }
-                enemyX -= speed * dt;
-                if (enemyX <= MIN_X) {
-                    enemyX = RESPAWN_X;
+                if (enemyX > MIN_X) {
+                    enemyX = Math.max(MIN_X, enemyX - speed * dt);
+                } else {
+                    // 抵达前哨信标防线后持续攻城，不再凭空瞬移回右边界
+                    enemyBeaconAttackCooldown -= dt;
+                    if (enemyBeaconAttackCooldown <= 0.0) {
+                        enemyBeaconAttackCooldown = ENEMY_BEACON_ATTACK_INTERVAL;
+                        damageBeacon(world, enemyContactDamage);
+                        enemyX = Math.min(KNOCKBACK_MAX_X, MIN_X + 20.0);
+                    }
                 }
             }
 
@@ -421,6 +538,9 @@ public final class SandboxTargetBridge implements GameSystem {
                     bossChargeRemaining -= dt;
                     if (bossChargeRemaining <= 0.0) {
                         cancelBossCharge();
+                        damageBeacon(world, BOSS_UNINTERRUPTED_BLAST_DAMAGE);
+                        spawnText(BEACON_MUZZLE_X + 36.0, BEACON_MUZZLE_Y - 24.0,
+                                "-" + BOSS_UNINTERRUPTED_BLAST_DAMAGE, COLOR_BAR_FILL_URGENT, true);
                     }
                 }
             }
@@ -429,6 +549,168 @@ public final class SandboxTargetBridge implements GameSystem {
         updateBeams(dt);
         updateRings(dt);
         updateTexts(dt);
+    }
+
+    private void damageBeacon(WorldView world, int dmg) {
+        if (eventBus == null || dmg <= 0) {
+            return;
+        }
+        int currentHp = world != null ? world.beaconHp() : 100;
+        int remaining = Math.max(0, currentHp - dmg);
+        eventBus.publish(new GameEvent.BeaconDamaged(dmg, remaining));
+    }
+
+    private void updateLowerPlayer(double dt, WorldView world) {
+        lowerHurtInvuln = Math.max(0.0, lowerHurtInvuln - dt);
+        lowerDashCooldown = Math.max(0.0, lowerDashCooldown - dt);
+        lowerAttackCooldown = Math.max(0.0, lowerAttackCooldown - dt);
+        lowerComboWindowRemaining = Math.max(0.0, lowerComboWindowRemaining - dt);
+        jumpBufferRemaining = Math.max(0.0, jumpBufferRemaining - dt);
+        dashBufferRemaining = Math.max(0.0, dashBufferRemaining - dt);
+        attackBufferRemaining = Math.max(0.0, attackBufferRemaining - dt);
+
+        if (lowerDowned) {
+            lowerReviveRemaining -= dt;
+            if (lowerReviveRemaining <= 0.0) {
+                lowerDowned = false;
+                lowerHp = LOWER_MAX_HP / 2;
+                lowerHurtInvuln = 1.2;
+                spawnText(lowerX, lowerY - 38.0, "重整起立!", COLOR_SPORE, true);
+            }
+            return;
+        }
+
+        // 1. 冲刺触发与位移（带无敌帧 + 残影提示）
+        if (dashBufferRemaining > 0.0 && lowerDashCooldown <= 0.0 && lowerDashRemaining <= 0.0) {
+            dashBufferRemaining = 0.0;
+            lowerDashRemaining = LOWER_DASH_DURATION;
+            lowerDashCooldown = LOWER_DASH_COOLDOWN;
+            lowerAfterimageTimer = 0.0;
+            pendingDashCues.add(new DashCue(lowerX, lowerY, lowerFacing));
+        }
+
+        if (lowerDashRemaining > 0.0) {
+            lowerDashRemaining = Math.max(0.0, lowerDashRemaining - dt);
+            lowerX += lowerFacing * LOWER_DASH_SPEED * dt;
+            lowerAfterimageTimer += dt;
+            if (lowerAfterimageTimer >= LOWER_AFTERIMAGE_INTERVAL) {
+                lowerAfterimageTimer -= LOWER_AFTERIMAGE_INTERVAL;
+                pendingDashCues.add(new DashCue(lowerX, lowerY, lowerFacing));
+            }
+        } else if (lowerMoveDir != 0) {
+            lowerX += lowerMoveDir * LOWER_MOVE_SPEED * dt;
+        }
+        lowerX = Math.max(LOWER_MIN_X, Math.min(LOWER_MAX_X, lowerX));
+
+        // 2. 跳跃与重力（土狼时间 + 0.12s 预输入缓冲）
+        boolean onGround = lowerY >= LOWER_PLAYER_Y - 0.01 && lowerVy >= 0.0;
+        if (onGround) {
+            coyoteRemaining = 0.08;
+        } else {
+            coyoteRemaining = Math.max(0.0, coyoteRemaining - dt);
+        }
+        if (jumpBufferRemaining > 0.0 && coyoteRemaining > 0.0) {
+            jumpBufferRemaining = 0.0;
+            coyoteRemaining = 0.0;
+            lowerVy = LOWER_JUMP_VELOCITY;
+        }
+        lowerVy += LOWER_GRAVITY * dt;
+        lowerY += lowerVy * dt;
+        if (lowerY >= LOWER_PLAYER_Y) {
+            lowerY = LOWER_PLAYER_Y;
+            lowerVy = 0.0;
+        }
+
+        // 3. 三段近战斩击（带附魔增伤、破绽「破！」暴击与近战击杀 +2 蓝尘）
+        if (attackBufferRemaining > 0.0 && lowerAttackCooldown <= 0.0) {
+            attackBufferRemaining = 0.0;
+            performLowerMeleeAttack();
+        }
+
+        // 4. 敌我贴身碰撞判定（冲刺期间无敌可穿怪反打）
+        if (alive && lowerDashRemaining <= 0.0 && lowerHurtInvuln <= 0.0) {
+            double dx = Math.abs(enemyX - lowerX);
+            double dy = Math.abs(enemyY - lowerY);
+            if (dx <= currentEnemyRadius + 14.0 && dy <= currentEnemyRadius + 24.0) {
+                int dmg = Math.max(6, enemyContactDamage);
+                lowerHp = Math.max(0, lowerHp - dmg);
+                lowerHurtInvuln = LOWER_HURT_INVULN;
+                lowerX = Math.max(LOWER_MIN_X, lowerX - (enemyX >= lowerX ? 34.0 : -34.0));
+                spawnText(lowerX, lowerY - 36.0, "-" + dmg, COLOR_BAR_FILL_URGENT, false);
+                if (lowerHp <= 0) {
+                    lowerDowned = true;
+                    lowerReviveRemaining = LOWER_REVIVE_SECONDS;
+                    lowerMoveDir = 0;
+                    spawnText(lowerX, lowerY - 46.0, "倒地! 3s后重整", COLOR_GOLD, true);
+                }
+            }
+        }
+    }
+
+    private void performLowerMeleeAttack() {
+        if (lowerComboWindowRemaining <= 0.0 || lowerComboStep >= 3) {
+            lowerComboStep = 1;
+        } else {
+            lowerComboStep++;
+        }
+        lowerAttackCooldown = LOWER_ATTACK_COOLDOWN;
+        lowerComboWindowRemaining = LOWER_COMBO_WINDOW;
+
+        Element activeEnchant = enchantRemaining > 0.0 ? enchantElement : null;
+        pendingSlashCues.add(new SlashCue(lowerX, lowerY - 8.0, lowerFacing, lowerComboStep, activeEnchant));
+
+        if (!alive) {
+            return;
+        }
+        double signedDx = (enemyX - lowerX) * lowerFacing;
+        double absDy = Math.abs(enemyY - lowerY);
+        double reach = lowerComboStep == 3 ? LOWER_MELEE_RANGE * 1.18 : LOWER_MELEE_RANGE;
+        if (signedDx < -30.0 || signedDx > reach + currentEnemyRadius
+                || absDy > currentEnemyRadius + LOWER_MELEE_VERTICAL_TOL) {
+            return;
+        }
+
+        int baseDmg = switch (lowerComboStep) {
+            case 1 -> 24;
+            case 2 -> 30;
+            default -> 48;
+        };
+        if (activeEnchant != null) {
+            baseDmg = (int) Math.round(baseDmg * 1.45);
+        }
+        boolean breakStrike = stunRemaining > 0.0 || slowRemaining > 0.0;
+        int finalDmg = breakStrike ? (int) Math.round(baseDmg * 1.6) : baseDmg;
+
+        // 第三段重斩击退 + 武器附魔元素触发
+        if (lowerComboStep == 3) {
+            enemyX = Math.min(KNOCKBACK_MAX_X, enemyX + 75.0 * lowerFacing);
+            enemyX = Math.max(MIN_X, enemyX);
+        }
+        if (activeEnchant != null) {
+            switch (activeEnchant) {
+                case SPORE_SLOW -> slowRemaining = Math.max(slowRemaining, 2.5);
+                case SONIC_STUN -> {
+                    stunRemaining = Math.max(stunRemaining, 1.5);
+                    if (boss && bossCharging) {
+                        cancelBossCharge();
+                        spawnText(enemyX, enemyY - currentEnemyRadius - 38.0, INTERRUPT_TEXT, COLOR_GOLD, true);
+                    }
+                }
+                case GALE_KNOCKBACK -> enemyX = Math.min(KNOCKBACK_MAX_X, enemyX + 110.0);
+                case PURIFY_HEAT -> finalDmg += 14;
+            }
+        }
+
+        if (breakStrike && eventBus != null) {
+            hitFlashRemaining = HIT_FLASH_DURATION;
+            eventBus.publish(new GameEvent.BreakStrikeTriggered(currentEnemyId, enemyX, enemyY, finalDmg));
+            applyDamage(finalDmg, activeEnchant, true);
+        } else if (eventBus != null) {
+            eventBus.publish(new GameEvent.DamageRequest(currentEnemyId, finalDmg, activeEnchant, true));
+        } else {
+            hitFlashRemaining = HIT_FLASH_DURATION;
+            applyDamage(finalDmg, activeEnchant, true);
+        }
     }
 
     private void updateBeams(double dt) {
@@ -486,16 +768,7 @@ public final class SandboxTargetBridge implements GameSystem {
     public void render(GraphicsContext g, WorldView world) {
         g.save();
 
-        // 1. 轻度受击高亮反馈环（纯 Canvas 绘制，无 setEffect）
-        if (alive && hitFlashRemaining > 0.0) {
-            double flashRatio = Math.min(1.0, hitFlashRemaining / HIT_FLASH_DURATION);
-            double r = currentEnemyRadius + 6.0;
-            g.setGlobalAlpha(0.55 * flashRatio);
-            g.setFill(COLOR_HIT_FLASH);
-            g.fillOval(enemyX - r, enemyY - r, r * 2.0, r * 2.0);
-        }
-
-        // 2. 信标自动射线特效（外层柔光描边 + 内层亮芯）
+        // 1. 信标自动射线特效（外层柔光描边 + 内层亮芯；AOE 几何特效与受击闪白统一由 GameJuiceManager / SpriteRenderer 负责，避免双层重影）
         for (int i = 0; i < activeBeams.size(); i++) {
             BeamEffect beam = activeBeams.get(i);
             double ratio = Math.max(0.0, Math.min(1.0, beam.remaining / beam.duration));
@@ -510,25 +783,7 @@ public final class SandboxTargetBridge implements GameSystem {
             g.strokeLine(beam.x1, beam.y1, beam.x2, beam.y2);
         }
 
-        // 3. AOE 扩散光环特效
-        for (int i = 0; i < activeRings.size(); i++) {
-            AoeRing ring = activeRings.get(i);
-            double lifeRatio = Math.max(0.0, Math.min(1.0, ring.remaining / ring.duration));
-            double progress = 1.0 - lifeRatio;
-            double radius = ring.maxRadius * (0.18 + 0.82 * progress);
-            double diameter = radius * 2.0;
-
-            g.setGlobalAlpha(0.18 * lifeRatio);
-            g.setFill(ring.color);
-            g.fillOval(ring.x - radius, ring.y - radius, diameter, diameter);
-
-            g.setGlobalAlpha(0.88 * lifeRatio);
-            g.setStroke(ring.color);
-            g.setLineWidth(1.5 + 3.0 * lifeRatio);
-            g.strokeOval(ring.x - radius, ring.y - radius, diameter, diameter);
-        }
-
-        // 4. Boss 蓄力喷吐警告条（仅位于 Boss 头顶，不占用左下/右下区域）
+        // 2. Boss 蓄力喷吐警告条（仅位于 Boss 头顶，不占用左下/右下区域）
         if (alive && boss && bossCharging) {
             double progress = Math.max(0.0,
                     Math.min(1.0, 1.0 - bossChargeRemaining / BOSS_CHARGE_DURATION));
@@ -661,12 +916,12 @@ public final class SandboxTargetBridge implements GameSystem {
         }
         return new PlayerView(
                 true,
-                LOWER_PLAYER_X,
-                LOWER_PLAYER_Y,
-                1,
-                100,
-                100,
-                false,
+                lowerX,
+                lowerY,
+                lowerFacing,
+                lowerHp,
+                LOWER_MAX_HP,
+                lowerDowned,
                 enchantRemaining > 0.0 ? enchantElement : null,
                 Math.max(0.0, enchantRemaining)
         );

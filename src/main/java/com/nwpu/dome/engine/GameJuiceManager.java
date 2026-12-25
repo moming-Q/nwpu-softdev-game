@@ -868,8 +868,9 @@ public final class GameJuiceManager {
         if (activeSpellVfx.isEmpty()) {
             return;
         }
+        // 使用分层发光的 SRC_OVER 绘制（规避 JavaFX Windows D3D 下 Canvas BlendMode.ADD 离屏盒发黑瑕疵）
         g.save();
-        g.setGlobalBlendMode(BlendMode.ADD);
+        g.setGlobalBlendMode(BlendMode.SRC_OVER);
         for (int i = 0; i < activeSpellVfx.size(); i++) {
             ElementalSpellVfx v = activeSpellVfx.get(i);
             if (v.element == null) {

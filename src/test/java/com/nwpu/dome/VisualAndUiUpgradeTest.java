@@ -1,13 +1,21 @@
 package com.nwpu.dome;
 
+import com.nwpu.dome.api.Command;
 import com.nwpu.dome.api.ConfigRepository;
 import com.nwpu.dome.api.EcologyFaction;
 import com.nwpu.dome.api.Element;
+import com.nwpu.dome.api.EnemyView;
 import com.nwpu.dome.api.EventBus;
 import com.nwpu.dome.api.GameEvent;
+import com.nwpu.dome.api.GameMode;
+import com.nwpu.dome.api.PlayerView;
 import com.nwpu.dome.engine.AssetManager;
+import com.nwpu.dome.engine.BattleWorld;
+import com.nwpu.dome.engine.FixedSonicSkill;
 import com.nwpu.dome.engine.GameJuiceManager;
+import com.nwpu.dome.engine.InMemoryConfigRepository;
 import com.nwpu.dome.engine.PerformanceHud;
+import com.nwpu.dome.engine.SandboxTargetBridge;
 import com.nwpu.dome.engine.SimpleEventBus;
 import com.nwpu.dome.engine.TacticalHudRenderer;
 import com.nwpu.dome.system.LevelSelectPane;
@@ -20,6 +28,8 @@ import javafx.scene.paint.Color;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Constructor;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.function.Consumer;
@@ -140,5 +150,80 @@ class VisualAndUiUpgradeTest {
                 ConfigRepository.class, UserSession.class, Consumer.class, Runnable.class, Map.class);
         assertNotNull(legacy);
         assertNotNull(enhanced);
+    }
+
+    @Test
+    void lowerVanguardMovesJumpsDashesAndTriggersBreakStrikeInDualSync() {
+        ConfigRepository config = new InMemoryConfigRepository();
+        SimpleEventBus bus = new SimpleEventBus();
+        SandboxTargetBridge bridge = new SandboxTargetBridge(bus, config, 3, GameMode.DUAL_SYNC);
+        BattleWorld world = new BattleWorld(config, bus, 3, GameMode.DUAL_SYNC);
+        world.bindEnemies(bridge::snapshotEnemies);
+        world.bindLowerPlayer(bridge::snapshotLowerPlayer);
+
+        List<GameEvent.BreakStrikeTriggered> breaks = new ArrayList<>();
+        bus.subscribe(GameEvent.BreakStrikeTriggered.class, breaks::add);
+
+        PlayerView start = bridge.snapshotLowerPlayer();
+        assertTrue(start.active());
+        double startX = start.x();
+        double groundY = start.y();
+
+        // 1. 向右移动 + 跳跃 + 冲刺
+        bridge.handle(new Command.Move(1), world);
+        bridge.handle(new Command.Jump(), world);
+        for (int i = 0; i < 15; i++) {
+            bridge.update(1.0 / 60.0, world);
+        }
+        PlayerView midAir = bridge.snapshotLowerPlayer();
+        assertTrue(midAir.x() > startX + 40.0, "按下右移后阿锈 X 坐标应显著向右推进");
+        assertTrue(midAir.y() < groundY - 20.0, "按下跳跃后阿锈应离地腾空");
+
+        // 冲刺迅速拉近与 Boss 的距离
+        bridge.handle(new Command.Dash(), world);
+        for (int i = 0; i < 90; i++) {
+            bridge.update(1.0 / 60.0, world);
+            EnemyView boss = bridge.snapshotEnemies().getFirst();
+            if (boss.x() - bridge.snapshotLowerPlayer().x() < 95.0) {
+                bridge.handle(new Command.Move(0), world);
+                break;
+            }
+        }
+        assertEquals(groundY, bridge.snapshotLowerPlayer().y(), 0.5, "落地后阿锈应稳稳回到地面高度");
+
+        // 2. 上层先施加声波眩晕，再按 J 斩击应触发「破！」破绽暴击
+        EnemyView bossBefore = bridge.snapshotEnemies().getFirst();
+        bus.publish(new GameEvent.AreaEffectRequest(
+                bossBefore.x(), bossBefore.y(), 260.0, 5,
+                Element.SONIC_STUN, EcologyFaction.NEUTRAL, 2.0));
+        int hpAfterStun = bridge.snapshotEnemies().getFirst().hp();
+
+        bridge.handle(new Command.Attack(), world);
+        bridge.update(1.0 / 60.0, world);
+        assertEquals(1, breaks.size(), "上层控场后阿锈近战命中应触发 BreakStrikeTriggered");
+        assertTrue(bridge.snapshotEnemies().getFirst().hp() < hpAfterStun, "近战斩击应真实扣减 Boss 血量");
+
+        // 3. 确认单上层模式仍保持下层角色不激活
+        SandboxTargetBridge upperOnly = new SandboxTargetBridge(new SimpleEventBus(), config, 1, GameMode.UPPER_ONLY);
+        assertFalse(upperOnly.snapshotLowerPlayer().active());
+    }
+
+    @Test
+    void fixedSonicSkillCentersWaveOnActiveBoss() {
+        ConfigRepository config = new InMemoryConfigRepository();
+        SimpleEventBus bus = new SimpleEventBus();
+        SandboxTargetBridge bridge = new SandboxTargetBridge(bus, config, 3, GameMode.DUAL_SYNC);
+        BattleWorld world = new BattleWorld(config, bus, 3, GameMode.DUAL_SYNC);
+        world.bindEnemies(bridge::snapshotEnemies);
+
+        List<GameEvent.AreaEffectRequest> requests = new ArrayList<>();
+        bus.subscribe(GameEvent.AreaEffectRequest.class, requests::add);
+
+        FixedSonicSkill skill = new FixedSonicSkill(config);
+        EnemyView boss = bridge.snapshotEnemies().getFirst();
+        assertTrue(skill.trigger(bus, world));
+        assertEquals(1, requests.size());
+        assertEquals(boss.x(), requests.getFirst().centerX(), 0.01, "声波打断中心应锁定当前 Boss 坐标");
+        assertEquals(boss.y(), requests.getFirst().centerY(), 0.01);
     }
 }

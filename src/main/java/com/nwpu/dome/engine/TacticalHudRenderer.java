@@ -786,12 +786,15 @@ public final class TacticalHudRenderer {
         boolean handFull = world.handCards().size() >= MAX_HAND_SLOTS;
         boolean canDraw = !handFull && dust >= drawCost && !isReplaying;
 
-        // 抽卡按钮
+        // 抽卡按钮（空手且蓝尘足够时呼吸亮边提醒新手按 Q 抽牌）
         boolean drawHover = hitRect(mouseX, mouseY, DRAW_BTN_X, DRAW_BTN_Y, DRAW_BTN_W, DRAW_BTN_H);
+        boolean emptyPrompt = canDraw && world.handCards().isEmpty();
+        double drawPulse = 0.62 + 0.38 * Math.sin(elapsedSeconds * 5.2);
         drawCapsule(g, DRAW_BTN_X, DRAW_BTN_Y, DRAW_BTN_W, DRAW_BTN_H,
                 canDraw ? (drawHover ? CAPSULE_BG_HOVER : CAPSULE_BG) : CAPSULE_BG_DISABLED,
-                canDraw ? ACCENT_SKY : CAPSULE_RIM_SUBTLE,
-                canDraw && drawHover ? 2.0 : 1.2);
+                canDraw ? (emptyPrompt ? ACCENT_TEAL : ACCENT_SKY) : CAPSULE_RIM_SUBTLE,
+                (canDraw && drawHover) || emptyPrompt ? 2.0 : 1.2,
+                emptyPrompt ? drawPulse : 1.0);
         drawKeycap(g, DRAW_BTN_X + 12.0, DRAW_BTN_Y + 13.0, "Q", canDraw ? ACCENT_SKY : TEXT_DIM);
         g.setTextAlign(TextAlignment.LEFT);
         g.setFont(FONT_BTN_TITLE);
@@ -810,6 +813,7 @@ public final class TacticalHudRenderer {
                 canSupp ? ACCENT_TEAL : CAPSULE_RIM_SUBTLE,
                 canSupp && suppHover ? 2.0 : 1.2);
         drawKeycap(g, SUPP_BTN_X + 12.0, SUPP_BTN_Y + 13.0, "E", canSupp ? ACCENT_TEAL : TEXT_DIM);
+        g.setTextAlign(TextAlignment.LEFT);
         g.setFont(FONT_BTN_TITLE);
         g.setFill(canSupp ? TEXT_MAIN : TEXT_DIM);
         g.fillText("抑制剂", SUPP_BTN_X + 42.0, SUPP_BTN_Y + 29.0);
@@ -827,6 +831,7 @@ public final class TacticalHudRenderer {
                 canUlt ? ACCENT_GOLD : CAPSULE_RIM_SUBTLE, canUlt ? 2.2 : 1.2,
                 canUlt ? (0.72 + 0.28 * ultPulse) : 1.0);
         drawKeycap(g, ULT_BTN_X + 12.0, ULT_BTN_Y + 12.0, "R", canUlt ? ACCENT_GOLD : TEXT_DIM);
+        g.setTextAlign(TextAlignment.LEFT);
         g.setFont(FONT_BTN_TITLE);
         g.setFill(canUlt ? ACCENT_GOLD : TEXT_DIM);
         g.fillText("灰纹共鸣爆发", ULT_BTN_X + 42.0, ULT_BTN_Y + 28.0);
@@ -834,6 +839,15 @@ public final class TacticalHudRenderer {
         g.setFill(canUlt ? TEXT_MAIN : TEXT_MUTED);
         g.fillText("共鸣 " + pts + "/" + ultimatePointsRequired + " · 需 " + ultimateDustCost + " 蓝尘",
                 ULT_BTN_X + 14.0, ULT_BTN_Y + 52.0);
+
+        // 下层阿锈激活时，在地面左侧上方显示轻量键位条，确保玩家一眼会控近战
+        if (world.lower() != null && world.lower().active() && !isReplaying) {
+            drawCapsule(g, 18.0, 526.0, 356.0, 22.0, CAPSULE_BG, CAPSULE_RIM_SUBTLE, 0.9);
+            g.setTextAlign(TextAlignment.LEFT);
+            g.setFont(FONT_CAPSULE_SMALL);
+            g.setFill(ACCENT_TEAL);
+            g.fillText("阿锈操控: [A/D]移动  [W]跳  [J]三段斩  [K/Shift]冲刺  ·  拖牌附魔", 26.0, 541.0);
+        }
 
         // 右侧微型充能晶点
         int totalPips = Math.min(6, ultimatePointsRequired);
@@ -1152,6 +1166,7 @@ public final class TacticalHudRenderer {
     private static void drawPillTag(GraphicsContext g,
                                     double x, double y, double w, double h,
                                     Color bg, Color textColor, String text, Font font, Color borderColor) {
+        g.save();
         g.setFill(bg);
         g.fillRoundRect(x, y, w, h, h * 0.5, h * 0.5);
         g.setStroke(borderColor);
@@ -1161,9 +1176,11 @@ public final class TacticalHudRenderer {
         g.setFill(textColor);
         g.setTextAlign(TextAlignment.CENTER);
         g.fillText(text, x + w * 0.5, y + h * 0.72);
+        g.restore();
     }
 
     private static void drawKeycap(GraphicsContext g, double x, double y, String key, Color accent) {
+        g.save();
         g.setFill(KEYCAP_BG);
         g.fillRoundRect(x, y, 22.0, 22.0, 5.0, 5.0);
         g.setStroke(accent);
@@ -1173,6 +1190,7 @@ public final class TacticalHudRenderer {
         g.setFont(FONT_KEYCAP);
         g.setFill(accent);
         g.fillText(key, x + 11.0, y + 15.0);
+        g.restore();
     }
 
     private static void drawSlotCornerTicks(GraphicsContext g, double x, double y, double w, double h, Color color) {

@@ -318,11 +318,25 @@ public final class BattleCanvasView extends Pane {
             }
 
             if (e.getButton() == MouseButton.PRIMARY) {
+                canvas.requestFocus();
                 handleLeftPress(lastMouseX, lastMouseY);
             } else if (e.getButton() == MouseButton.SECONDARY) {
-                rightDragging = true;
-                localInput.beginCardDrag(0, lastMouseX, lastMouseY);
-                session.setDragSlowMotion(true);
+                canvas.requestFocus();
+                if (leftDraggingCard) {
+                    // 右键取消正在拖拽的手牌
+                    leftDraggingCard = false;
+                    draggingSlotIndex = -1;
+                    draggingCardView = null;
+                    localInput.endCardDrag(false, false);
+                    session.setDragSlowMotion(false);
+                } else {
+                    CardView firstCard = findCardBySlot(session.getWorld(), 0);
+                    if (firstCard != null && !firstCard.awaitingBranchChoice()) {
+                        rightDragging = true;
+                        localInput.beginCardDrag(0, lastMouseX, lastMouseY);
+                        session.setDragSlowMotion(true);
+                    }
+                }
             }
         });
 
@@ -543,6 +557,9 @@ public final class BattleCanvasView extends Pane {
                         }
                         updateAshOverloadWarning(scaledDt);
                         session.advance(rawDt);
+                        if (targetBridge != null) {
+                            targetBridge.drainVisualCues(juiceManager);
+                        }
                     }
                 }
                 lastLogicMs = (System.nanoTime() - logicStart) / 1_000_000.0;
@@ -654,17 +671,17 @@ public final class BattleCanvasView extends Pane {
             }
             system.render(g, world);
         }
+
+        // Layer 2.5: 世界空间 Game Juice（刀光、残影、冲击波、四元素法术特效、抛物线飘字、「破！」印章）
+        juiceManager.renderWorldEffects(g);
+
+        // Layer 3: 底部金属手牌托盘 + 左右磨砂岩青战术操作坞（置于世界特效之上，绝不被技能特效遮挡）
         tacticalHudRenderer.renderHandTray(
                 g, world, juiceManager,
                 leftDraggingCard ? draggingSlotIndex : -1,
                 session.isReplaying(),
                 elapsedSeconds
         );
-
-        // Layer 2.5: 世界空间 Game Juice（刀光、残影、冲击波、抛物线飘字、「破！」印章）
-        juiceManager.renderWorldEffects(g);
-
-        // Layer 3: 左右磨砂岩青战术操作坞、左键拖牌贝塞尔弧线/合成高亮、可点击 3 级分支弹窗
         tacticalHudRenderer.renderLeftActionDock(g, world, session.isReplaying(), lastMouseX, lastMouseY, elapsedSeconds);
         tacticalHudRenderer.renderRightStatusDock(g, world, fixedSonicSkill, session.getLevelId(),
                 session.isReplaying(), lastMouseX, lastMouseY, elapsedSeconds);

@@ -76,6 +76,9 @@ public final class SpriteRenderer {
     private static final Color BEACON_TRIM = Color.web("#557084");
     private static final Color BEACON_CORE = Color.web("#5eead4");
     private static final Color BEACON_HP_ARC = Color.web("#f2a65a");
+    private static final Color BEACON_SHIELD_RING = Color.rgb(102, 224, 208, 0.78);
+    private static final Color ENCHANT_WARN_AMBER = Color.web("#FFD166");
+    private static final Color FOOT_PIP_TRACK = Color.rgb(6, 14, 20, 0.85);
 
     private static final Color CAPTAIN_COAT = Color.web("#1c2d3c");
     private static final Color CAPTAIN_SHOULDER = Color.web("#355068");
@@ -149,10 +152,27 @@ public final class SpriteRenderer {
      */
     public void renderBeaconTower(GraphicsContext g, double x, double y,
                                   int hp, int maxHp, boolean invincible, double timeSec) {
+        renderBeaconTower(g, x, y, hp, maxHp, invincible, false, timeSec);
+    }
+
+    /**
+     * 渲染前哨信标塔，支持展示 1 层每 10s 自动恢复的被动防流弹青盾外环。
+     */
+    public void renderBeaconTower(GraphicsContext g, double x, double y,
+                                  int hp, int maxHp, boolean invincible,
+                                  boolean projectileShieldReady, double timeSec) {
         double ratio = safeRatio(hp, maxHp);
         double pulse = 0.55 + 0.45 * Math.sin(timeSec * 3.8);
 
         g.save();
+        if (projectileShieldReady && !invincible) {
+            double sr = 46.0 + pulse * 2.5;
+            g.setStroke(BEACON_SHIELD_RING);
+            g.setLineWidth(2.4);
+            g.setGlobalAlpha(0.55 + 0.25 * pulse);
+            g.strokeArc(x - sr, y - 44.0 - sr, sr * 2.0, sr * 2.0, -70.0, 140.0, ArcType.OPEN);
+            g.setGlobalAlpha(1.0);
+        }
         // 无敌态金色护盾环
         if (invincible) {
             g.setStroke(INVINCIBLE_GOLD);
@@ -399,6 +419,41 @@ public final class SpriteRenderer {
 
         // 头顶小型血条（保持正向从左到右阅读）
         drawBar(g, x, y - 40.0, 44.0, 5.0, safeRatio(player.hp(), player.maxHp()), HP_PLAYER);
+
+        // 脚下紧贴状态弧：极简 5 格血条 + 附魔剩余时间弧条（< 2.0s 高频闪烁提醒右键补附魔）
+        if (!downed) {
+            double pipW = 8.0;
+            double pipGap = 1.5;
+            double totalPipW = pipW * 5 + pipGap * 4;
+            double startPx = x - totalPipW * 0.5;
+            double pipY = y + 25.0;
+            double hpFrac = safeRatio(player.hp(), player.maxHp());
+            int litPips = hpFrac <= 0.0 ? 0 : Math.max(1, (int) Math.ceil(hpFrac * 5.0));
+            for (int i = 0; i < 5; i++) {
+                g.setFill(FOOT_PIP_TRACK);
+                g.fillRect(startPx + i * (pipW + pipGap), pipY, pipW, 4.0);
+                if (i < litPips) {
+                    g.setFill(hpFrac > 0.35 ? HP_PLAYER : DOWNED_RED);
+                    g.fillRect(startPx + i * (pipW + pipGap) + 0.5, pipY + 0.5, pipW - 1.0, 3.0);
+                }
+            }
+            if (player.enchant() != null && player.enchantRemainingSeconds() > 0.0) {
+                double rem = player.enchantRemainingSeconds();
+                double arcRatio = Math.max(0.0, Math.min(1.0, rem / 8.0));
+                boolean lowWarn = rem < 2.0;
+                double flashAlpha = lowWarn ? (0.35 + 0.65 * Math.abs(Math.sin(timeSec * 18.0))) : 0.90;
+                g.setGlobalAlpha(flashAlpha);
+                g.setStroke(lowWarn ? ENCHANT_WARN_AMBER : bladeColor);
+                g.setLineWidth(lowWarn ? 3.4 : 2.6);
+                g.strokeArc(x - 28.0, y + 6.0, 56.0, 20.0, 205.0, 130.0 * arcRatio, ArcType.OPEN);
+                if (lowWarn) {
+                    g.setFill(ENCHANT_WARN_AMBER);
+                    g.setFont(TINY_FONT);
+                    g.fillText("右键补附魔", x - 28.0, y + 42.0);
+                }
+                g.setGlobalAlpha(1.0);
+            }
+        }
         if (downed) {
             g.setFill(DOWNED_RED);
             g.setFont(TINY_FONT);

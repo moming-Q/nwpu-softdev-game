@@ -8,6 +8,7 @@ import com.nwpu.dome.api.WorldView;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
 
 /**
  * 下层先锋阿锈自动跟怪走砍辅助 AI（实现 {@link CommandSource}）。
@@ -24,6 +25,13 @@ import java.util.List;
  */
 public final class LowerAutoAssistCommandSource implements CommandSource {
 
+    /** 供指挥官 AI 确定性判弹反/跳避的轻量弹幕威胁视图。 */
+    public record ProjectileThreat(double x, double y, boolean parryable, boolean groundWave) {
+    }
+
+    /** 预留负槽位弹反指令（复用冻结 {@link Command.CastCard}）。 */
+    public static final int SLOT_RESERVED_PARRY = -101;
+
     private static final double HOME_DEFENSE_X = 380.0;
     private static final double HOME_TOLERANCE_X = 28.0;
     private static final double LOW_HP_RATIO = 0.45;
@@ -34,18 +42,23 @@ public final class LowerAutoAssistCommandSource implements CommandSource {
     private static final double AIR_JUMP_MAX_DX = 150.0;
     private static final double MELEE_ENGAGE_PAD = 105.0;
     private static final double STAND_ATTACK_PAD = 36.0;
+    private static final double PARRY_DETECT_RADIUS = 105.0;
+    private static final double WAVE_JUMP_LOOKAHEAD_X = 135.0;
 
     private static final long EVADE_DASH_INTERVAL_TICKS = 42L;
     private static final long CHASE_DASH_INTERVAL_TICKS = 48L;
     private static final long PIERCE_DASH_INTERVAL_TICKS = 54L;
     private static final long AIR_JUMP_INTERVAL_TICKS = 36L;
     private static final long ATTACK_INTERVAL_TICKS = 10L;
+    private static final long PARRY_AI_INTERVAL_TICKS = 330L;
 
     private boolean enabled;
     private int lastAiMoveDir = 0;
     private long lastDashTick = -1000L;
     private long lastJumpTick = -1000L;
     private long lastAttackTick = -1000L;
+    private long lastParryTick = -1000L;
+    private Supplier<List<ProjectileThreat>> projectileThreatSupplier = List::of;
 
     public LowerAutoAssistCommandSource() {
         this(false);
@@ -68,12 +81,18 @@ public final class LowerAutoAssistCommandSource implements CommandSource {
         return this.enabled;
     }
 
+    /** 绑定敌方弹幕威胁只读源，让指挥官 AI 自动弹反低空圆弹与跳避贴地波。 */
+    public void setProjectileThreatSupplier(Supplier<List<ProjectileThreat>> supplier) {
+        this.projectileThreatSupplier = supplier == null ? List::of : supplier;
+    }
+
     /** 复位内部冷却与上次移动状态（保留当前开关状态）。 */
     public void reset() {
         this.lastAiMoveDir = 0;
         this.lastDashTick = -1000L;
         this.lastJumpTick = -1000L;
         this.lastAttackTick = -1000L;
+        this.lastParryTick = -1000L;
     }
 
     @Override
@@ -84,6 +103,12 @@ public final class LowerAutoAssistCommandSource implements CommandSource {
         PlayerView lower = world.lower();
         if (lower == null || !lower.active() || lower.downed()) {
             return emitStopIfMoving();
+        }
+
+        // 0. 确定性弹幕应对：低空圆弹 <= 105px 自动弹反 / 贴地波前瞻起跳 / 高速尖弹极闪
+        List<Command> threatResponse = respondToProjectiles(lower, tick);
+        if (!threatResponse.isEmpty()) {
+            return threatResponse;
         }
 
         EnemyView target = pickTarget(lower, world.enemies());
@@ -183,6 +208,48 @@ public final class LowerAutoAssistCommandSource implements CommandSource {
         return List.of(new Command.Move(dir));
     }
 
+    private List<Command> respondToProjectiles(PlayerView lower, long tick) {
+        List<ProjectileThreat> threats = projectileThreatSupplier.get();
+        if (threats == null || threats.isEmpty()) {
+            return List.of();
+        }
+        double px = lower.x();
+        double py = lower.y() - 12.0;
+        for (int i = 0; i < threats.size(); i++) {
+            ProjectileThreat t = threats.get(i);
+            if (t == null) {
+                continue;
+            }
+            // A. 贴地锯齿冲击波 -> 自动起跳
+            if (t.groundWave()) {
+                double waveDx = t.x() - px;
+                if (waveDx >= -16.0 && waveDx <= WAVE_JUMP_LOOKAHEAD_X
+                        && lower.y() >= 500.0
+                        && tick - lastJumpTick >= AIR_JUMP_INTERVAL_TICKS) {
+                    lastJumpTick = tick;
+                    return List.of(new Command.Jump());
+                }
+                continue;
+            }
+            double dist = Math.hypot(t.x() - px, t.y() - py);
+            if (dist <= PARRY_DETECT_RADIUS && t.y() >= 380.0) {
+                if (t.parryable() && tick - lastParryTick >= PARRY_AI_INTERVAL_TICKS) {
+                    lastParryTick = tick;
+                    return List.of(new Command.CastCard(SLOT_RESERVED_PARRY, px, py, false));
+                }
+                if (tick - lastDashTick >= EVADE_DASH_INTERVAL_TICKS) {
+                    lastDashTick = tick;
+                    return List.of(new Command.Dash());
+                }
+                if (lower.y() >= 500.0 && tick - lastJumpTick >= AIR_JUMP_INTERVAL_TICKS) {
+                    lastJumpTick = tick;
+                    return List.of(new Command.Jump());
+                }
+            }
+        }
+        return List.of();
+    }
+
     private List<Command> emitStopIfMoving() {
         if (lastAiMoveDir != 0) {
             lastAiMoveDir = 0;
@@ -208,13 +275,13 @@ public final class LowerAutoAssistCommandSource implements CommandSource {
             double dist = Math.abs(e.x() - lower.x());
             if (e.stunned() || e.slowed()) {
                 if (bestControl == null || dist < bestControlDist
-                        || (dist == bestControlDist && e.x() < bestControl.x())) {
+                        || (dist == bestControlDist && e.id() < bestControl.id())) {
                     bestControl = e;
                     bestControlDist = dist;
                 }
             }
             if (bestAny == null || dist < bestAnyDist
-                    || (dist == bestAnyDist && e.x() < bestAny.x())) {
+                    || (dist == bestAnyDist && e.id() < bestAny.id())) {
                 bestAny = e;
                 bestAnyDist = dist;
             }

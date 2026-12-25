@@ -35,7 +35,8 @@ public final class ProceduralSfxSynthesizer {
                  AssetKeys.SFX_CARD_DRAW,
                  AssetKeys.SFX_CARD_MERGE,
                  AssetKeys.SFX_SONIC_INTERRUPT,
-                 AudioEngine.ULTIMATE_CUTIN_SFX_KEY -> true;
+                 AudioEngine.ULTIMATE_CUTIN_SFX_KEY,
+                 AudioEngine.SFX_ENCHANT_LOW_WARN -> true;
             default -> false;
         };
     }
@@ -53,6 +54,7 @@ public final class ProceduralSfxSynthesizer {
             case AssetKeys.SFX_CARD_MERGE -> synthCardMerge();
             case AssetKeys.SFX_SONIC_INTERRUPT -> synthSonicInterrupt();
             case AudioEngine.ULTIMATE_CUTIN_SFX_KEY -> synthUltimateCutIn();
+            case AudioEngine.SFX_ENCHANT_LOW_WARN -> synthEnchantLowWarn();
             default -> new double[0];
         };
         applySoftLimiter(raw);
@@ -292,6 +294,23 @@ public final class ProceduralSfxSynthesizer {
             double sub = Math.sin(subPhase) * attackDecayEnv(t, 0.003, 0.20) * 0.85;
 
             out[i] = (chord + wind + sub) * 1.1;
+        }
+        return out;
+    }
+
+    private static double[] synthEnchantLowWarn() {
+        int n = (int) Math.round(SAMPLE_RATE * 0.14);
+        double[] out = new double[n];
+        for (int i = 0; i < n; i++) {
+            double t = (double) i / SAMPLE_RATE;
+            double first = t < 0.065
+                    ? Math.sin(TWO_PI * 1175.0 * t) * attackDecayEnv(t, 0.004, 0.032) * 0.52
+                    : 0.0;
+            double t2 = t - 0.065;
+            double second = t2 > 0.0
+                    ? Math.sin(TWO_PI * 1568.0 * t2) * attackDecayEnv(t2, 0.004, 0.038) * 0.48
+                    : 0.0;
+            out[i] = first + second;
         }
         return out;
     }

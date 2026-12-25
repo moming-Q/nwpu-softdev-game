@@ -23,14 +23,14 @@ import java.io.DataOutput;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
@@ -86,12 +86,25 @@ public final class CombatArenaSystem implements GameSystem {
     private static final Color COLOR_WARN_TEXT = Color.web("#ffd166");
     private static final Color COLOR_ELITE_AURA = Color.rgb(255, 196, 61, 0.78);
     private static final Color COLOR_ELITE_TAG = Color.web("#ffd166");
-    private static final Color COLOR_WINDUP_RED = Color.rgb(255, 77, 109, 0.90);
-    private static final Color COLOR_PARRY_ARC = Color.rgb(255, 224, 102, 0.92);
+    private static final Color COLOR_WINDUP_RED = Color.web("#E5324B");
+    private static final Color COLOR_PARRY_ARC = Color.rgb(255, 224, 102, 0.88);
+    private static final Color COLOR_PARRY_FILL = Color.rgb(255, 224, 102, 0.10);
+    private static final Color COLOR_BEACON_SHIELD = Color.rgb(102, 224, 208, 0.72);
     private static final Color COLOR_DODGE_CYAN = Color.rgb(94, 234, 212, 0.85);
     private static final Font FONT_WARN_TINY = Font.font("Microsoft YaHei UI", FontWeight.BOLD, 11);
-    private static final double ENEMY_WINDUP_SECONDS = 0.45;
+    public static final double ENEMY_WINDUP_SECONDS = 0.45;
+    public static final double ASH_SYMBIOSIS_WARN_BONUS = 0.35;
+    public static final double ATTACK_TOKEN_HOLD_SECONDS = 1.40;
+    public static final int PROJECTILE_NEUTRALIZE_DUST_REWARD = 3;
     private static final double ENEMY_WINDUP_RANGE_PAD = 26.0;
+    private static final double CAPTAIN_X = 212.0;
+    private static final double CAPTAIN_HAND_Y = 384.0;
+    private static final Color COLOR_RESONANCE_GOLD = Color.web("#FFD166");
+    private static final Color COLOR_RESONANCE_CYAN = Color.web("#5EEAD4");
+
+    /** 消弹/弹反视觉提示（由 M1 {@code GameJuiceManager} 消费）。 */
+    public record NeutralizeCue(double x, double y, boolean reflected) {
+    }
 
     private record MovementIntent(EnemyEntity enemy, SwarmMovementBehavior.Movement movement) {
     }
@@ -113,22 +126,30 @@ public final class CombatArenaSystem implements GameSystem {
     private final LowerPlayerController lowerPlayerController;
     private final ProjectileManager projectileManager;
     private final TacticalAugmentSystem augmentSystem;
+    private final ArenaHazardZone hazardZone;
 
-    private final Map<Integer, Double> rushExplosionFuses = new HashMap<>();
-    private final Map<Integer, Double> enemyWindupTimers = new HashMap<>();
-    private final Map<Integer, Double> enemyFireCooldowns = new HashMap<>();
-    private final Set<Integer> eliteEnemyIds = new HashSet<>();
-    private final Set<Integer> spawnedEliteWaves = new HashSet<>();
-    private final Set<Integer> offeredAugmentWaves = new HashSet<>();
+    private final Map<Integer, Double> rushExplosionFuses = new TreeMap<>();
+    private final Map<Integer, Double> enemyWindupTimers = new TreeMap<>();
+    private final Map<Integer, Double> enemyFireCooldowns = new TreeMap<>();
+    private final Map<Integer, Double> activeAttackTokens = new TreeMap<>();
+    private final int maxAttackTokens;
+    private final Set<Integer> eliteEnemyIds = new TreeSet<>();
+    private final Set<Integer> spawnedEliteWaves = new TreeSet<>();
+    private final Set<Integer> offeredAugmentWaves = new TreeSet<>();
     private final List<DustExplosionEffect> dustExplosions = new ArrayList<>();
     private final List<DustExplosionEffect> rushExplosionEffects = new ArrayList<>();
+    private final List<NeutralizeCue> pendingNeutralizeCues = new ArrayList<>();
+    private final List<String> pendingBannerCues = new ArrayList<>();
 
     private boolean enhancedCombatMode;
+    private int lastAshMark = 50;
+    private int totalProjectilesNeutralized;
     private double bossFanCooldown = 3.2;
     private double bossGroundWaveCooldown = 5.4;
     private double bossMeteorCooldown = 4.6;
     private IntConsumer blueDustGrantHandler = ignored -> { };
     private IntConsumer ultimatePointGrantHandler = ignored -> { };
+    private final ProjectileManager.HitCallbacks activeHitCallbacks;
 
     private final Map<Integer, int[]> fallbackEnemyStats = new LinkedHashMap<>();
     private int totalScore;
@@ -170,6 +191,48 @@ public final class CombatArenaSystem implements GameSystem {
         this.lowerPlayerController.setVulnerableChecker(this::isEnemyArmorBrokenVulnerable);
         this.projectileManager = new ProjectileManager(eventBus);
         this.augmentSystem = new TacticalAugmentSystem(seed);
+        this.hazardZone = new ArenaHazardZone(this.levelId, configRepository);
+        this.lowerPlayerController.setHazardZone(this.hazardZone);
+        // 攻击令牌确定性上限：指挥官/单人模式=2，双层同控=3
+        this.maxAttackTokens = (this.gameplayMode == GameMode.AI_ASSIST_LOWER
+                || this.gameplayMode == GameMode.UPPER_ONLY) ? 2 : 3;
+        this.activeHitCallbacks = new ProjectileManager.HitCallbacks() {
+            @Override
+            public void onParryReflected(double x, double y) {
+                lowerPlayerController.onParrySucceeded(LowerPlayerController.PARRY_BASE_DUST);
+            }
+
+            @Override
+            public void onPerfectDodge(double x, double y) {
+                lowerPlayerController.triggerPerfectDodge();
+            }
+
+            @Override
+            public boolean onPlayerHit(int damage, double sourceX) {
+                return lowerPlayerController.applyDamage(damage, sourceX);
+            }
+
+            @Override
+            public void onMeteorDetonated(double x, double y, double radius, int damage) {
+                if (!lowerPlayerController.isActive() || lowerPlayerController.isDowned()) {
+                    return;
+                }
+                if (Math.abs(lowerPlayerController.getX() - x) <= radius) {
+                    if (lowerPlayerController.isDashing()) {
+                        lowerPlayerController.triggerPerfectDodge();
+                    } else {
+                        lowerPlayerController.applyDamage(damage, x);
+                    }
+                }
+            }
+
+            @Override
+            public void onProjectileNeutralized(double x, double y, boolean reflected) {
+                totalProjectilesNeutralized++;
+                blueDustGrantHandler.accept(PROJECTILE_NEUTRALIZE_DUST_REWARD);
+                pendingNeutralizeCues.add(new NeutralizeCue(x, y, reflected));
+            }
+        };
 
         this.lowerPlayerController.setArcWaveSpawner(this.projectileManager::spawnPlayerArcWave);
         this.lowerPlayerController.setHitFeedbackHandler((enemyId, dir, kb, staggerSec) -> {
@@ -190,16 +253,37 @@ public final class CombatArenaSystem implements GameSystem {
         this.enemyCombatSystem.setCombatHooks(new ArenaCombatHooks());
 
         this.eventBus.subscribe(GameEvent.EnemyKilled.class, this::onEnemyKilled);
+        this.eventBus.subscribe(GameEvent.AreaEffectRequest.class, this::onUpperAreaEffectClearBullets);
         this.eventBus.subscribe(GameEvent.WaveOrBossChanged.class, this::onExternalWaveOrBossChanged);
         this.eventBus.subscribe(GameEvent.MatchEnded.class, this::onMatchEnded);
     }
 
+    private void onUpperAreaEffectClearBullets(GameEvent.AreaEffectRequest event) {
+        if (!enhancedCombatMode || event == null) {
+            return;
+        }
+        if (event.radius() >= 1500.0 && event.element() != Element.SONIC_STUN) {
+            // 共鸣大招 [R]：全屏清弹
+            projectileManager.clearAllHostile(activeHitCallbacks);
+        } else if (event.element() == Element.GALE_KNOCKBACK) {
+            // 07 气浪牌：反弹范围内圆弹
+            projectileManager.reflectRoundInRadius(
+                    event.centerX(), event.centerY(), event.radius(),
+                    enemyCombatSystem.getAliveEnemiesSorted(), activeHitCallbacks);
+        } else if (event.element() == Element.SONIC_STUN) {
+            // 07 声波牌 / [T] 声波打断：震碎范围内圆弹
+            projectileManager.clearRoundInRadius(
+                    event.centerX(), event.centerY(), event.radius(), activeHitCallbacks);
+        }
+    }
+
     /**
      * 启用进阶实战模式：难度血量重塑、三关专属精英、0.45s 红光前摇攻击、
-     * 弹幕系统、潮喉三阶段弹幕、有限复苏、阿锈双技能与波间三选一词条。
+     * 弹幕系统、潮喉三阶段弹幕、信标防流弹护盾、有限复苏、阿锈双技能与波间三选一词条。
      */
     public void enableEnhancedCombatMode() {
         this.enhancedCombatMode = true;
+        this.beaconManager.enableProjectileShield(true);
         this.lowerPlayerController.setEnhancedMode(true);
         this.lowerPlayerController.applyAugmentModifiers(this.augmentSystem);
     }
@@ -322,6 +406,7 @@ public final class CombatArenaSystem implements GameSystem {
             enemyWindupTimers.remove(id);
             enemyFireCooldowns.remove(id);
             boolean wasElite = eliteEnemyIds.remove(id);
+            activeAttackTokens.remove(id);
             beaconManager.clearEnemyCooldown(id);
             if (bossController.isBoss(enemy)) {
                 bossController.clear();
@@ -445,6 +530,7 @@ public final class CombatArenaSystem implements GameSystem {
             enemyFireCooldowns.put(elite.getId(), 2.4);
         }
         eliteEnemyIds.add(elite.getId());
+        pendingBannerCues.add("精英压境 · " + elite.getName());
     }
 
     /**
@@ -474,6 +560,9 @@ public final class CombatArenaSystem implements GameSystem {
         }
 
         elapsedSeconds += dt;
+        if (world != null) {
+            this.lastAshMark = world.ashMark();
+        }
 
         // 1. 数据驱动波次生成与新实体注册（锈犬护盾、潮喉 Boss、精英怪与波间词条）
         int waveBefore = waveSpawner.getCurrentWave();
@@ -510,7 +599,7 @@ public final class CombatArenaSystem implements GameSystem {
         lowerPlayerController.update(dt, world, enemyCombatSystem.snapshotEnemies());
         List<EnemyEntity> aliveSorted = enemyCombatSystem.getAliveEnemiesSorted();
         if (enhancedCombatMode) {
-            updateEnemyMeleeWindups(dt, aliveSorted);
+            updateEnemyMeleeWindups(dt, aliveSorted, world);
         } else {
             lowerPlayerController.checkEnemyContact(aliveSorted);
         }
@@ -536,46 +625,76 @@ public final class CombatArenaSystem implements GameSystem {
     private void updateEnhancedProjectilesAndBarrages(double dt, WorldView world) {
         double targetX = lowerPlayerController.isActive() ? lowerPlayerController.getX() : BEACON_X;
         double targetY = lowerPlayerController.isActive() ? lowerPlayerController.getY() - 12.0 : BEACON_Y;
+        int ashMark = world != null ? world.ashMark() : lastAshMark;
+        double earlyWarnBonus = ashMark >= LowerPlayerController.ASH_SYMBIOSIS_MIN
+                ? ASH_SYMBIOSIS_WARN_BONUS : 0.0;
+
+        // 1-3 沙潮波：按配置周期从右向左扫过贴地波
+        if (hazardZone.update(dt, ashMark)) {
+            projectileManager.spawnBossGroundWave(1230.0, 360.0, 16);
+            pendingBannerCues.add("沙潮波来袭 · 立即跳跃!");
+        }
 
         List<EnemyEntity> alive = enemyCombatSystem.getAliveEnemiesSorted();
+        updateAttackTokens(dt, alive);
+
         for (EnemyEntity enemy : alive) {
             if (enemy.isStunned()) {
                 continue;
             }
-            boolean isElite = eliteEnemyIds.contains(enemy.getId());
-            if (isElite || enemy.getEnemyDefId() == WaveSpawner.FLASH_MOTH_ID) {
-                double cd = enemyFireCooldowns.getOrDefault(enemy.getId(), 2.8) - dt;
-                if (cd <= 0.0) {
-                    if (isElite && enemy.getEnemyDefId() == WaveSpawner.GRAY_MITE_ID) {
-                        projectileManager.spawnAcidVolley(enemy.getX(), enemy.getY(), 11);
-                        enemyFireCooldowns.put(enemy.getId(), 4.6);
-                    } else if (isElite && enemy.getEnemyDefId() == WaveSpawner.RUST_HOUND_ID) {
-                        projectileManager.spawnScorchDouble(enemy.getX(), enemy.getY(), 14);
-                        enemyFireCooldowns.put(enemy.getId(), 4.2);
-                    } else if (isElite && enemy.getEnemyDefId() == WaveSpawner.FLASH_MOTH_ID) {
-                        projectileManager.spawnRingBarrage(enemy.getX(), enemy.getY(), 6, 12);
-                        enemyFireCooldowns.put(enemy.getId(), 4.5);
-                    } else if (enemy.getEnemyDefId() == WaveSpawner.FLASH_MOTH_ID && enemy.isAirborne()) {
-                        projectileManager.spawnMothTripleNeedle(enemy.getX(), enemy.getY(), targetX, targetY, 8);
-                        enemyFireCooldowns.put(enemy.getId(), 3.8);
-                    }
-                } else {
-                    enemyFireCooldowns.put(enemy.getId(), cd);
-                }
+            int id = enemy.getId();
+            boolean isElite = eliteEnemyIds.contains(id);
+            int defId = enemy.getEnemyDefId();
+            boolean canRanged = isElite
+                    || defId == WaveSpawner.FLASH_MOTH_ID
+                    || defId == WaveSpawner.GRAY_MITE_ID
+                    || defId == WaveSpawner.RUST_HOUND_ID;
+            if (!canRanged) {
+                continue;
+            }
+            double cd = enemyFireCooldowns.getOrDefault(id, 3.0) - dt;
+            if (cd > 0.0) {
+                enemyFireCooldowns.put(id, cd);
+                continue;
+            }
+            // 确定性攻击令牌：未持有且无空牌时等待下一 tick
+            if (!tryAcquireAttackToken(id)) {
+                enemyFireCooldowns.put(id, 0.25);
+                continue;
+            }
+
+            if (defId == WaveSpawner.FLASH_MOTH_ID && isElite) {
+                projectileManager.spawnRingBarrage(enemy.getX(), enemy.getY(), 6, 12);
+                enemyFireCooldowns.put(id, 4.6);
+            } else if (defId == WaveSpawner.FLASH_MOTH_ID && enemy.isAirborne()) {
+                // 闪蛾专属：0.55s（灰纹>=70 时 0.90s）细红预瞄锁定线 -> 高速菱形尖弹
+                projectileManager.spawnLineAimTelegraph(
+                        enemy.getX(), enemy.getY(), targetX, targetY, 9,
+                        ProjectileManager.DEFAULT_MOTH_AIM_SECONDS + earlyWarnBonus);
+                enemyFireCooldowns.put(id, 3.9);
+            } else if (defId == WaveSpawner.GRAY_MITE_ID) {
+                // 灰螨低抛酸液弹（圆弹，带收缩地面红圈）
+                projectileManager.spawnArcAcid(enemy.getX(), enemy.getY(), targetX,
+                        WaveSpawner.GROUND_MITE_Y + 4.0, isElite ? 11 : 7, earlyWarnBonus);
+                enemyFireCooldowns.put(id, isElite ? 4.4 : 5.6);
+            } else if (defId == WaveSpawner.RUST_HOUND_ID) {
+                // 锈犬高抛重炮（圆弹，带收缩地面红圈）
+                projectileManager.spawnArcShell(enemy.getX(), enemy.getY(), targetX,
+                        WaveSpawner.GROUND_HOUND_Y + 6.0, isElite ? 15 : 11, earlyWarnBonus);
+                enemyFireCooldowns.put(id, isElite ? 4.2 : 5.4);
             }
         }
 
-        // Boss 潮喉三阶段立体弹幕
+        // Boss 潮喉三阶段立体弹幕（三连巨石抛物线 + 锯齿贴地波 + P2 陨石红圈）
         if (bossController.isBossAlive()) {
             EnemyEntity boss = enemyCombatSystem.getEnemy(bossController.getBossId());
             if (boss != null && !boss.isStunned()) {
                 int phase = bossController.getBossPhase();
                 bossFanCooldown -= dt;
                 if (bossFanCooldown <= 0.0) {
-                    int count = phase >= 2 ? 7 : 5;
-                    projectileManager.spawnBossAshFan(boss.getX() - 28.0, boss.getY() - 10.0,
-                            targetX, targetY, count, phase >= 3 ? 14 : 11);
-                    bossFanCooldown = phase >= 3 ? 3.2 : (phase == 2 ? 4.0 : 4.6);
+                    projectileManager.spawnBossBoulderVolley(boss.getX() - 28.0, boss.getY() - 10.0,
+                            targetX, WaveSpawner.GROUND_MITE_Y + 4.0, phase >= 3 ? 14 : 11, earlyWarnBonus);
+                    bossFanCooldown = phase >= 3 ? 3.5 : (phase == 2 ? 4.3 : 5.0);
                 }
                 bossGroundWaveCooldown -= dt;
                 if (bossGroundWaveCooldown <= 0.0) {
@@ -588,51 +707,69 @@ public final class CombatArenaSystem implements GameSystem {
                 if (phase >= 2) {
                     bossMeteorCooldown -= dt;
                     if (bossMeteorCooldown <= 0.0) {
-                        projectileManager.spawnMeteorStrike(targetX, WaveSpawner.GROUND_MITE_Y + 6.0, 66.0, 20, 1.0);
+                        projectileManager.spawnMeteorStrike(targetX, WaveSpawner.GROUND_MITE_Y + 6.0,
+                                66.0, 20, 1.0 + earlyWarnBonus);
                         bossMeteorCooldown = phase >= 3 ? 4.4 : 5.5;
                     }
                 }
             }
         }
 
-        projectileManager.update(dt, lowerPlayerController, alive, beaconManager, world,
-                new ProjectileManager.HitCallbacks() {
-                    @Override
-                    public void onParryReflected(double x, double y) {
-                        lowerPlayerController.onParrySucceeded(LowerPlayerController.PARRY_BASE_DUST);
-                    }
-
-                    @Override
-                    public void onPerfectDodge(double x, double y) {
-                        lowerPlayerController.triggerPerfectDodge();
-                    }
-
-                    @Override
-                    public boolean onPlayerHit(int damage, double sourceX) {
-                        return lowerPlayerController.applyDamage(damage, sourceX);
-                    }
-
-                    @Override
-                    public void onMeteorDetonated(double x, double y, double radius, int damage) {
-                        if (!lowerPlayerController.isActive() || lowerPlayerController.isDowned()) {
-                            return;
-                        }
-                        if (Math.abs(lowerPlayerController.getX() - x) <= radius) {
-                            if (lowerPlayerController.isDashing()) {
-                                lowerPlayerController.triggerPerfectDodge();
-                            } else {
-                                lowerPlayerController.applyDamage(damage, x);
-                            }
-                        }
-                    }
-                });
+        projectileManager.update(dt, lowerPlayerController, alive, beaconManager, world, activeHitCallbacks);
     }
 
-    private void updateEnemyMeleeWindups(double dt, List<EnemyEntity> aliveSorted) {
+    private void updateAttackTokens(double dt, List<EnemyEntity> aliveSorted) {
+        if (activeAttackTokens.isEmpty()) {
+            return;
+        }
+        Set<Integer> aliveIds = new TreeSet<>();
+        for (EnemyEntity e : aliveSorted) {
+            if (e != null && e.isAlive() && !e.isStunned()) {
+                aliveIds.add(e.getId());
+            }
+        }
+        Iterator<Map.Entry<Integer, Double>> it = activeAttackTokens.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<Integer, Double> entry = it.next();
+            double left = entry.getValue() - dt;
+            if (left <= 1e-9 || !aliveIds.contains(entry.getKey())) {
+                it.remove();
+            } else {
+                entry.setValue(left);
+            }
+        }
+    }
+
+    /** 按确定性 ID 升序尝试申请远程攻击令牌（指挥官/单人上限 2，双层同控上限 3）。 */
+    boolean tryAcquireAttackToken(int enemyId) {
+        if (activeAttackTokens.containsKey(enemyId)) {
+            return true;
+        }
+        if (activeAttackTokens.size() >= maxAttackTokens) {
+            return false;
+        }
+        activeAttackTokens.put(enemyId, ATTACK_TOKEN_HOLD_SECONDS);
+        return true;
+    }
+
+    public double getEffectiveWindupSeconds(WorldView world) {
+        int ash = world != null ? world.ashMark() : lastAshMark;
+        return ENEMY_WINDUP_SECONDS + (ash >= LowerPlayerController.ASH_SYMBIOSIS_MIN
+                ? ASH_SYMBIOSIS_WARN_BONUS : 0.0);
+    }
+
+    public double getEffectiveMothAimSeconds(WorldView world) {
+        int ash = world != null ? world.ashMark() : lastAshMark;
+        return ProjectileManager.DEFAULT_MOTH_AIM_SECONDS + (ash >= LowerPlayerController.ASH_SYMBIOSIS_MIN
+                ? ASH_SYMBIOSIS_WARN_BONUS : 0.0);
+    }
+
+    private void updateEnemyMeleeWindups(double dt, List<EnemyEntity> aliveSorted, WorldView world) {
         if (!lowerPlayerController.isActive() || lowerPlayerController.isDowned()) {
             enemyWindupTimers.clear();
             return;
         }
+        double windupSec = getEffectiveWindupSeconds(world);
         double px = lowerPlayerController.getX();
         double py = lowerPlayerController.getY();
         for (EnemyEntity enemy : aliveSorted) {
@@ -649,7 +786,7 @@ public final class CombatArenaSystem implements GameSystem {
                 continue;
             }
             double timer = enemyWindupTimers.getOrDefault(enemy.getId(), 0.0) + dt;
-            if (timer >= ENEMY_WINDUP_SECONDS) {
+            if (timer >= windupSec) {
                 enemyWindupTimers.remove(enemy.getId());
                 if (lowerPlayerController.isParrying()) {
                     enemy.applyStun(2.0);
@@ -919,13 +1056,24 @@ public final class CombatArenaSystem implements GameSystem {
         }
         g.save();
 
-        // 1. 信标受击警示弧
+        // 0. 三关环境差异化区域（1-1 上升气流 / 1-2 玻璃滑面及倒影 / 1-3 沙潮预警）
+        hazardZone.render(g, lowerPlayerController.snapshot(), elapsedSeconds);
+
+        // 1. 信标受击警示弧与防流弹蓝盾挡弹涟漪
         if (beaconManager.getHitWarningRemaining() > 0.0) {
             double alpha = Math.min(1.0, beaconManager.getHitWarningRemaining() / BeaconManager.HIT_WARNING_DURATION);
             g.setGlobalAlpha(alpha * 0.72);
             g.setStroke(COLOR_BEACON_ALERT);
             g.setLineWidth(4.0);
             g.strokeOval(BEACON_X - 54.0, BEACON_Y - 94.0, 108.0, 108.0);
+        }
+        if (beaconManager.getShieldRippleRemaining() > 0.0) {
+            double p = 1.0 - beaconManager.getShieldRippleRemaining() / BeaconManager.SHIELD_RIPPLE_DURATION;
+            double rr = 48.0 + p * 44.0;
+            g.setGlobalAlpha((1.0 - p) * 0.85);
+            g.setStroke(COLOR_BEACON_SHIELD);
+            g.setLineWidth(3.6);
+            g.strokeOval(BEACON_X - rr, BEACON_Y - 46.0 - rr, rr * 2.0, rr * 2.0);
         }
 
         // 2. 孢鼠自爆引信警告圈、锈犬前冲预警线、精英光环与敌人攻击前摇红圈
@@ -942,7 +1090,8 @@ public final class CombatArenaSystem implements GameSystem {
                 g.fillText("精英", enemy.getX(), enemy.getY() - er - 14.0);
             }
             if (enemyWindupTimers.containsKey(enemy.getId())) {
-                double wp = Math.min(1.0, enemyWindupTimers.get(enemy.getId()) / ENEMY_WINDUP_SECONDS);
+                double windupDenom = getEffectiveWindupSeconds(world);
+                double wp = Math.min(1.0, enemyWindupTimers.get(enemy.getId()) / windupDenom);
                 double wr = WaveSpawner.radiusFor(enemy.getEnemyDefId()) + 8.0 + wp * 14.0;
                 g.setStroke(COLOR_WINDUP_RED);
                 g.setLineWidth(2.8);
@@ -999,9 +1148,12 @@ public final class CombatArenaSystem implements GameSystem {
             double lx = lowerPlayerController.getX();
             double ly = lowerPlayerController.getY() - 16.0;
             if (lowerPlayerController.isParrying()) {
+                double pr = ProjectileManager.PARRY_SHIELD_RADIUS;
+                g.setFill(COLOR_PARRY_FILL);
+                g.fillOval(lx - pr, ly - pr, pr * 2.0, pr * 2.0);
                 g.setStroke(COLOR_PARRY_ARC);
-                g.setLineWidth(4.0);
-                g.strokeOval(lx - 34.0, ly - 38.0, 68.0, 76.0);
+                g.setLineWidth(3.4);
+                g.strokeOval(lx - pr, ly - pr, pr * 2.0, pr * 2.0);
             }
             if (lowerPlayerController.getPerfectDodgeFlashRemaining() > 0.0) {
                 double da = Math.min(1.0, lowerPlayerController.getPerfectDodgeFlashRemaining() / 0.45);
@@ -1099,6 +1251,58 @@ public final class CombatArenaSystem implements GameSystem {
 
     public void drainVisualCues(GameJuiceManager juiceManager) {
         lowerPlayerController.drainVisualCues(juiceManager);
+        if (!pendingNeutralizeCues.isEmpty()) {
+            if (juiceManager != null) {
+                for (int i = 0; i < pendingNeutralizeCues.size(); i++) {
+                    NeutralizeCue cue = pendingNeutralizeCues.get(i);
+                    juiceManager.spawnDustOrbs(cue.x(), cue.y(), 1);
+                    juiceManager.spawnHitSparks(cue.x(), cue.y(), 0,
+                            cue.reflected() ? COLOR_RESONANCE_GOLD : COLOR_RESONANCE_CYAN, 6);
+                    if (cue.reflected()) {
+                        juiceManager.spawnResonanceBeam(cue.x(), cue.y(), CAPTAIN_X, CAPTAIN_HAND_Y, COLOR_RESONANCE_GOLD);
+                    }
+                }
+            }
+            pendingNeutralizeCues.clear();
+        }
+    }
+
+    /** 消费紧凑战术横幅提示队列（如精英入场 / 沙潮来袭）。 */
+    public List<String> drainBannerCues() {
+        if (pendingBannerCues.isEmpty()) {
+            return List.of();
+        }
+        List<String> out = List.copyOf(pendingBannerCues);
+        pendingBannerCues.clear();
+        return out;
+    }
+
+    public List<ProjectileManager.ThreatSnapshot> snapshotHostileProjectileThreats() {
+        return projectileManager.snapshotHostileThreats();
+    }
+
+    public ArenaHazardZone getArenaHazardZone() {
+        return hazardZone;
+    }
+
+    public int getMaxAttackTokens() {
+        return maxAttackTokens;
+    }
+
+    public int getActiveAttackTokenCount() {
+        return activeAttackTokens.size();
+    }
+
+    public boolean hasBeaconProjectileShield() {
+        return beaconManager.hasProjectileShield();
+    }
+
+    public double getBeaconProjectileShieldCooldown() {
+        return beaconManager.getProjectileShieldCooldown();
+    }
+
+    public int getTotalProjectilesNeutralized() {
+        return totalProjectilesNeutralized;
     }
 
     public void setAutoAssistEnabled(boolean enabled) {

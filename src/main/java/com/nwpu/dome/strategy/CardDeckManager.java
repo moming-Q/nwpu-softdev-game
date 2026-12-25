@@ -79,6 +79,13 @@ public final class CardDeckManager {
         return new DrawResult(selected, cost, forceRare);
     }
 
+    /**
+     * 免费抽取 1 张 1 级基础起手牌（不递增 {@code drawCount}、不涨价、不影响保底计数）。
+     */
+    public CardDef drawFreeStarterCard() {
+        return weightedPick(drawPool);
+    }
+
     private CardDef weightedPick(List<CardDef> pool) {
         long totalWeight = 0L;
         for (CardDef card : pool) {

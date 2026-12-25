@@ -11,6 +11,7 @@ import com.nwpu.dome.strategy.UpperStrategySystem;
 import javafx.application.Platform;
 import javafx.scene.Scene;
 import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
 import javafx.stage.Stage;
 
 import java.nio.file.Path;
@@ -115,10 +116,11 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
         audioEngine.bindToEventBus(eventBus);
         audioEngine.playBgm(levelId == 3 ? AssetKeys.BGM_BOSS_TIDE_THROAT : AssetKeys.BGM_ASH_PLAIN_BATTLE);
 
-        // 实时配置源（SQLiteConfigRepository）直接注入 M2 与 M3 正式战斗总控，并启用进阶实战体系
+        // 实时配置源（SQLiteConfigRepository）直接注入 M2 与 M3 正式战斗总控，并启用进阶实战体系与 2 张免费起手牌
         UpperStrategySystem strategySystem = new UpperStrategySystem(eventBus, configRepository, seed, levelId);
         strategySystem.setAutoSortEnabled(true);
         strategySystem.setEnhancedPacingEnabled(true);
+        strategySystem.grantStarterCards(2);
         CombatArenaSystem combatSystem = new CombatArenaSystem(
                 eventBus, configRepository, levelId, gameplayMode, seed);
         combatSystem.setAutoAssistEnabled(false);
@@ -152,12 +154,28 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
         } else {
             localInput = new LocalInputCommandSource();
             lowerAutoAi = new LowerAutoAssistCommandSource(gameplayMode == GameMode.AI_ASSIST_LOWER);
+            lowerAutoAi.setProjectileThreatSupplier(() -> {
+                var raw = combatSystem.snapshotHostileProjectileThreats();
+                if (raw.isEmpty()) {
+                    return List.of();
+                }
+                List<LowerAutoAssistCommandSource.ProjectileThreat> mapped = new ArrayList<>(raw.size());
+                for (int i = 0; i < raw.size(); i++) {
+                    var t = raw.get(i);
+                    mapped.add(new LowerAutoAssistCommandSource.ProjectileThreat(
+                            t.x(), t.y(), t.parryable(), t.groundWave()));
+                }
+                return mapped;
+            });
             final LocalInputCommandSource playerInput = localInput;
             final LowerAutoAssistCommandSource lowerAi = lowerAutoAi;
             final RuleBasedAiCommandSource upperAi = upperAiActive
                     ? new RuleBasedAiCommandSource(configRepository, true, false)
                     : null;
             CommandSource effectiveInput = (w, tick) -> {
+                if (activeBattleView != null && activeBattleView.getSession().isTacticalPaused()) {
+                    return playerInput.pollTacticalPauseCommands();
+                }
                 List<Command> pCmds = playerInput.poll(w, tick);
                 List<Command> lCmds = List.of();
                 if (gameplayMode != GameMode.UPPER_ONLY) {
@@ -212,11 +230,16 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
         }
 
         this.boundStage = stage;
-        this.iconifiedListener = (obs, oldVal, minimized) -> view.getLoop().setPaused(minimized);
+        final LocalInputCommandSource inputRefForFocus = localInput;
+        this.iconifiedListener = (obs, oldVal, minimized) -> view.getLoop().setPaused(
+                minimized || session.isUserPaused() || session.isTacticalPaused());
         stage.iconifiedProperty().addListener(iconifiedListener);
         this.focusedListener = (obs, oldVal, focused) -> {
             if (!focused) {
                 session.setTacticalSlowMotion(false);
+                if (inputRefForFocus != null) {
+                    inputRefForFocus.releaseHeldKeys();
+                }
             }
         };
         stage.focusedProperty().addListener(focusedListener);
@@ -250,6 +273,8 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
                 : "地穹之上 · " + world.getLevelName() + " (" + gameplayMode.name() + ")");
         stage.setScene(scene);
         view.start();
+        view.requestCanvasFocus();
+        Platform.runLater(view::requestCanvasFocus);
     }
 
     private void bindBattleKeys(Scene scene,
@@ -268,12 +293,17 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
                                 AtomicBoolean resolved,
                                 Runnable onCancelled,
                                 Consumer<BattleOutcome> onFinished) {
-        scene.setOnKeyPressed(e -> {
+        scene.addEventFilter(KeyEvent.KEY_PRESSED, e -> {
             KeyCode code = e.getCode();
+            if (code == KeyCode.TAB || code == KeyCode.SPACE) {
+                // 吞掉 TAB 与 SPACE，防止 JavaFX 焦点漂移到按钮
+                e.consume();
+            }
 
             if (storyOverlay.isVisible()) {
                 if (code == KeyCode.SPACE || code == KeyCode.ENTER) {
                     storyOverlay.dismiss();
+                    view.requestCanvasFocus();
                     return;
                 }
                 if (code == KeyCode.H) {
@@ -293,7 +323,10 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
                     case DIGIT1 -> view.getGuideOverlay().setActiveTab(0);
                     case DIGIT2 -> view.getGuideOverlay().setActiveTab(1);
                     case DIGIT3 -> view.getGuideOverlay().setActiveTab(2);
-                    case H, ESCAPE, SPACE, ENTER -> view.getGuideOverlay().dismiss();
+                    case H, ESCAPE, SPACE, ENTER -> {
+                        view.getGuideOverlay().dismiss();
+                        view.requestCanvasFocus();
+                    }
                     default -> {
                         // 指南打开期间忽略战斗键
                     }
@@ -391,15 +424,19 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
                     return;
                 }
                 case TAB -> {
-                    e.consume();
                     if (!session.isReplaying()) {
-                        session.setTacticalSlowMotion(true);
+                        boolean frozen = session.toggleTacticalPaused();
+                        if (localInput != null && frozen) {
+                            localInput.releaseHeldKeys();
+                        }
                     }
                     return;
                 }
                 case ESCAPE -> {
                     if (session.isReplaying()) {
                         launchBattleSession(stage, request, seed, null, onCancelled, onFinished);
+                    } else if (session.isTacticalPaused()) {
+                        session.setTacticalPaused(false);
                     } else {
                         cancelToMenu(resolved, onCancelled);
                     }
@@ -438,13 +475,15 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
                 }
             }
 
+            // 黄金左右手分权键位：左手键盘全控下层阿锈，右手鼠标全控上层 07
             switch (code) {
                 case A, LEFT -> localInput.setMoveLeft(true);
                 case D, RIGHT -> localInput.setMoveRight(true);
-                case W, UP, SPACE -> localInput.enqueue(new Command.Jump());
+                case W, UP -> localInput.enqueue(new Command.Jump());
+                case SPACE -> localInput.setAttackHeld(true);
                 case K, SHIFT -> localInput.enqueue(new Command.Dash());
                 case J -> localInput.enqueue(new Command.Attack());
-                case U -> view.triggerLowerArcWave(view.getLastMouseX(), view.getLastMouseY());
+                case E, U -> view.triggerLowerArcWaveForward();
                 case C, I -> view.triggerLowerParry();
                 case G -> view.triggerEmergencyRevive();
                 case Q -> {
@@ -454,40 +493,40 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
                 case F -> view.triggerSmartMerge();
                 case V -> {
                     if (session.getGameplayMode() == GameMode.UPPER_ONLY) {
-                        session.getWorld().showToast("单上层模式无下层阿锈，请切换双层模式体验自动走砍", 2.0);
+                        session.getWorld().showToast("单上层模式无下层阿锈，请切换指挥官/双层模式体验自动弹反 AI", 2.0);
                     } else if (lowerAutoAi != null) {
                         // 统一由 LowerAutoAssistCommandSource 驱动并进入 ReplayRecorder，避免与 combatSystem 内部 AI 双控打架
                         boolean enabled = lowerAutoAi.toggle();
                         session.getWorld().showToast(
-                                enabled ? "阿锈自动走砍辅助: 已开启 [V]" : "阿锈自动走砍辅助: 已关闭 [V]", 1.6);
+                                enabled ? "阿锈自动弹反走砍辅助: 已开启 [V]" : "阿锈自动弹反走砍辅助: 已关闭 [V]", 1.6);
                     }
                 }
-                case E -> localInput.enqueue(new Command.UseSuppressor());
+                case X -> localInput.enqueue(new Command.UseSuppressor());
                 case R -> localInput.enqueue(new Command.CastUltimate());
-                case DIGIT1 -> enqueueQuickCast(localInput, view, 0);
-                case DIGIT2 -> enqueueQuickCast(localInput, view, 1);
-                case DIGIT3 -> enqueueQuickCast(localInput, view, 2);
-                case DIGIT4 -> enqueueQuickCast(localInput, view, 3);
-                case DIGIT5 -> enqueueQuickCast(localInput, view, 4);
-                case DIGIT6 -> enqueueQuickCast(localInput, view, 5);
+                case DIGIT1 -> localInput.setSelectedCardSlot(0);
+                case DIGIT2 -> localInput.setSelectedCardSlot(1);
+                case DIGIT3 -> localInput.setSelectedCardSlot(2);
+                case DIGIT4 -> localInput.setSelectedCardSlot(3);
+                case DIGIT5 -> localInput.setSelectedCardSlot(4);
+                case DIGIT6 -> localInput.setSelectedCardSlot(5);
                 default -> {
                     // 忽略未绑定键
                 }
             }
         });
 
-        scene.setOnKeyReleased(e -> {
-            if (e.getCode() == KeyCode.TAB) {
+        scene.addEventFilter(KeyEvent.KEY_RELEASED, e -> {
+            KeyCode code = e.getCode();
+            if (code == KeyCode.TAB || code == KeyCode.SPACE) {
                 e.consume();
-                session.setTacticalSlowMotion(false);
-                return;
             }
             if (localInput == null) {
                 return;
             }
-            switch (e.getCode()) {
+            switch (code) {
                 case A, LEFT -> localInput.setMoveLeft(false);
                 case D, RIGHT -> localInput.setMoveRight(false);
+                case SPACE -> localInput.setAttackHeld(false);
                 default -> {
                     // 忽略
                 }
@@ -512,7 +551,8 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
             if (cmd instanceof Command.Move
                     || cmd instanceof Command.Jump
                     || cmd instanceof Command.Dash
-                    || cmd instanceof Command.Attack) {
+                    || cmd instanceof Command.Attack
+                    || (cmd instanceof Command.CastCard c && c.slotIndex() <= -100)) {
                 return true;
             }
         }

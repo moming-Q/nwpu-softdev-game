@@ -62,6 +62,8 @@ public final class BattleSession {
     private boolean tacticalSlowMotion = false;
     private boolean branchChoiceSlowMotion = false;
     private boolean augmentChoiceSlowMotion = false;
+    private boolean userPaused = false;
+    private boolean tacticalPaused = false;
     private long dispatchedCommandCount = 0L;
 
     /**
@@ -181,6 +183,64 @@ public final class BattleSession {
         return dragSlowMotion || tacticalSlowMotion || branchChoiceSlowMotion || augmentChoiceSlowMotion;
     }
 
+    /** 设置常规 [P] 暂停状态，并与 Tab 0.0x 战术冻结暂停合并驱动 loop.paused。 */
+    public void setUserPaused(boolean paused) {
+        this.userPaused = paused;
+        this.loop.setPaused(this.userPaused || this.tacticalPaused);
+    }
+
+    public boolean isUserPaused() {
+        return userPaused;
+    }
+
+    public boolean toggleUserPaused() {
+        setUserPaused(!this.userPaused);
+        return this.userPaused;
+    }
+
+    /** 设置 Tab 0.0x 战术冻结暂停状态（世界零推进、零卡顿、零回放漂移）。 */
+    public void setTacticalPaused(boolean paused) {
+        this.tacticalPaused = paused;
+        this.loop.setPaused(this.userPaused || this.tacticalPaused);
+    }
+
+    public boolean isTacticalPaused() {
+        return tacticalPaused;
+    }
+
+    public boolean toggleTacticalPaused() {
+        setTacticalPaused(!this.tacticalPaused);
+        return this.tacticalPaused;
+    }
+
+    /**
+     * 在 Tab 0.0x 战术冻结暂停期间即时消费上层策略指令（合成 / 选分支 / 抽卡 / 抑制剂），
+     * 不推进物理时间或逻辑 tick；通过当前 tick 的 {@link CommandSource#poll} 写入回放日志确保零漂移。
+     */
+    public int flushTacticalPauseCommands() {
+        if (!tacticalPaused || replaying) {
+            return 0;
+        }
+        long currentTick = loop.getTickCount();
+        world.setTick(currentTick);
+        List<Command> polled = commandSource.poll(world, currentTick);
+        if (polled == null || polled.isEmpty()) {
+            return 0;
+        }
+        int handled = 0;
+        for (Command cmd : polled) {
+            if (cmd == null || shouldFilterCommand(cmd)) {
+                continue;
+            }
+            for (GameSystem system : systems) {
+                system.handle(cmd, world);
+            }
+            handled++;
+            dispatchedCommandCount++;
+        }
+        return handled;
+    }
+
     /** 根据当前手牌是否存在待选 3 级分支卡牌，自动同步分支慢放状态（回放模式不干预）。 */
     public void syncBranchChoiceSlowMotion() {
         if (replaying) {
@@ -282,7 +342,8 @@ public final class BattleSession {
         return cmd instanceof Command.Move
                 || cmd instanceof Command.Jump
                 || cmd instanceof Command.Dash
-                || cmd instanceof Command.Attack;
+                || cmd instanceof Command.Attack
+                || (cmd instanceof Command.CastCard c && c.slotIndex() <= -100);
     }
 
     // ===== 子系统状态快照序列化 =====

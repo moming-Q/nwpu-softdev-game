@@ -193,6 +193,10 @@ public final class UpperStrategySystem implements GameSystem {
     }
 
     private void castCard(Command.CastCard cast, WorldView world) {
+        if (cast.slotIndex() < 0) {
+            // 预留负槽位（如 -101 弹反 / -102 电弧剑气）交由下层先锋处理并保持确定性回放
+            return;
+        }
         CardDef card = hand.removeCard(cast.slotIndex());
         if (card == null) {
             showStatus("该槽位没有可施放的牌");
@@ -291,6 +295,28 @@ public final class UpperStrategySystem implements GameSystem {
 
     public boolean isEnhancedPacingEnabled() {
         return enhancedPacingEnabled;
+    }
+
+    /**
+     * 开局免费发放指定数量的 1 级基础起手牌（不消耗蓝尘、不涨价），确保玩家进图第 1 秒就能开打。
+     */
+    public int grantStarterCards(int count) {
+        int granted = 0;
+        for (int i = 0; i < count; i++) {
+            if (hand.isFull()) {
+                break;
+            }
+            CardDef starter = deckManager.drawFreeStarterCard();
+            if (hand.addCard(starter)) {
+                granted++;
+            } else {
+                break;
+            }
+        }
+        if (granted > 0 && autoSortEnabled) {
+            hand.sortAndCompact();
+        }
+        return granted;
     }
 
     /** 发放额外蓝尘奖励（如极闪、弹反或波间词条补给）。 */

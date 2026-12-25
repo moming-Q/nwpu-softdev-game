@@ -159,6 +159,13 @@ public final class TacticalHudRenderer {
     private static final Color SLOT_WATERMARK = Color.rgb(147, 168, 184, 0.18);
     private static final Color SPORE_HEX_FILL = Color.rgb(34, 138, 128, 0.75);
     private static final Color SLOW_FRAME_RIM = Color.rgb(102, 224, 208, 0.52);
+    private static final Color TEXT_STROKE_INK = Color.rgb(6, 12, 18, 0.94);
+    private static final Color CURSOR_RING_BG = Color.rgb(10, 22, 30, 0.80);
+    private static final Color FREEZE_SCRIM = Color.rgb(6, 18, 28, 0.38);
+    private static final Color MOSS_CORNER_GREEN = Color.rgb(34, 138, 92, 0.34);
+    private static final Color MOSS_CORNER_RIM = Color.rgb(74, 222, 128, 0.55);
+    private static final Color BANNER_BG = Color.rgb(16, 26, 36, 0.90);
+    private static final Color HOSTILE_RED_ACCENT = Color.web("#E5324B");
 
     // 预缓存渐变（零每帧创建）
     private static final LinearGradient TRAY_BASE_GRADIENT = new LinearGradient(
@@ -196,6 +203,27 @@ public final class TacticalHudRenderer {
 
     // 预缓存虚线数组
     private static final double[] DRAG_SLOT_DASH = {5.0, 4.0};
+    private static final double[] MERGE_RING_DASH = {6.0, 4.0};
+    private static final LinearGradient BATTLE_VIG_TOP = new LinearGradient(
+            0.0, 0.0, 0.0, 1.0, true, CycleMethod.NO_CYCLE,
+            new Stop(0.0, Color.rgb(5, 10, 16, 0.36)),
+            new Stop(1.0, Color.rgb(5, 10, 16, 0.0))
+    );
+    private static final LinearGradient BATTLE_VIG_BOTTOM = new LinearGradient(
+            0.0, 0.0, 0.0, 1.0, true, CycleMethod.NO_CYCLE,
+            new Stop(0.0, Color.rgb(5, 10, 16, 0.0)),
+            new Stop(1.0, Color.rgb(5, 10, 16, 0.44))
+    );
+    private static final LinearGradient BATTLE_VIG_LEFT = new LinearGradient(
+            0.0, 0.0, 1.0, 0.0, true, CycleMethod.NO_CYCLE,
+            new Stop(0.0, Color.rgb(5, 10, 16, 0.30)),
+            new Stop(1.0, Color.rgb(5, 10, 16, 0.0))
+    );
+    private static final LinearGradient BATTLE_VIG_RIGHT = new LinearGradient(
+            0.0, 0.0, 1.0, 0.0, true, CycleMethod.NO_CYCLE,
+            new Stop(0.0, Color.rgb(5, 10, 16, 0.0)),
+            new Stop(1.0, Color.rgb(5, 10, 16, 0.30))
+    );
 
     // 预缓存字体常量
     private static final Font FONT_CAPSULE_TITLE = Font.font("Microsoft YaHei UI", FontWeight.BOLD, 13.5);
@@ -220,6 +248,8 @@ public final class TacticalHudRenderer {
     private final double[] hexY = new double[6];
     private final double[] flameX = new double[6];
     private final double[] flameY = new double[6];
+    private final double[] armorX = new double[8];
+    private final double[] armorY = new double[8];
 
     private final AssetManager assetManager;
     private final int ashResonanceThreshold;
@@ -252,6 +282,17 @@ public final class TacticalHudRenderer {
                                      boolean isReplaying,
                                      boolean hudVisible,
                                      double dustScale,
+                                     double elapsedSeconds) {
+        renderTopFloatingHud(g, world, isReplaying, hudVisible, dustScale, false, 0.0, elapsedSeconds);
+    }
+
+    public void renderTopFloatingHud(GraphicsContext g,
+                                     BattleWorld world,
+                                     boolean isReplaying,
+                                     boolean hudVisible,
+                                     double dustScale,
+                                     boolean beaconShieldReady,
+                                     double beaconShieldCooldown,
                                      double elapsedSeconds) {
         if (g == null || world == null) {
             return;
@@ -292,8 +333,7 @@ public final class TacticalHudRenderer {
         g.setFill(TEXT_MUTED);
         g.fillText("蓝尘", 332.0, 28.0);
         g.setFont(FONT_DUST_VALUE);
-        g.setFill(dustColor);
-        g.fillText(String.valueOf(world.blueDust()), 332.0, 49.0);
+        drawOutlinedText(g, String.valueOf(world.blueDust()), 332.0, 49.0, dustColor, 3.0);
         g.restore();
 
         // 垂直分隔线
@@ -315,8 +355,15 @@ public final class TacticalHudRenderer {
         g.fillText(inv ? "信标 [无敌]" : "信标完整度", 424.0, 29.0);
         g.setTextAlign(TextAlignment.RIGHT);
         g.setFont(FONT_CAPSULE_BODY);
-        g.setFill(hpColor);
-        g.fillText(hp + "/" + maxHp, 576.0, 29.0);
+        drawOutlinedText(g, hp + "/" + maxHp, 576.0, 29.0, hpColor, 2.4);
+
+        // 信标 10s 自动恢复防流弹蓝盾微标
+        if (beaconShieldReady) {
+            drawPillTag(g, 488.0, 15.0, 36.0, 15.0, BADGE_PILL_BG, ACCENT_TEAL, "盾✓", FONT_MICRO, ACCENT_TEAL);
+        } else if (beaconShieldCooldown > 0.05) {
+            drawPillTag(g, 488.0, 15.0, 38.0, 15.0, BADGE_PILL_BG, TEXT_MUTED,
+                    formatOneDecimal(beaconShieldCooldown, "", "s"), FONT_MICRO, CAPSULE_RIM_SUBTLE);
+        }
 
         double hpBarX = 424.0;
         double hpBarY = 37.0;
@@ -354,8 +401,7 @@ public final class TacticalHudRenderer {
         g.setFill(TEXT_SOFT);
         g.fillText("灰纹温度", 616.0, 29.0);
         g.setFont(FONT_CAPSULE_BODY);
-        g.setFill(ashColor);
-        g.fillText(ash + "/100", 670.0, 29.0);
+        drawOutlinedText(g, ash + "/100", 670.0, 29.0, ashColor, 2.4);
 
         drawPillTag(g, 932.0, 17.0, 54.0, 17.0, BADGE_PILL_BG, ashColor, ashState, FONT_MICRO);
 
@@ -368,8 +414,7 @@ public final class TacticalHudRenderer {
         g.setFill(TEXT_MUTED);
         g.fillText("SCORE", 1028.0, 27.0);
         g.setFont(FONT_SCORE_VALUE);
-        g.setFill(TEXT_MAIN);
-        g.fillText(formatScore(world.getScore()), 1028.0, 49.0);
+        drawOutlinedText(g, formatScore(world.getScore()), 1028.0, 49.0, TEXT_MAIN, 3.0);
 
         drawPillTag(g, GUIDE_BTN_X, GUIDE_BTN_Y, GUIDE_BTN_W, GUIDE_BTN_H,
                 BADGE_PILL_BG, ACCENT_TEAL, "[H]指南", FONT_MICRO, CAPSULE_RIM);
@@ -435,18 +480,29 @@ public final class TacticalHudRenderer {
                                int draggingSlotIndex,
                                boolean isReplaying,
                                double elapsedSeconds) {
+        renderHandTray(g, world, juiceManager, draggingSlotIndex, -1, isReplaying, elapsedSeconds);
+    }
+
+    public void renderHandTray(GraphicsContext g,
+                               BattleWorld world,
+                               GameJuiceManager juiceManager,
+                               int draggingSlotIndex,
+                               int selectedSlotIndex,
+                               boolean isReplaying,
+                               double elapsedSeconds) {
         if (g == null || world == null) {
             return;
         }
         List<CardView> hand = world.handCards();
         g.save();
 
-        // 托盘主体金属深青渐变底板
+        // 托盘主体金属深青渐变斜切装甲底板
+        buildArmorPolygon(TRAY_X, TRAY_Y, TRAY_W, TRAY_H, 12.0);
         g.setFill(TRAY_BASE_GRADIENT);
-        g.fillRoundRect(TRAY_X, TRAY_Y, TRAY_W, TRAY_H, 14.0, 14.0);
+        g.fillPolygon(armorX, armorY, 8);
         g.setStroke(TRAY_OUTER_RIM);
-        g.setLineWidth(1.2);
-        g.strokeRoundRect(TRAY_X, TRAY_Y, TRAY_W, TRAY_H, 14.0, 14.0);
+        g.setLineWidth(1.3);
+        g.strokePolygon(armorX, armorY, 8);
 
         // 顶部金属高光分界细线
         g.setStroke(TRAY_TOP_HIGHLIGHT);
@@ -538,9 +594,13 @@ public final class TacticalHudRenderer {
                 continue;
             }
             boolean mergeable = isCardMergeable(hand, card);
+            boolean selected = !isReplaying && slot == selectedSlotIndex;
             double lift = (!isReplaying && juiceManager != null) ? juiceManager.getHandSlotLift(slot) : 0.0;
+            if (selected) {
+                lift = Math.min(lift, -6.0);
+            }
             double scale = (!isReplaying && juiceManager != null) ? juiceManager.getHandSlotScale(slot) : 1.0;
-            renderCard(g, card, slot, lift, scale, mergeable, mergePulse, elapsedSeconds, false);
+            renderCard(g, card, slot, lift, scale, mergeable, mergePulse, elapsedSeconds, selected);
         }
         if (topSlot >= 0) {
             CardView topCard = findCardBySlot(hand, topSlot);
@@ -850,7 +910,7 @@ public final class TacticalHudRenderer {
                 canSupp ? (suppHover ? CAPSULE_BG_HOVER : CAPSULE_BG) : CAPSULE_BG_DISABLED,
                 canSupp ? ACCENT_TEAL : CAPSULE_RIM_SUBTLE,
                 canSupp && suppHover ? 2.0 : 1.2);
-        drawKeycap(g, SUPP_BTN_X + 12.0, SUPP_BTN_Y + 13.0, "E", canSupp ? ACCENT_TEAL : TEXT_DIM);
+        drawKeycap(g, SUPP_BTN_X + 12.0, SUPP_BTN_Y + 13.0, "X", canSupp ? ACCENT_TEAL : TEXT_DIM);
         g.setTextAlign(TextAlignment.LEFT);
         g.setFont(FONT_BTN_TITLE);
         g.setFill(canSupp ? TEXT_MAIN : TEXT_DIM);
@@ -1101,12 +1161,12 @@ public final class TacticalHudRenderer {
         double py = 523.0;
         double ph = 20.0;
 
-        // 1. 普攻 + 剑气 + 弹反 + 极闪
-        drawPillTag(g, x, py, 96.0, ph, BADGE_PILL_BG, TEXT_SOFT, "[左键/J]斩", FONT_MICRO, CAPSULE_RIM_SUBTLE);
+        // 1. 普攻 + 剑气 + 弹反 + 极闪（黄金分权键位）
+        drawPillTag(g, x, py, 96.0, ph, BADGE_PILL_BG, TEXT_SOFT, "[Space]连斩", FONT_MICRO, CAPSULE_RIM_SUBTLE);
         x += 102.0;
 
         boolean arcReady = status.arcWaveCd() <= 0.01 && !status.downed();
-        String arcLabel = arcReady ? "[U/右键]剑气✓" : formatOneDecimal(status.arcWaveCd(), "[U]剑气 ", "s");
+        String arcLabel = arcReady ? "[E/U]剑气✓" : formatOneDecimal(status.arcWaveCd(), "[E]剑气 ", "s");
         drawPillTag(g, x, py, 108.0, ph, BADGE_PILL_BG, arcReady ? ACCENT_TEAL : TEXT_MUTED, arcLabel, FONT_MICRO,
                 arcReady ? ACCENT_TEAL : CAPSULE_RIM_SUBTLE);
         x += 114.0;
@@ -1157,7 +1217,7 @@ public final class TacticalHudRenderer {
                 lowerAutoAssistEnabled ? ACCENT_TEAL : CAPSULE_RIM_SUBTLE);
         x += 108.0;
 
-        drawPillTag(g, x, py, 82.0, ph, BADGE_PILL_BG, TEXT_SOFT, "[P]暂 [Tab]慢", FONT_MICRO, CAPSULE_RIM_SUBTLE);
+        drawPillTag(g, x, py, 82.0, ph, BADGE_PILL_BG, TEXT_SOFT, "[Tab]冻结 [P]", FONT_MICRO, CAPSULE_RIM_SUBTLE);
         g.restore();
     }
 
@@ -1346,16 +1406,247 @@ public final class TacticalHudRenderer {
     private static void drawCapsule(GraphicsContext g,
                                     double x, double y, double w, double h,
                                     Color fill, Color rim, double lineWidth, double rimAlpha) {
+        double cut = Math.min(9.0, Math.min(w, h) * 0.24);
+        double[] ax = new double[8];
+        double[] ay = new double[8];
+        fillArmorCoords(ax, ay, x, y, w, h, cut);
         g.setFill(fill);
-        g.fillRoundRect(x, y, w, h, 11.0, 11.0);
+        g.fillPolygon(ax, ay, 8);
         // 顶部柔和磨砂高光带
         g.setFill(CAPSULE_SHEEN);
-        g.fillRoundRect(x + 2.0, y + 1.5, Math.max(0.0, w - 4.0), Math.min(10.0, h * 0.28), 8.0, 8.0);
+        g.fillRect(x + cut, y + 1.5, Math.max(0.0, w - cut * 2.0), Math.min(9.0, h * 0.24));
         g.setGlobalAlpha(rimAlpha);
         g.setStroke(rim);
         g.setLineWidth(lineWidth);
-        g.strokeRoundRect(x, y, w, h, 11.0, 11.0);
+        g.strokePolygon(ax, ay, 8);
         g.setGlobalAlpha(1.0);
+    }
+
+    private void buildArmorPolygon(double x, double y, double w, double h, double cut) {
+        fillArmorCoords(armorX, armorY, x, y, w, h, cut);
+    }
+
+    private static void fillArmorCoords(double[] ax, double[] ay,
+                                        double x, double y, double w, double h, double cut) {
+        ax[0] = x + cut;
+        ay[0] = y;
+        ax[1] = x + w - cut;
+        ay[1] = y;
+        ax[2] = x + w;
+        ay[2] = y + cut;
+        ax[3] = x + w;
+        ay[3] = y + h - cut;
+        ax[4] = x + w - cut;
+        ay[4] = y + h;
+        ax[5] = x + cut;
+        ay[5] = y + h;
+        ax[6] = x;
+        ay[6] = y + h - cut;
+        ax[7] = x;
+        ay[7] = y + cut;
+    }
+
+    private static void drawOutlinedText(GraphicsContext g, String text, double x, double y,
+                                         Color fill, double strokeWidth) {
+        g.setStroke(TEXT_STROKE_INK);
+        g.setLineWidth(strokeWidth);
+        g.strokeText(text, x, y);
+        g.setFill(fill);
+        g.fillText(text, x, y);
+    }
+
+    /** A7: 战场与 HUD 之间的轻量径向暗角压边（纯 SRC_OVER）。 */
+    public void renderBattlefieldVignette(GraphicsContext g) {
+        if (g == null) {
+            return;
+        }
+        g.save();
+        g.setFill(BATTLE_VIG_TOP);
+        g.fillRect(0.0, 0.0, LOGICAL_WIDTH, 86.0);
+        g.setFill(BATTLE_VIG_BOTTOM);
+        g.fillRect(0.0, LOGICAL_HEIGHT - 120.0, LOGICAL_WIDTH, 120.0);
+        g.setFill(BATTLE_VIG_LEFT);
+        g.fillRect(0.0, 0.0, 96.0, LOGICAL_HEIGHT);
+        g.setFill(BATTLE_VIG_RIGHT);
+        g.fillRect(LOGICAL_WIDTH - 96.0, 0.0, 96.0, LOGICAL_HEIGHT);
+        g.restore();
+    }
+
+    /** A4: 灰纹 >= 70（苔庭共生）屏幕四角柔和暗绿菌丝暗角。 */
+    public void renderMossSymbiosisCorners(GraphicsContext g, int ashMark, double elapsedSeconds) {
+        if (g == null || ashMark < 70) {
+            return;
+        }
+        double pulse = 0.65 + 0.35 * Math.sin(elapsedSeconds * 3.4);
+        g.save();
+        g.setGlobalAlpha(pulse);
+        g.setStroke(MOSS_CORNER_GREEN);
+        g.setLineWidth(14.0);
+        g.strokeLine(0.0, 0.0, 120.0, 0.0);
+        g.strokeLine(0.0, 0.0, 0.0, 120.0);
+        g.strokeLine(LOGICAL_WIDTH, 0.0, LOGICAL_WIDTH - 120.0, 0.0);
+        g.strokeLine(LOGICAL_WIDTH, 0.0, LOGICAL_WIDTH, 120.0);
+        g.strokeLine(0.0, LOGICAL_HEIGHT, 120.0, LOGICAL_HEIGHT);
+        g.strokeLine(0.0, LOGICAL_HEIGHT, 0.0, LOGICAL_HEIGHT - 120.0);
+        g.strokeLine(LOGICAL_WIDTH, LOGICAL_HEIGHT, LOGICAL_WIDTH - 120.0, LOGICAL_HEIGHT);
+        g.strokeLine(LOGICAL_WIDTH, LOGICAL_HEIGHT, LOGICAL_WIDTH, LOGICAL_HEIGHT - 120.0);
+        g.setStroke(MOSS_CORNER_RIM);
+        g.setLineWidth(2.0);
+        g.strokeLine(4.0, 4.0, 52.0, 4.0);
+        g.strokeLine(4.0, 4.0, 4.0, 52.0);
+        g.strokeLine(LOGICAL_WIDTH - 4.0, 4.0, LOGICAL_WIDTH - 52.0, 4.0);
+        g.strokeLine(LOGICAL_WIDTH - 4.0, 4.0, LOGICAL_WIDTH - 4.0, 52.0);
+        g.restore();
+    }
+
+    /** A3: 紧贴光标旁的微信息环（当前选中牌/就绪青或灰/有 1→2 可合对子时闪烁琥珀虚线 [F]）。 */
+    public void renderCursorMicroRing(GraphicsContext g,
+                                      double mx, double my,
+                                      CardView selectedCard,
+                                      boolean hasSafeMergePair,
+                                      double elapsedSeconds) {
+        if (g == null || my >= 548.0) {
+            return;
+        }
+        double cx = Math.min(LOGICAL_WIDTH - 64.0, Math.max(54.0, mx + 26.0));
+        double cy = Math.min(520.0, Math.max(76.0, my - 22.0));
+        double r = 18.0;
+        Color ringCol = selectedCard != null ? elementColor(selectedCard.element()) : TEXT_DIM;
+
+        g.save();
+        if (hasSafeMergePair) {
+            double pulse = 0.55 + 0.45 * Math.sin(elapsedSeconds * 10.0);
+            g.setGlobalAlpha(pulse);
+            g.setStroke(ACCENT_GOLD);
+            g.setLineWidth(2.0);
+            g.setLineDashes(MERGE_RING_DASH);
+            g.strokeOval(cx - r - 4.0, cy - r - 4.0, (r + 4.0) * 2.0, (r + 4.0) * 2.0);
+            g.setLineDashes((double[]) null);
+            g.setGlobalAlpha(1.0);
+            g.setTextAlign(TextAlignment.CENTER);
+            g.setFont(FONT_MICRO);
+            drawOutlinedText(g, "F合", cx, cy - r - 7.0, ACCENT_GOLD, 2.4);
+        }
+        g.setFill(CURSOR_RING_BG);
+        g.fillOval(cx - r, cy - r, r * 2.0, r * 2.0);
+        g.setStroke(ringCol);
+        g.setLineWidth(2.0);
+        g.strokeOval(cx - r, cy - r, r * 2.0, r * 2.0);
+        g.setTextAlign(TextAlignment.CENTER);
+        if (selectedCard != null) {
+            g.setFont(FONT_MICRO);
+            String shortTag = switch (selectedCard.element()) {
+                case PURIFY_HEAT -> "热";
+                case SPORE_SLOW -> "孢";
+                case SONIC_STUN -> "声";
+                case GALE_KNOCKBACK -> "风";
+            };
+            drawOutlinedText(g, shortTag + "L" + selectedCard.level(), cx, cy + 3.5, ringCol, 2.0);
+        } else {
+            g.setFont(FONT_MICRO);
+            g.setFill(TEXT_DIM);
+            g.fillText("空", cx, cy + 3.5);
+        }
+        g.restore();
+    }
+
+    /** A3: Tab 0.0x 战术冻结暂停期间展开全部手牌完整说明。 */
+    public void renderTacticalPauseOverlay(GraphicsContext g,
+                                           BattleWorld world,
+                                           int selectedSlot,
+                                           boolean hasLevel2Pair,
+                                           double elapsedSeconds) {
+        if (g == null || world == null) {
+            return;
+        }
+        g.save();
+        g.setFill(FREEZE_SCRIM);
+        g.fillRect(0.0, 0.0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+        double pulse = 0.72 + 0.28 * Math.sin(elapsedSeconds * 5.0);
+        g.setStroke(ACCENT_TEAL);
+        g.setGlobalAlpha(pulse);
+        g.setLineWidth(3.0);
+        g.strokeRect(2.0, 2.0, LOGICAL_WIDTH - 4.0, LOGICAL_HEIGHT - 4.0);
+        g.setGlobalAlpha(1.0);
+
+        String banner = hasLevel2Pair
+                ? "战术冻结部署 (0.0x)  ·  检测到 2→3 级分支合成，按 [F] 或拖牌触发  ·  [Tab] 恢复"
+                : "战术冻结部署 (0.0x)  ·  左键战场直接施法并恢复 / 右键附魔阿锈 / [F] 合成  ·  [Tab] 恢复";
+        double bw = hasLevel2Pair ? 690.0 : 660.0;
+        double bx = (LOGICAL_WIDTH - bw) * 0.5;
+        drawCapsule(g, bx, 108.0, bw, 36.0, SLOW_PILL_BG, ACCENT_TEAL, 1.8, 1.0);
+        g.setTextAlign(TextAlignment.CENTER);
+        g.setFont(FONT_CAPSULE_BODY);
+        drawOutlinedText(g, banner, LOGICAL_WIDTH * 0.5, 131.0, ACCENT_TEAL, 2.4);
+
+        List<CardView> hand = world.handCards();
+        for (int i = 0; i < hand.size(); i++) {
+            CardView c = hand.get(i);
+            int slot = c.slotIndex();
+            if (slot < 0 || slot >= MAX_HAND_SLOTS) {
+                continue;
+            }
+            double cx = CARD_START_X + slot * (CARD_WIDTH + CARD_GAP) - 4.0;
+            double cw = CARD_WIDTH + 8.0;
+            double ch = 128.0;
+            double cy = CARD_Y - ch - 18.0;
+            Color accent = elementColor(c.element());
+            drawCapsule(g, cx, cy, cw, ch, GHOST_CARD_BG, slot == selectedSlot ? ACCENT_GOLD : accent,
+                    slot == selectedSlot ? 2.2 : 1.3, 1.0);
+            g.setTextAlign(TextAlignment.LEFT);
+            g.setFont(FONT_MICRO);
+            g.setFill(accent);
+            g.fillText("L" + c.level() + " #" + (slot + 1), cx + 8.0, cy + 16.0);
+            g.setFill(TEXT_MAIN);
+            String[] lines = wrapCardNameLines(c.name());
+            g.fillText(lines[0], cx + 8.0, cy + 34.0);
+            if (lines.length > 1) {
+                g.fillText(lines[1], cx + 8.0, cy + 48.0);
+            }
+            g.setFill(TEXT_SOFT);
+            String eff = switch (c.element()) {
+                case PURIFY_HEAT -> "灼烧破甲";
+                case SPORE_SLOW -> "减速破绽";
+                case SONIC_STUN -> "眩晕消弹";
+                case GALE_KNOCKBACK -> "击退反圆弹";
+            };
+            g.fillText("效果:" + eff, cx + 8.0, cy + 68.0);
+            String morph = switch (c.element()) {
+                case PURIFY_HEAT -> "烈焰宽刃";
+                case SPORE_SLOW -> "菌丝吸血";
+                case SONIC_STUN -> "音波共振";
+                case GALE_KNOCKBACK -> "旋风突刺";
+            };
+            g.setFill(ACCENT_GOLD);
+            g.fillText("附魔:" + morph, cx + 8.0, cy + 86.0);
+            g.setFill(TEXT_MUTED);
+            g.fillText(c.awaitingBranchChoice() ? "待选分支!" : "右键直接附魔", cx + 8.0, cy + 108.0);
+        }
+        g.restore();
+    }
+
+    /** A3: 换波 / 精英入场 / Boss 转阶段 0.9s 紧凑战术横幅（不挡落点预警）。 */
+    public void renderWaveAlertBanner(GraphicsContext g, String title, double progress01) {
+        if (g == null || title == null || title.isBlank()) {
+            return;
+        }
+        double alpha = progress01 < 0.15 ? (progress01 / 0.15)
+                : (progress01 > 0.80 ? Math.max(0.0, (1.0 - progress01) / 0.20) : 1.0);
+        double slideY = (1.0 - Math.min(1.0, progress01 / 0.18)) * -20.0;
+        double bw = Math.max(260.0, Math.min(540.0, estimateVisualUnits(title) * 14.0 + 64.0));
+        double bx = (LOGICAL_WIDTH - bw) * 0.5;
+        double by = 74.0 + slideY;
+        boolean urgent = title.contains("精英") || title.contains("潮喉") || title.contains("沙潮");
+        Color accent = urgent ? HOSTILE_RED_ACCENT : ACCENT_GOLD;
+
+        g.save();
+        g.setGlobalAlpha(alpha);
+        drawCapsule(g, bx, by, bw, 34.0, BANNER_BG, accent, 1.8, 1.0);
+        g.setTextAlign(TextAlignment.CENTER);
+        g.setFont(FONT_BTN_TITLE);
+        drawOutlinedText(g, title, LOGICAL_WIDTH * 0.5, by + 22.0, accent, 2.8);
+        g.restore();
     }
 
     private static void drawPillTag(GraphicsContext g,
@@ -1465,7 +1756,7 @@ public final class TacticalHudRenderer {
             case UPPER_ONLY -> "单上层";
             case DUAL_SYNC -> "双层同控";
             case AI_ASSIST_UPPER -> "AI上层";
-            case AI_ASSIST_LOWER -> "AI下层";
+            case AI_ASSIST_LOWER -> "指挥官";
             case REPLAY -> "回放";
             case LAN_COOP_RESERVED -> "联机预留";
         };

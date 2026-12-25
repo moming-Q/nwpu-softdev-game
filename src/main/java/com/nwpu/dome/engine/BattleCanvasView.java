@@ -10,6 +10,7 @@ import javafx.animation.AnimationTimer;
 import javafx.scene.canvas.Canvas;
 import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.input.MouseButton;
+import javafx.scene.input.ScrollEvent;
 import javafx.scene.layout.Pane;
 import javafx.scene.paint.Color;
 import javafx.scene.text.Font;
@@ -162,8 +163,17 @@ public final class BattleCanvasView extends Pane {
     private boolean leftDraggingCard = false;
     private int draggingSlotIndex = -1;
     private CardView draggingCardView = null;
+    private boolean aimCastingCard = false;
+    private int aimCastingSlotIndex = -1;
+    private CardView aimCastingCardView = null;
     private boolean rightDragging = false;
     private double cachedScale = 1.0;
+
+    // 附魔 < 2.0s 低余量蜂鸣提醒与 0.9s 紧凑换波/精英/Boss 横幅状态
+    private boolean enchantLowWarnPlayed = false;
+    private String activeBannerTitle = "";
+    private double activeBannerElapsed = 0.0;
+    private static final double BANNER_DURATION_SECONDS = 0.9;
 
     /**
      * 兼容旧版 2 参构造方法。
@@ -231,6 +241,18 @@ public final class BattleCanvasView extends Pane {
                     }
                 }
             });
+            session.getEventBus().subscribe(GameEvent.WaveOrBossChanged.class, e -> {
+                if (e.title() != null && !e.title().isBlank()) {
+                    showCompactBanner(e.title());
+                }
+            });
+            session.getEventBus().subscribe(GameEvent.WeaponEnchanted.class, e -> {
+                enchantLowWarnPlayed = false;
+                PlayerView lower = session.getWorld().lower();
+                if (lower != null && lower.active()) {
+                    juiceManager.spawnResonanceBeam(CAPTAIN_X, CAPTAIN_Y - 26.0, lower.x(), lower.y() - 12.0, ACCENT_GOLD);
+                }
+            });
         }
 
         ConfigRepository cfg = session.getConfig();
@@ -260,12 +282,26 @@ public final class BattleCanvasView extends Pane {
             });
         }
 
+        canvas.setFocusTraversable(true);
         getChildren().add(canvas);
         setStyle("-fx-background-color: #0e161d;");
 
         widthProperty().addListener((obs, o, n) -> layoutCanvas());
         heightProperty().addListener((obs, o, n) -> layoutCanvas());
         installMouseHandlers();
+    }
+
+    /** 主动抢回主画布键盘焦点，避免焦点漂移至按钮。 */
+    public void requestCanvasFocus() {
+        canvas.requestFocus();
+    }
+
+    private void showCompactBanner(String title) {
+        if (title == null || title.isBlank()) {
+            return;
+        }
+        this.activeBannerTitle = title;
+        this.activeBannerElapsed = 0.0;
     }
 
     private static SandboxTargetBridge findTargetBridge(List<GameSystem> systems) {
@@ -409,6 +445,19 @@ public final class BattleCanvasView extends Pane {
     }
 
     private void installMouseHandlers() {
+        canvas.setOnScroll((ScrollEvent e) -> {
+            if (session.isReplaying() || localInput == null || guideOverlay.isVisible()
+                    || (storyOverlay != null && storyOverlay.isVisible())) {
+                return;
+            }
+            double delta = e.getDeltaY();
+            if (Math.abs(delta) > 0.01) {
+                int dir = delta > 0.0 ? -1 : 1;
+                localInput.scrollSelectedSlot(session.getWorld().handCards(), dir, System.nanoTime());
+                e.consume();
+            }
+        });
+
         canvas.setOnMouseMoved(e -> {
             lastMouseX = clamp(e.getX(), 0.0, LOGICAL_WIDTH);
             lastMouseY = clamp(e.getY(), 0.0, LOGICAL_HEIGHT);
@@ -421,6 +470,7 @@ public final class BattleCanvasView extends Pane {
             // 最优先：点击任意位置关闭静态剧情框
             if (storyOverlay != null && storyOverlay.isVisible()) {
                 storyOverlay.dismiss();
+                canvas.requestFocus();
                 return;
             }
             // 次优先：战术百科指南浮层开启时，仅响应指南内部页签/关闭点击
@@ -442,40 +492,52 @@ public final class BattleCanvasView extends Pane {
                 return;
             }
 
+            if (e.getButton() == MouseButton.MIDDLE) {
+                canvas.requestFocus();
+                triggerSmartMerge();
+                return;
+            }
+
             if (e.getButton() == MouseButton.PRIMARY) {
                 canvas.requestFocus();
                 handleLeftPress(lastMouseX, lastMouseY);
             } else if (e.getButton() == MouseButton.SECONDARY) {
                 canvas.requestFocus();
-                if (leftDraggingCard) {
-                    // 右键取消正在拖拽的手牌
+                if (leftDraggingCard || aimCastingCard) {
+                    // 右键取消正在拖拽或瞄准施法的手牌
                     leftDraggingCard = false;
                     draggingSlotIndex = -1;
                     draggingCardView = null;
+                    aimCastingCard = false;
+                    aimCastingSlotIndex = -1;
+                    aimCastingCardView = null;
                     localInput.endCardDrag(false, false);
                     session.setDragSlowMotion(false);
                 } else if (findPendingBranchCard(session.getWorld()) == null && !hasPendingWaveAugment()) {
                     int slot = findHandSlotAt(lastMouseX, lastMouseY);
                     if (slot >= 0) {
-                        // 右键点击手牌槽位：无需拖拽，直接速发至最近存活敌人（无敌时落战场中央）
+                        // 右键点击手牌槽位：免拖速发最近存活敌人
                         if (localInput.enqueueQuickCastToNearest(session.getWorld(), slot)) {
                             if (audioEngine != null) {
                                 audioEngine.playSfx(AssetKeys.SFX_CARD_DRAW);
                             }
                         }
-                    } else if (lastMouseY < BATTLEFIELD_DROP_MAX_Y
-                            && session.getWorld().lower() != null
-                            && session.getWorld().lower().active()
-                            && !session.getWorld().lower().downed()
-                            && combatSystem != null) {
-                        // 右键点击战场：直接朝光标发射穿透【电弧剑气】
-                        triggerLowerArcWave(lastMouseX, lastMouseY);
-                    } else {
-                        CardView firstCard = findCardBySlot(session.getWorld(), 0);
-                        if (firstCard != null && !firstCard.awaitingBranchChoice()) {
-                            rightDragging = true;
-                            localInput.beginCardDrag(0, lastMouseX, lastMouseY);
-                            session.setDragSlowMotion(true);
+                    } else if (lastMouseY < BATTLEFIELD_DROP_MAX_Y) {
+                        // 右键单击战场：零拖拽直接将当前选中牌附魔给阿锈！
+                        CardView selected = localInput.resolveSelectedCard(session.getWorld().handCards());
+                        PlayerView lower = session.getWorld().lower();
+                        if (selected != null) {
+                            if (session.isTacticalPaused()) {
+                                session.setTacticalPaused(false);
+                            }
+                            double tx = (lower != null && lower.active()) ? lower.x() : lastMouseX;
+                            double ty = (lower != null && lower.active()) ? lower.y() : lastMouseY;
+                            localInput.enqueue(new Command.CastCard(selected.slotIndex(), tx, ty, true));
+                            if (audioEngine != null) {
+                                audioEngine.playSfx(AssetKeys.SFX_CARD_MERGE);
+                            }
+                        } else {
+                            session.getWorld().showToast("手牌为空，按 [Q] 抽卡后再右键附魔", 1.2);
                         }
                     }
                 }
@@ -485,9 +547,7 @@ public final class BattleCanvasView extends Pane {
         canvas.setOnMouseDragged(e -> {
             lastMouseX = clamp(e.getX(), 0.0, LOGICAL_WIDTH);
             lastMouseY = clamp(e.getY(), 0.0, LOGICAL_HEIGHT);
-            if (leftDraggingCard && localInput != null) {
-                localInput.updateCardDrag(lastMouseX, lastMouseY);
-            } else if (rightDragging && localInput != null) {
+            if ((leftDraggingCard || aimCastingCard || rightDragging) && localInput != null) {
                 localInput.updateCardDrag(lastMouseX, lastMouseY);
             }
         });
@@ -496,7 +556,9 @@ public final class BattleCanvasView extends Pane {
             lastMouseX = clamp(e.getX(), 0.0, LOGICAL_WIDTH);
             lastMouseY = clamp(e.getY(), 0.0, LOGICAL_HEIGHT);
 
-            if (e.getButton() == MouseButton.PRIMARY && leftDraggingCard) {
+            if (e.getButton() == MouseButton.PRIMARY && aimCastingCard) {
+                finishAimCastRelease(lastMouseX, lastMouseY);
+            } else if (e.getButton() == MouseButton.PRIMARY && leftDraggingCard) {
                 finishLeftCardDrag(lastMouseX, lastMouseY);
             } else if (e.getButton() == MouseButton.SECONDARY && rightDragging) {
                 rightDragging = false;
@@ -508,6 +570,23 @@ public final class BattleCanvasView extends Pane {
                 session.setDragSlowMotion(false);
             }
         });
+    }
+
+    private void finishAimCastRelease(double mx, double my) {
+        int slot = aimCastingSlotIndex;
+        aimCastingCard = false;
+        aimCastingSlotIndex = -1;
+        aimCastingCardView = null;
+        if (localInput == null || slot < 0) {
+            return;
+        }
+        if (my < BATTLEFIELD_DROP_MAX_Y) {
+            boolean enchantLower = isEnchantingLower(mx, my);
+            localInput.enqueue(new Command.CastCard(slot, mx, my, enchantLower));
+            if (audioEngine != null) {
+                audioEngine.playSfx(AssetKeys.SFX_CARD_DRAW);
+            }
+        }
     }
 
     private void handleLeftPress(double mx, double my) {
@@ -559,25 +638,36 @@ public final class BattleCanvasView extends Pane {
             return;
         }
 
-        // 4. 手牌槽位左键拖拽（放牌 / 同名合成，拖牌期触发 0.2x 慢放）
+        // 4. 手牌槽位左键选中 + 拖拽兼容（放牌 / 同名合成）
         int slot = findHandSlotAt(mx, my);
         if (slot >= 0) {
+            localInput.setSelectedCardSlot(slot);
             CardView card = findCardBySlot(world, slot);
             if (card != null && !card.awaitingBranchChoice()) {
                 leftDraggingCard = true;
                 draggingSlotIndex = slot;
                 draggingCardView = card;
                 localInput.beginCardDrag(slot, mx, my);
-                session.setDragSlowMotion(true);
+                if (!session.isTacticalPaused()) {
+                    session.setDragSlowMotion(true);
+                }
             }
             return;
         }
 
-        // 5. 战场区域左键单击：左手移动 + 右手全程握鼠朝光标转身挥砍
-        PlayerView lower = world.lower();
-        if (my < BATTLEFIELD_DROP_MAX_Y && lower != null && lower.active() && !lower.downed()) {
-            int aimDir = mx >= lower.x() ? 1 : -1;
-            localInput.enqueueAimedAttack(aimDir);
+        // 5. 战场区域左键按住：预览选中牌范围圈，松开直接施放（Tab 暂停下点击自动恢复）
+        if (my < BATTLEFIELD_DROP_MAX_Y) {
+            CardView selected = localInput.resolveSelectedCard(world.handCards());
+            if (selected != null) {
+                if (session.isTacticalPaused()) {
+                    session.setTacticalPaused(false);
+                }
+                aimCastingCard = true;
+                aimCastingSlotIndex = selected.slotIndex();
+                aimCastingCardView = selected;
+            } else {
+                world.showToast("手牌为空，按 [Q] 抽取战术卡牌", 1.2);
+            }
         }
     }
 
@@ -627,7 +717,10 @@ public final class BattleCanvasView extends Pane {
         return fired;
     }
 
-    /** 供键盘 [F] 调用的一键智能合成入口：自动合成手牌中第一对同名同级且未待选分支的卡牌。 */
+    /**
+     * 供键盘 [F] 或鼠标中键调用的一键智能合成入口：
+     * 激战中优先且仅合成不弹分支窗的 1→2 级对子；Tab 暂停或波间无敌时允许 2→3 级分支合成。
+     */
     public boolean triggerSmartMerge() {
         if (localInput == null || session.isReplaying()) {
             return false;
@@ -637,7 +730,8 @@ public final class BattleCanvasView extends Pane {
             world.showToast("请先完成三级卡牌二选一分支（按 [1]/[2] 或点击）", 1.8);
             return false;
         }
-        Optional<Command.MergeCard> cmdOpt = localInput.enqueueSmartMerge(world);
+        boolean allowL2To3 = session.isTacticalPaused() || hasPendingWaveAugment() || world.enemies().isEmpty();
+        Optional<Command.MergeCard> cmdOpt = localInput.enqueueSmartMerge(world, allowL2To3);
         if (cmdOpt.isPresent()) {
             Command.MergeCard merge = cmdOpt.get();
             CardView card = findCardBySlot(world, merge.fromSlot());
@@ -651,7 +745,11 @@ public final class BattleCanvasView extends Pane {
             }
             return true;
         }
-        world.showToast("暂无可合成的同名同级卡牌", 1.2);
+        if (!allowL2To3 && LocalInputCommandSource.hasLevel2MergePair(world.handCards())) {
+            world.showToast("存在 2→3 级分支合成，按 [Tab] 冻结后按 [F] 触发", 1.8);
+        } else {
+            world.showToast("暂无可合成的同名同级卡牌", 1.2);
+        }
         return false;
     }
 
@@ -674,36 +772,72 @@ public final class BattleCanvasView extends Pane {
         tacticalHudRenderer.setUltimateRequirements(pointsRequired, dustCost);
     }
 
-    /** 触发阿锈主动技能 1：【电弧剑气】。 */
+    /** 触发阿锈主动技能 1：【电弧剑气】（走保留负槽位指令，保障 100% 确定性回放）。 */
     public boolean triggerLowerArcWave(double targetX, double targetY) {
         if (combatSystem == null || session.isReplaying()) {
             return false;
         }
-        boolean fired = combatSystem.triggerArcWave(targetX, targetY);
-        if (fired) {
-            if (audioEngine != null) {
-                audioEngine.playSfx(AssetKeys.SFX_MELEE_SLASH);
-            }
-        } else if (session.getWorld().lower().active() && !session.getWorld().lower().downed()) {
-            double cd = combatSystem.snapshotLowerHudStatus().arcWaveCd();
-            session.getWorld().showToast(String.format(Locale.ROOT, "电弧剑气冷却中（%.1fs）", cd), 1.0);
+        PlayerView lower = session.getWorld().lower();
+        if (lower == null || !lower.active() || lower.downed()) {
+            return false;
         }
-        return fired;
+        double cd = combatSystem.snapshotLowerHudStatus().arcWaveCd();
+        if (cd > 0.01) {
+            session.getWorld().showToast(String.format(Locale.ROOT, "电弧剑气冷却中（%.1fs）", cd), 1.0);
+            return false;
+        }
+        if (localInput != null) {
+            localInput.enqueue(new Command.CastCard(LowerPlayerController.SLOT_RESERVED_ARC_WAVE, targetX, targetY, false));
+        } else {
+            combatSystem.triggerArcWave(targetX, targetY);
+        }
+        if (audioEngine != null) {
+            audioEngine.playSfx(AssetKeys.SFX_MELEE_SLASH);
+        }
+        return true;
     }
 
-    /** 触发阿锈主动技能 2：【铁壁弹反】。 */
+    /** 左手键盘 [E]/[U]：沿阿锈面朝方向发射电弧剑气（优先微瞄前方空中闪蛾）。 */
+    public boolean triggerLowerArcWaveForward() {
+        PlayerView lower = session.getWorld().lower();
+        if (lower == null || !lower.active() || lower.downed()) {
+            return false;
+        }
+        double tx = lower.x() + lower.facing() * 260.0;
+        double ty = lower.y() - 12.0;
+        List<EnemyView> enemies = session.getWorld().enemies();
+        for (int i = 0; i < enemies.size(); i++) {
+            EnemyView e = enemies.get(i);
+            if (e != null && e.hp() > 0 && e.airborne() && (e.x() - lower.x()) * lower.facing() > 20.0) {
+                tx = e.x();
+                ty = e.y();
+                break;
+            }
+        }
+        return triggerLowerArcWave(tx, ty);
+    }
+
+    /** 触发阿锈主动技能 2：【铁壁弹反】（走保留负槽位指令，保障 100% 确定性回放）。 */
     public boolean triggerLowerParry() {
         if (combatSystem == null || session.isReplaying()) {
             return false;
         }
-        boolean ok = combatSystem.triggerParryGuard();
-        if (ok) {
-            session.getWorld().showToast("铁壁弹反架势！", 0.6);
-        } else if (session.getWorld().lower().active() && !session.getWorld().lower().downed()) {
-            double cd = combatSystem.snapshotLowerHudStatus().parryCd();
-            session.getWorld().showToast(String.format(Locale.ROOT, "铁壁弹反冷却中（%.1fs）", cd), 1.0);
+        PlayerView lower = session.getWorld().lower();
+        if (lower == null || !lower.active() || lower.downed()) {
+            return false;
         }
-        return ok;
+        double cd = combatSystem.snapshotLowerHudStatus().parryCd();
+        if (cd > 0.01) {
+            session.getWorld().showToast(String.format(Locale.ROOT, "铁壁弹反冷却中（%.1fs）", cd), 1.0);
+            return false;
+        }
+        if (localInput != null) {
+            localInput.enqueue(new Command.CastCard(LowerPlayerController.SLOT_RESERVED_PARRY, lower.x(), lower.y(), false));
+        } else {
+            combatSystem.triggerParryGuard();
+        }
+        session.getWorld().showToast("铁壁弹反架势（115px）！", 0.6);
+        return true;
     }
 
     /** 消耗 35 蓝尘紧急拉起倒地阿锈（[G]）。 */
@@ -830,7 +964,20 @@ public final class BattleCanvasView extends Pane {
                 boolean overlayBlocking = (storyOverlay != null && storyOverlay.isVisible())
                         || guideOverlay.isVisible();
                 long logicStart = System.nanoTime();
-                if (!session.getLoop().isPaused() && !overlayBlocking) {
+                if (!activeBannerTitle.isEmpty()) {
+                    activeBannerElapsed += clampedDt;
+                    if (activeBannerElapsed >= BANNER_DURATION_SECONDS) {
+                        activeBannerTitle = "";
+                        activeBannerElapsed = 0.0;
+                    }
+                }
+                if (session.isTacticalPaused() && !overlayBlocking && !session.isReplaying()) {
+                    session.flushTacticalPauseCommands();
+                    if (combatSystem != null) {
+                        combatSystem.drainVisualCues(juiceManager);
+                    }
+                    juiceManager.update(clampedDt);
+                } else if (!session.getLoop().isPaused() && !overlayBlocking) {
                     session.syncBranchChoiceSlowMotion();
                     session.setAugmentChoiceSlowMotion(hasPendingWaveAugment());
                     cutInOverlay.update(clampedDt);
@@ -854,8 +1001,23 @@ public final class BattleCanvasView extends Pane {
                             if (juiceManager.getActiveSlashCount() > slashesBefore && audioEngine != null) {
                                 audioEngine.playSfx(AssetKeys.SFX_MELEE_SLASH);
                             }
+                            for (String cue : combatSystem.drainBannerCues()) {
+                                showCompactBanner(cue);
+                            }
                         } else if (targetBridge != null) {
                             targetBridge.drainVisualCues(juiceManager, audioEngine);
+                        }
+                        PlayerView lowerSnap = session.getWorld().lower();
+                        if (lowerSnap != null && lowerSnap.active() && lowerSnap.enchant() != null) {
+                            double rem = lowerSnap.enchantRemainingSeconds();
+                            if (rem < 2.0 && rem > 0.0 && !enchantLowWarnPlayed) {
+                                enchantLowWarnPlayed = true;
+                                if (audioEngine != null) {
+                                    audioEngine.playSfx(AudioEngine.SFX_ENCHANT_LOW_WARN);
+                                }
+                            } else if (rem >= 2.2) {
+                                enchantLowWarnPlayed = false;
+                            }
                         }
                     }
                 }
@@ -888,20 +1050,24 @@ public final class BattleCanvasView extends Pane {
             timer.stop();
             timer = null;
         }
-        if (rightDragging || leftDraggingCard) {
+        if (rightDragging || leftDraggingCard || aimCastingCard) {
             rightDragging = false;
             leftDraggingCard = false;
+            aimCastingCard = false;
+            aimCastingSlotIndex = -1;
+            aimCastingCardView = null;
             draggingSlotIndex = -1;
             draggingCardView = null;
             session.setDragSlowMotion(false);
         }
+        session.setTacticalPaused(false);
         session.setTacticalSlowMotion(false);
         session.setBranchChoiceSlowMotion(false);
         session.setAugmentChoiceSlowMotion(false);
     }
 
     public void togglePause() {
-        session.getLoop().setPaused(!session.getLoop().isPaused());
+        session.toggleUserPaused();
     }
 
     public void togglePerformanceHud() {
@@ -951,9 +1117,11 @@ public final class BattleCanvasView extends Pane {
         // Layer 0: 固定单屏前哨阵地背景与柔和飘尘
         parallaxRenderer.render(g, world, elapsedSeconds);
 
-        // Layer 1: 前哨信标、拓荒者 07 高台剪影、阿锈与敌人剪影/贴图（受击闪白 + 弹性挤压拉伸）
+        // Layer 1: 前哨信标（含 10s 防流弹蓝盾）、拓荒者 07 高台剪影、阿锈与敌人剪影/贴图（受击闪白 + 弹性挤压拉伸）
+        boolean beaconShieldReady = combatSystem != null && combatSystem.hasBeaconProjectileShield();
+        double beaconShieldCd = combatSystem != null ? combatSystem.getBeaconProjectileShieldCooldown() : 0.0;
         spriteRenderer.renderBeaconTower(g, BEACON_X, BEACON_Y,
-                world.beaconHp(), world.beaconMaxHp(), world.isBeaconInvincible(), elapsedSeconds);
+                world.beaconHp(), world.beaconMaxHp(), world.isBeaconInvincible(), beaconShieldReady, elapsedSeconds);
         spriteRenderer.renderUpperCaptain(g, CAPTAIN_X, CAPTAIN_Y, elapsedSeconds);
         spriteRenderer.renderLowerVanguard(g, world.lower(), elapsedSeconds);
         boolean enemyFlash = targetBridge != null && targetBridge.getLastHitFlashRemaining() > 0.0;
@@ -975,10 +1143,18 @@ public final class BattleCanvasView extends Pane {
         // Layer 2.5: 世界空间 Game Juice（刀光、残影、冲击波、四元素法术特效、抛物线飘字、「破！」印章）
         juiceManager.renderWorldEffects(g);
 
-        // Layer 3: 底部金属手牌托盘 + 左右磨砂岩青战术操作坞（置于世界特效之上，绝不被技能特效遮挡）
+        // Layer 2.8: 战场与 HUD 之间的轻量径向暗角压边
+        tacticalHudRenderer.renderBattlefieldVignette(g);
+
+        // Layer 3: 底部金属手牌托盘 + 左右斜切装甲战术操作坞（置于世界特效之上，绝不被技能特效遮挡）
+        int selectedSlot = (localInput != null && !session.isReplaying())
+                ? (localInput.resolveSelectedCard(world.handCards()) != null
+                ? localInput.getSelectedCardSlot() : -1)
+                : -1;
         tacticalHudRenderer.renderHandTray(
                 g, world, juiceManager,
                 leftDraggingCard ? draggingSlotIndex : -1,
+                selectedSlot,
                 session.isReplaying(),
                 elapsedSeconds
         );
@@ -994,16 +1170,21 @@ public final class BattleCanvasView extends Pane {
                 session.isReplaying(), lastMouseX, lastMouseY, elapsedSeconds);
         if (leftDraggingCard && draggingCardView != null) {
             renderLeftCardDragFeedback(g, world, draggingCardView, lastMouseX, lastMouseY);
+        } else if (aimCastingCard && aimCastingCardView != null) {
+            renderLeftCardDragFeedback(g, world, aimCastingCardView, lastMouseX, lastMouseY);
         } else if (rightDragging) {
             renderAimReticle(g, lastMouseX, lastMouseY);
-        } else if (!session.isReplaying() && !hasPendingWaveAugment() && findPendingBranchCard(world) == null) {
-            int hoverSlot = findHandSlotAt(lastMouseX, lastMouseY);
-            if (hoverSlot >= 0) {
-                CardView hovered = findCardBySlot(world, hoverSlot);
-                if (hovered != null) {
-                    tacticalHudRenderer.renderCardHoverTooltip(g, hovered, hoverSlot);
-                }
-            }
+        } else if (!session.isReplaying() && !session.isTacticalPaused()
+                && !hasPendingWaveAugment() && findPendingBranchCard(world) == null) {
+            // A3: 战斗中取消大面积悬停文字窗，改为紧贴光标的轻量微信息环
+            CardView selectedCard = localInput != null ? localInput.resolveSelectedCard(world.handCards()) : null;
+            boolean hasSafeMerge = LocalInputCommandSource.hasSafeLevel1MergePair(world.handCards());
+            tacticalHudRenderer.renderCursorMicroRing(g, lastMouseX, lastMouseY,
+                    selectedCard, hasSafeMerge, elapsedSeconds);
+        }
+        if (session.isTacticalPaused() && !session.isReplaying()) {
+            boolean hasL2Pair = LocalInputCommandSource.hasLevel2MergePair(world.handCards());
+            tacticalHudRenderer.renderTacticalPauseOverlay(g, world, selectedSlot, hasL2Pair, elapsedSeconds);
         }
         CardView pendingBranch = findPendingBranchCard(world);
         if (pendingBranch != null) {
@@ -1021,15 +1202,20 @@ public final class BattleCanvasView extends Pane {
         // Layer 4.5: 屏幕空间磁吸贝塞尔蓝尘光球（不受相机震屏影响）
         juiceManager.renderScreenEffects(g);
 
-        // Layer 5: 灰纹 40/80/100 屏幕边缘警示、慢放暗角、悬浮顶栏胶囊、回放条、Toast 与暂停标
+        // Layer 5: 灰纹 40/80/100 屏幕边缘警示、苔庭四角暗角、慢放暗角、悬浮顶栏装甲条、紧凑横幅、回放条、Toast 与暂停标
+        tacticalHudRenderer.renderMossSymbiosisCorners(g, world.ashMark(), elapsedSeconds);
         renderAshEdgeWarning(g, world.ashMark());
         if (session.isSlowMotionActive()) {
             tacticalHudRenderer.renderSlowMotionVignette(g, session.getLoop().getTimeScale(), elapsedSeconds);
         }
         tacticalHudRenderer.renderTopFloatingHud(
                 g, world, session.isReplaying(), hud.isVisible(),
-                juiceManager.getBlueDustHudScale(), elapsedSeconds
+                juiceManager.getBlueDustHudScale(), beaconShieldReady, beaconShieldCd, elapsedSeconds
         );
+        if (!activeBannerTitle.isEmpty()) {
+            tacticalHudRenderer.renderWaveAlertBanner(g, activeBannerTitle,
+                    Math.min(1.0, activeBannerElapsed / BANNER_DURATION_SECONDS));
+        }
         if (combatSystem != null) {
             tacticalHudRenderer.renderAcquiredAugmentsBar(g, combatSystem.getAcquiredAugments());
         }
@@ -1039,7 +1225,7 @@ public final class BattleCanvasView extends Pane {
         if (!world.getToastMessage().isEmpty()) {
             renderToastBanner(g, world.getToastMessage());
         }
-        if (session.getLoop().isPaused()) {
+        if (session.isUserPaused()) {
             renderPausedBadge(g);
         }
 

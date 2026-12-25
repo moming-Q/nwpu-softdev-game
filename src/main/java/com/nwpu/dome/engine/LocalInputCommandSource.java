@@ -8,6 +8,7 @@ import com.nwpu.dome.api.WorldView;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Deque;
 import java.util.Iterator;
 import java.util.List;
@@ -34,7 +35,10 @@ import java.util.function.Predicate;
 public final class LocalInputCommandSource implements CommandSource {
 
     public static final double DEFAULT_BUFFER_WINDOW_SECONDS = 0.12;
+    /** 鼠标滚轮切牌最小防抖间隔（120ms），每次最多步进 1 张。 */
+    public static final long SCROLL_DEBOUNCE_NANOS = 120_000_000L;
     private static final int MAX_BUFFERED_ACTIONS = 8;
+    private static final long HELD_ATTACK_INTERVAL_TICKS = 6L;
 
     private record BufferedCommand(Command command, long enqueuedTick) {}
 
@@ -44,9 +48,14 @@ public final class LocalInputCommandSource implements CommandSource {
 
     private boolean moveLeftPressed = false;
     private boolean moveRightPressed = false;
+    private boolean attackHeld = false;
+    private long lastHeldAttackTick = -1000L;
     private int lastMoveDir = 0;
     private int pendingAimAttackDir = 0;
     private boolean pendingMoveRestore = false;
+
+    private int selectedCardSlot = 0;
+    private long lastScrollNanos = 0L;
 
     private boolean draggingCard = false;
     private int dragSlotIndex = -1;
@@ -121,6 +130,121 @@ public final class LocalInputCommandSource implements CommandSource {
         this.moveRightPressed = pressed;
     }
 
+    /** 更新 Space 按住持续三段斩状态；由松开切至按下时立即补发 1 次 Attack。 */
+    public void setAttackHeld(boolean held) {
+        if (held && !this.attackHeld) {
+            enqueue(new Command.Attack());
+        }
+        this.attackHeld = held;
+    }
+
+    public boolean isAttackHeld() {
+        return attackHeld;
+    }
+
+    /** 窗口失焦时安全释放全部持续按住的移动/连斩键。 */
+    public void releaseHeldKeys() {
+        this.moveLeftPressed = false;
+        this.moveRightPressed = false;
+        this.attackHeld = false;
+    }
+
+    public int getSelectedCardSlot() {
+        return selectedCardSlot;
+    }
+
+    public void setSelectedCardSlot(int slot) {
+        if (slot >= 0 && slot < 6) {
+            this.selectedCardSlot = slot;
+        }
+    }
+
+    /** 解析当前右手选中的可用手牌（当前槽空或待选分支时自动回落首张可用牌）。 */
+    public CardView resolveSelectedCard(List<CardView> hand) {
+        if (hand == null || hand.isEmpty()) {
+            return null;
+        }
+        CardView firstValid = null;
+        for (int i = 0; i < hand.size(); i++) {
+            CardView c = hand.get(i);
+            if (c == null || c.awaitingBranchChoice()) {
+                continue;
+            }
+            if (c.slotIndex() == selectedCardSlot) {
+                return c;
+            }
+            if (firstValid == null || c.slotIndex() < firstValid.slotIndex()) {
+                firstValid = c;
+            }
+        }
+        if (firstValid != null) {
+            selectedCardSlot = firstValid.slotIndex();
+        }
+        return firstValid;
+    }
+
+    /**
+     * 鼠标滚轮切换选中手牌（强制 {@value #SCROLL_DEBOUNCE_NANOS}ns 防抖，每次最多步进 1 张）。
+     */
+    public int scrollSelectedSlot(List<CardView> hand, int direction, long nowNanos) {
+        if (direction == 0 || hand == null || hand.isEmpty()) {
+            return selectedCardSlot;
+        }
+        if (lastScrollNanos != 0L && nowNanos - lastScrollNanos < SCROLL_DEBOUNCE_NANOS) {
+            return selectedCardSlot;
+        }
+        List<Integer> slots = new ArrayList<>(hand.size());
+        for (int i = 0; i < hand.size(); i++) {
+            CardView c = hand.get(i);
+            if (c != null && !c.awaitingBranchChoice()) {
+                slots.add(c.slotIndex());
+            }
+        }
+        if (slots.isEmpty()) {
+            return selectedCardSlot;
+        }
+        slots.sort(Integer::compareTo);
+        int currentIdx = slots.indexOf(selectedCardSlot);
+        if (currentIdx < 0) {
+            currentIdx = 0;
+        }
+        int step = direction > 0 ? 1 : -1;
+        int nextIdx = Math.floorMod(currentIdx + step, slots.size());
+        selectedCardSlot = slots.get(nextIdx);
+        lastScrollNanos = nowNanos;
+        return selectedCardSlot;
+    }
+
+    /** 仅提取 Tab 0.0x 战术冻结暂停期间允许即时落盘的上层策略指令。 */
+    public List<Command> pollTacticalPauseCommands() {
+        if (commandQueue.isEmpty()) {
+            return List.of();
+        }
+        List<Command> immediate = null;
+        Deque<Command> deferred = null;
+        while (!commandQueue.isEmpty()) {
+            Command cmd = commandQueue.pollFirst();
+            if (cmd instanceof Command.MergeCard
+                    || cmd instanceof Command.SelectBranch
+                    || cmd instanceof Command.DrawCard
+                    || cmd instanceof Command.UseSuppressor) {
+                if (immediate == null) {
+                    immediate = new ArrayList<>(4);
+                }
+                immediate.add(cmd);
+            } else {
+                if (deferred == null) {
+                    deferred = new ArrayDeque<>(4);
+                }
+                deferred.addLast(cmd);
+            }
+        }
+        if (deferred != null) {
+            commandQueue.addAll(deferred);
+        }
+        return immediate == null ? List.of() : List.copyOf(immediate);
+    }
+
     /**
      * 入队一次“朝光标方向转身并立即挥砍”指令（不修改玩家持续按住的 A/D 移动键状态）。
      */
@@ -134,40 +258,81 @@ public final class LocalInputCommandSource implements CommandSource {
     }
 
     /**
-     * 扫描手牌中第一对同名、同级（&lt;3）且均未处于 3 级二选一待选分支状态的卡牌，返回合成指令。
+     * 确定性扫描手牌中第一对同名、同级（&lt;3）且未待选分支的卡牌：
+     * 优先且先扫 1→2 级（不弹分支窗）；仅当 {@code allowLevel2To3} 为 true 时再扫 2→3 级。
      */
-    public static Optional<Command.MergeCard> findSmartMergeCommand(List<CardView> hand) {
+    public static Optional<Command.MergeCard> findSmartMergeCommand(List<CardView> hand, boolean allowLevel2To3) {
         if (hand == null || hand.size() < 2) {
             return Optional.empty();
         }
+        List<CardView> sorted = new ArrayList<>(hand.size());
         for (int i = 0; i < hand.size(); i++) {
-            CardView a = hand.get(i);
-            if (a == null || a.awaitingBranchChoice() || a.level() >= 3) {
+            CardView c = hand.get(i);
+            if (c != null && !c.awaitingBranchChoice() && c.level() < 3) {
+                sorted.add(c);
+            }
+        }
+        sorted.sort(Comparator.comparingInt(CardView::slotIndex));
+        Optional<Command.MergeCard> l1Pair = findPairByLevel(sorted, 1);
+        if (l1Pair.isPresent() || !allowLevel2To3) {
+            return l1Pair;
+        }
+        return findPairByLevel(sorted, 2);
+    }
+
+    /** 兼容旧版 1 参调用（允许 1→2 与 2→3）。 */
+    public static Optional<Command.MergeCard> findSmartMergeCommand(List<CardView> hand) {
+        return findSmartMergeCommand(hand, true);
+    }
+
+    public static boolean hasSafeLevel1MergePair(List<CardView> hand) {
+        return findSmartMergeCommand(hand, false).isPresent();
+    }
+
+    public static boolean hasLevel2MergePair(List<CardView> hand) {
+        if (hand == null || hand.size() < 2) {
+            return false;
+        }
+        List<CardView> sorted = new ArrayList<>(hand.size());
+        for (int i = 0; i < hand.size(); i++) {
+            CardView c = hand.get(i);
+            if (c != null && !c.awaitingBranchChoice() && c.level() == 2) {
+                sorted.add(c);
+            }
+        }
+        sorted.sort(Comparator.comparingInt(CardView::slotIndex));
+        return findPairByLevel(sorted, 2).isPresent();
+    }
+
+    private static Optional<Command.MergeCard> findPairByLevel(List<CardView> sorted, int targetLevel) {
+        for (int i = 0; i < sorted.size(); i++) {
+            CardView a = sorted.get(i);
+            if (a.level() != targetLevel) {
                 continue;
             }
-            for (int j = i + 1; j < hand.size(); j++) {
-                CardView b = hand.get(j);
-                if (b == null || b.awaitingBranchChoice() || b.level() >= 3) {
-                    continue;
-                }
-                if (a.cardDefId() == b.cardDefId() && a.level() == b.level()) {
-                    int fromSlot = Math.min(a.slotIndex(), b.slotIndex());
-                    int toSlot = Math.max(a.slotIndex(), b.slotIndex());
-                    return Optional.of(new Command.MergeCard(fromSlot, toSlot));
+            for (int j = i + 1; j < sorted.size(); j++) {
+                CardView b = sorted.get(j);
+                if (b.level() == targetLevel && a.cardDefId() == b.cardDefId()) {
+                    return Optional.of(new Command.MergeCard(a.slotIndex(), b.slotIndex()));
                 }
             }
         }
         return Optional.empty();
     }
 
-    /** 查找并直接入队一键智能合成指令。 */
-    public Optional<Command.MergeCard> enqueueSmartMerge(WorldView world) {
+    /** 查找并直接入队一键智能合成指令（可选是否允许触发 2→3 级分支）。 */
+    public Optional<Command.MergeCard> enqueueSmartMerge(WorldView world, boolean allowLevel2To3) {
         if (world == null) {
             return Optional.empty();
         }
-        Optional<Command.MergeCard> found = findSmartMergeCommand(world.handCards());
+        Optional<Command.MergeCard> found = findSmartMergeCommand(world.handCards(), allowLevel2To3);
         found.ifPresent(this::enqueue);
         return found;
+    }
+
+    /** 查找并直接入队一键智能合成指令。 */
+    public Optional<Command.MergeCard> enqueueSmartMerge(WorldView world) {
+        return enqueueSmartMerge(world, true);
     }
 
     /**
@@ -219,14 +384,15 @@ public final class LocalInputCommandSource implements CommandSource {
 
     /** 判断本 tick 玩家是否存在主动下层操控输入（用于覆盖下层自动辅助 AI）。 */
     public boolean hasManualLowerInput() {
-        if (moveLeftPressed || moveRightPressed || pendingAimAttackDir != 0) {
+        if (moveLeftPressed || moveRightPressed || attackHeld || pendingAimAttackDir != 0) {
             return true;
         }
         for (Command cmd : commandQueue) {
             if (cmd instanceof Command.Move
                     || cmd instanceof Command.Jump
                     || cmd instanceof Command.Dash
-                    || cmd instanceof Command.Attack) {
+                    || cmd instanceof Command.Attack
+                    || (cmd instanceof Command.CastCard c && c.slotIndex() <= -100)) {
                 return true;
             }
         }
@@ -287,9 +453,13 @@ public final class LocalInputCommandSource implements CommandSource {
         actionBuffer.clear();
         moveLeftPressed = false;
         moveRightPressed = false;
+        attackHeld = false;
+        lastHeldAttackTick = -1000L;
         lastMoveDir = 0;
         pendingAimAttackDir = 0;
         pendingMoveRestore = false;
+        selectedCardSlot = 0;
+        lastScrollNanos = 0L;
         resetDragState();
     }
 
@@ -327,13 +497,21 @@ public final class LocalInputCommandSource implements CommandSource {
         }
         lastMoveDir = dir;
 
-        if (!emitMove && commandQueue.isEmpty()) {
+        boolean emitHeldAttack = attackHeld && (tick - lastHeldAttackTick >= HELD_ATTACK_INTERVAL_TICKS);
+        if (emitHeldAttack) {
+            lastHeldAttackTick = tick;
+        }
+
+        if (!emitMove && !emitHeldAttack && commandQueue.isEmpty()) {
             return List.of();
         }
 
-        List<Command> batch = new ArrayList<>(commandQueue.size() + (emitMove ? 1 : 0));
+        List<Command> batch = new ArrayList<>(commandQueue.size() + (emitMove ? 1 : 0) + (emitHeldAttack ? 1 : 0));
         if (emitMove) {
             batch.add(new Command.Move(dir));
+        }
+        if (emitHeldAttack) {
+            batch.add(new Command.Attack());
         }
         while (!commandQueue.isEmpty()) {
             batch.add(commandQueue.pollFirst());

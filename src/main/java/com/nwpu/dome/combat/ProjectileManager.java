@@ -15,21 +15,31 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * 对象池化弹幕与落石轰炸管理器（M3）。
+ * 对象池化弹幕与落石轰炸管理器（M3，v0.3 收敛版）。
  *
- * <p>职责：
+ * <p>弹幕语义冻结为 3 套高辨识度确定性模型，敌方警示红统一锁为 {@code #E5324B}：</p>
  * <ul>
- *     <li>统一管理敌方弹幕（闪蛾孢子针、精英酸液抛物线、火球、环形孢子、潮喉扇形灰烬弹与可跳跃躲避的贴地冲击波）；</li>
- *     <li>统一管理友方弹幕（阿锈电弧剑气、音波附魔斩、三段电弧词条、铁壁弹反 3 倍伤反弹弹）；</li>
- *     <li>支持弹反反转、冲刺极闪判定、元素异常连锁引爆与 Boss 二阶段 1.0s 红圈落石预警；</li>
- *     <li>渲染全量使用 {@link BlendMode#SRC_OVER} 与预缓存常量，零 {@code setEffect}、零 {@code BlendMode.ADD}。</li>
+ *     <li><b>圆弹 {@link ShapeCategory#ROUND_ARC}（可弹反/可被剑气与上层卡牌消除）</b>：
+ *         灰螨低抛酸液、锈犬高抛重炮、潮喉三连巨石等，统一配随剩余时间向内收缩的地面落点红圈预警；</li>
+ *     <li><b>尖弹 {@link ShapeCategory#SHARP_LINE}（不可弹反，只能跳/极闪）</b>：
+ *         闪蛾专属高速菱形光针，发射前先画 {@code 0.55s} 细红预瞄锁定线再射出；</li>
+ *     <li><b>贴地波 {@link ShapeCategory#GROUND_WAVE}（逼跳/极闪）</b>：
+ *         潮喉与 1-3 沙潮专属锯齿岩刺贴地波。</li>
  * </ul>
- * </p>
+ *
+ * <p>每消除或反弹 1 颗敌方圆弹，触发 {@link HitCallbacks#onProjectileNeutralized(double, double, boolean)}
+ * （由 {@link CombatArenaSystem} 发放 {@code +3} 蓝尘并生成磁吸飞球）。</p>
+ *
+ * <p>渲染全量使用 {@link BlendMode#SRC_OVER} 与预缓存常量，零 {@code setEffect}、零 {@code BlendMode.ADD}、
+ * 零 {@code Math.random()} / {@code System.nanoTime()}。</p>
  */
 public final class ProjectileManager {
 
     public static final double GROUND_WAVE_Y = 498.0;
-    private static final double GRAVITY_ACID = 520.0;
+    public static final double PARRY_SHIELD_RADIUS = 115.0;
+    public static final double DEFAULT_MOTH_AIM_SECONDS = 0.55;
+    public static final double LINE_NEEDLE_SPEED = 460.0;
+    private static final double DEFAULT_ARC_GRAVITY = 520.0;
     private static final double MIN_X = -60.0;
     private static final double MAX_X = 1340.0;
     private static final double MIN_Y = -60.0;
@@ -39,24 +49,46 @@ public final class ProjectileManager {
     private static final double BEACON_HIT_X = BeaconManager.BEACON_X + 26.0;
     private static final int MAX_CHAIN_EXPLOSIONS_PER_SHOT = 1;
 
+    /** 弹幕形状与反制二元分类。 */
+    public enum ShapeCategory {
+        /** 圆弹：可被阿锈弹反 / 电弧剑气切碎 / 气浪反弹 / 声波与大招消除。 */
+        ROUND_ARC,
+        /** 尖弹：不可弹反或切碎，只能跳跃或冲刺极闪。 */
+        SHARP_LINE,
+        /** 贴地锯齿波：逼跳或冲刺极闪。 */
+        GROUND_WAVE,
+        /** 友方弹幕。 */
+        FRIENDLY
+    }
+
     public enum Kind {
-        ENEMY_NEEDLE(true),
-        ENEMY_ACID(true),
-        ENEMY_SCORCH(true),
-        ENEMY_RING_ORB(true),
-        BOSS_ASH_FAN(true),
-        BOSS_GROUND_WAVE(true),
-        PLAYER_ARC_WAVE(false),
-        REFLECTED_ORB(false);
+        ENEMY_NEEDLE(true, ShapeCategory.SHARP_LINE),
+        ENEMY_ACID(true, ShapeCategory.ROUND_ARC),
+        ENEMY_SCORCH(true, ShapeCategory.ROUND_ARC),
+        ENEMY_RING_ORB(true, ShapeCategory.ROUND_ARC),
+        BOSS_ASH_FAN(true, ShapeCategory.ROUND_ARC),
+        BOSS_GROUND_WAVE(true, ShapeCategory.GROUND_WAVE),
+        PLAYER_ARC_WAVE(false, ShapeCategory.FRIENDLY),
+        REFLECTED_ORB(false, ShapeCategory.FRIENDLY);
 
         public final boolean hostile;
+        public final ShapeCategory category;
 
-        Kind(boolean hostile) {
+        Kind(boolean hostile, ShapeCategory category) {
             this.hostile = hostile;
+            this.category = category;
+        }
+
+        public boolean isParryable() {
+            return hostile && category == ShapeCategory.ROUND_ARC;
         }
     }
 
-    /** 弹幕命中阿锈时的结果回调接口（由 {@link CombatArenaSystem} 接线）。 */
+    /** 供指挥官 AI 确定性读取的敌方弹幕威胁只读快照。 */
+    public record ThreatSnapshot(double x, double y, boolean parryable, boolean groundWave) {
+    }
+
+    /** 弹幕命中阿锈或被消弹/弹反时的结果回调接口。 */
     public interface HitCallbacks {
         void onParryReflected(double x, double y);
 
@@ -65,6 +97,10 @@ public final class ProjectileManager {
         boolean onPlayerHit(int damage, double sourceX);
 
         void onMeteorDetonated(double x, double y, double radius, int damage);
+
+        /** 每消除或反弹 1 颗敌方弹幕时触发（用于爆 +3 蓝尘与碎晶飞球）。 */
+        default void onProjectileNeutralized(double x, double y, boolean reflected) {
+        }
     }
 
     public static final class Projectile {
@@ -81,6 +117,12 @@ public final class ProjectileManager {
         double age;
         double life = 4.0;
         boolean triggeredChain;
+        double arcGravity;
+        boolean hasLandingWarning;
+        double landX;
+        double landY;
+        double totalFlightSec;
+        double warningRadius = 28.0;
 
         void reset() {
             kind = Kind.ENEMY_NEEDLE;
@@ -96,10 +138,24 @@ public final class ProjectileManager {
             age = 0.0;
             life = 4.0;
             triggeredChain = false;
+            arcGravity = 0.0;
+            hasLandingWarning = false;
+            landX = 0.0;
+            landY = 0.0;
+            totalFlightSec = 0.0;
+            warningRadius = 28.0;
         }
 
         public Kind getKind() {
             return kind;
+        }
+
+        public ShapeCategory getCategory() {
+            return kind.category;
+        }
+
+        public boolean isParryable() {
+            return kind.isParryable();
         }
 
         public double getX() {
@@ -112,6 +168,31 @@ public final class ProjectileManager {
 
         public boolean isHostile() {
             return kind.hostile;
+        }
+
+        public boolean hasLandingWarning() {
+            return hasLandingWarning;
+        }
+    }
+
+    /** 闪蛾 0.55s 细红预瞄锁定线（对象池复用）。 */
+    public static final class AimTelegraph {
+        double startX;
+        double startY;
+        double targetX;
+        double targetY;
+        int damage = 9;
+        double elapsed;
+        double duration = DEFAULT_MOTH_AIM_SECONDS;
+
+        void reset() {
+            startX = 0.0;
+            startY = 0.0;
+            targetX = 0.0;
+            targetY = 0.0;
+            damage = 9;
+            elapsed = 0.0;
+            duration = DEFAULT_MOTH_AIM_SECONDS;
         }
     }
 
@@ -133,18 +214,21 @@ public final class ProjectileManager {
         }
     }
 
-    // 预缓存颜色常量（零每帧堆分配）
-    private static final Color COLOR_NEEDLE = Color.web("#66F2FF");
-    private static final Color COLOR_ACID = Color.web("#84CC16");
-    private static final Color COLOR_SCORCH = Color.web("#FB923C");
-    private static final Color COLOR_RING = Color.web("#C084FC");
-    private static final Color COLOR_ASH_FAN = Color.web("#FF6B6B");
-    private static final Color COLOR_GROUND_WAVE = Color.web("#FF4D6D");
+    // ===== 全局冻结色彩语义：敌方警示红 #E5324B 绝不用于己方特效 =====
+    public static final Color COLOR_HOSTILE_RED = Color.web("#E5324B");
+    private static final Color COLOR_HOSTILE_FILL = Color.rgb(229, 50, 75, 0.20);
+    private static final Color COLOR_HOSTILE_GLOW = Color.rgb(229, 50, 75, 0.36);
+    private static final Color COLOR_HOSTILE_LINE_CORE = Color.rgb(255, 224, 228, 0.96);
+    private static final Color COLOR_WAVE_SPIKE_DARK = Color.rgb(168, 22, 46, 0.95);
     private static final Color COLOR_ARC_WAVE = Color.web("#5EEAD4");
     private static final Color COLOR_REFLECTED = Color.web("#FFD166");
     private static final Color COLOR_CORE_WHITE = Color.rgb(255, 255, 255, 0.94);
-    private static final Color COLOR_METEOR_FILL = Color.rgb(239, 68, 68, 0.22);
-    private static final Color COLOR_METEOR_STROKE = Color.rgb(255, 107, 107, 0.90);
+
+    // 复用顶点数组（零每帧堆分配）
+    private final double[] diamondX = new double[4];
+    private final double[] diamondY = new double[4];
+    private final double[] spikeX = new double[3];
+    private final double[] spikeY = new double[3];
 
     private final EventBus eventBus;
     private final ObjectPool<Projectile> projectilePool = new ObjectPool<>(
@@ -153,12 +237,17 @@ public final class ProjectileManager {
     private final ObjectPool<MeteorStrike> meteorPool = new ObjectPool<>(
             MeteorStrike::new, MeteorStrike::reset, 8, 32
     );
+    private final ObjectPool<AimTelegraph> aimPool = new ObjectPool<>(
+            AimTelegraph::new, AimTelegraph::reset, 8, 32
+    );
     private final List<Projectile> activeProjectiles = new ArrayList<>(64);
     private final List<MeteorStrike> activeMeteors = new ArrayList<>(8);
+    private final List<AimTelegraph> activeAims = new ArrayList<>(8);
 
     private int totalParryReflected;
     private int totalPerfectDodges;
     private int totalChainExplosions;
+    private int totalNeutralized;
 
     public ProjectileManager(EventBus eventBus) {
         this.eventBus = Objects.requireNonNull(eventBus, "eventBus must not be null");
@@ -180,11 +269,72 @@ public final class ProjectileManager {
         p.remainingHits = Math.max(1, maxHits);
         p.element = element;
         p.life = Math.max(0.2, lifeSec);
+        p.arcGravity = (p.kind == Kind.ENEMY_ACID) ? DEFAULT_ARC_GRAVITY : 0.0;
         activeProjectiles.add(p);
         return p;
     }
 
-    /** 闪蛾三连斜射孢子针。 */
+    /** 精确抛物线弹生成（落点与飞行时长确定，带收缩地面红圈预警）。 */
+    public Projectile spawnArcProjectile(Kind kind,
+                                         double startX, double startY,
+                                         double landX, double landY,
+                                         double flightSec, double gravity,
+                                         double radius, double warningRadius,
+                                         int damage, Element element) {
+        double clampedLandX = Math.max(195.0, Math.min(1210.0, landX));
+        double t = Math.max(0.55, flightSec);
+        double g = Math.max(180.0, gravity);
+        double vx = (clampedLandX - startX) / t;
+        double vy = (landY - startY - 0.5 * g * t * t) / t;
+
+        Projectile p = spawn(kind, startX, startY, vx, vy, radius, damage, 1, element, t + 0.35);
+        p.arcGravity = g;
+        p.hasLandingWarning = true;
+        p.landX = clampedLandX;
+        p.landY = landY;
+        p.totalFlightSec = t;
+        p.warningRadius = Math.max(20.0, warningRadius);
+        return p;
+    }
+
+    /** 灰螨低抛酸液弹（圆弹，带收缩红圈预警）。 */
+    public void spawnArcAcid(double x, double y, double targetX, double groundY, int damage, double extraFlightSec) {
+        double flight = 1.05 + Math.max(0.0, extraFlightSec);
+        spawnArcProjectile(Kind.ENEMY_ACID, x, y - 8.0, targetX, groundY, flight, 560.0,
+                8.5, 28.0, damage, Element.SPORE_SLOW);
+    }
+
+    /** 锈犬高抛重炮（圆弹，带收缩红圈预警）。 */
+    public void spawnArcShell(double x, double y, double targetX, double groundY, int damage, double extraFlightSec) {
+        double flight = 1.35 + Math.max(0.0, extraFlightSec);
+        spawnArcProjectile(Kind.ENEMY_SCORCH, x - 14.0, y - 16.0, targetX, groundY, flight, 760.0,
+                11.0, 38.0, damage, Element.PURIFY_HEAT);
+    }
+
+    /** 潮喉三连抛物线巨石（圆弹，带收缩红圈预警）。 */
+    public void spawnBossBoulderVolley(double x, double y, double targetX, double groundY, int damage, double extraFlightSec) {
+        double[] offsets = {-110.0, 0.0, 110.0};
+        for (int i = 0; i < offsets.length; i++) {
+            double flight = 1.30 + i * 0.22 + Math.max(0.0, extraFlightSec);
+            spawnArcProjectile(Kind.BOSS_ASH_FAN, x - 24.0, y - 22.0,
+                    targetX + offsets[i], groundY, flight, 690.0,
+                    11.5, 42.0, damage, Element.PURIFY_HEAT);
+        }
+    }
+
+    /** 闪蛾 0.55s 细红预瞄锁定线（计时结束自动高速发射不可弹反的菱形光针）。 */
+    public void spawnLineAimTelegraph(double x, double y, double targetX, double targetY, int damage, double aimSeconds) {
+        AimTelegraph aim = aimPool.acquire();
+        aim.startX = x;
+        aim.startY = y;
+        aim.targetX = targetX;
+        aim.targetY = targetY;
+        aim.damage = Math.max(1, damage);
+        aim.duration = Math.max(0.25, aimSeconds);
+        activeAims.add(aim);
+    }
+
+    /** 兼容旧版：闪蛾三连斜射孢子针。 */
     public void spawnMothTripleNeedle(double x, double y, double targetX, double targetY, int damage) {
         double baseAngle = Math.atan2(targetY - y, targetX - x);
         double speed = 265.0;
@@ -210,7 +360,7 @@ public final class ProjectileManager {
         spawn(Kind.ENEMY_SCORCH, x - 48.0, y - 16.0, -390.0, 0.0, 8.5, damage, 1, Element.PURIFY_HEAT, 3.6);
     }
 
-    /** 1-3 精英浮蛾王：6 向环形孢子弹幕。 */
+    /** 1-3 精英浮蛾王：6 向环形孢子弹幕（圆弹，可弹反/可消弹）。 */
     public void spawnRingBarrage(double x, double y, int count, int damage) {
         int n = Math.max(4, count);
         double speed = 195.0;
@@ -221,7 +371,7 @@ public final class ProjectileManager {
         }
     }
 
-    /** 潮喉扇形灰烬弹幕（5 发或 7 发）。 */
+    /** 潮喉扇形灰烬弹幕（5 发或 7 发圆弹）。 */
     public void spawnBossAshFan(double x, double y, double targetX, double targetY, int count, int damage) {
         int n = Math.max(3, count);
         double baseAngle = Math.atan2(targetY - y, targetX - x);
@@ -235,13 +385,13 @@ public final class ProjectileManager {
         }
     }
 
-    /** 潮喉贴地冲击波（必须跳跃或极闪躲避）。 */
+    /** 潮喉贴地锯齿冲击波（不可弹反，必须跳跃或极闪躲避）。 */
     public void spawnBossGroundWave(double x, double speed, int damage) {
         spawn(Kind.BOSS_GROUND_WAVE, x, GROUND_WAVE_Y, -Math.abs(speed), 0.0,
                 16.0, damage, 1, Element.GALE_KNOCKBACK, 4.2);
     }
 
-    /** 阿锈主动技能【电弧剑气】或音波附魔斩（穿透最多 3 个敌人）。 */
+    /** 阿锈主动技能【电弧剑气】或音波附魔斩（穿透最多 3 个敌人，沿途斩碎普通圆弹）。 */
     public void spawnPlayerArcWave(double x, double y, double dirX, double dirY, int damage, Element element) {
         double len = Math.hypot(dirX, dirY);
         double nx = len < 1e-4 ? 1.0 : (dirX / len);
@@ -263,6 +413,82 @@ public final class ProjectileManager {
         activeMeteors.add(m);
     }
 
+    /** 07 气浪牌：反弹指定半径内的所有敌方圆弹，每颗触发消弹蓝尘回调。 */
+    public int reflectRoundInRadius(double cx, double cy, double radius,
+                                    List<EnemyEntity> sortedAliveEnemies, HitCallbacks callbacks) {
+        int count = 0;
+        double r2 = radius * radius;
+        for (int i = 0; i < activeProjectiles.size(); i++) {
+            Projectile p = activeProjectiles.get(i);
+            if (!p.isParryable()) {
+                continue;
+            }
+            double dx = p.x - cx;
+            double dy = p.y - cy;
+            if (dx * dx + dy * dy <= r2) {
+                double ox = p.x;
+                double oy = p.y;
+                reflectProjectile(p, sortedAliveEnemies);
+                totalParryReflected++;
+                totalNeutralized++;
+                count++;
+                if (callbacks != null) {
+                    callbacks.onParryReflected(ox, oy);
+                    callbacks.onProjectileNeutralized(ox, oy, true);
+                }
+            }
+        }
+        return count;
+    }
+
+    /** 07 声波牌 / [T] 声波打断：震碎消除指定半径内的所有敌方圆弹，每颗触发消弹蓝尘回调。 */
+    public int clearRoundInRadius(double cx, double cy, double radius, HitCallbacks callbacks) {
+        int count = 0;
+        double r2 = radius * radius;
+        for (int i = activeProjectiles.size() - 1; i >= 0; i--) {
+            Projectile p = activeProjectiles.get(i);
+            if (!p.isParryable()) {
+                continue;
+            }
+            double dx = p.x - cx;
+            double dy = p.y - cy;
+            if (dx * dx + dy * dy <= r2) {
+                double ox = p.x;
+                double oy = p.y;
+                swapRemoveProjectile(i);
+                totalNeutralized++;
+                count++;
+                if (callbacks != null) {
+                    callbacks.onProjectileNeutralized(ox, oy, false);
+                }
+            }
+        }
+        return count;
+    }
+
+    /** 共鸣大招 [R]：全屏清除全部敌方弹幕（含尖弹、贴地波）与预瞄锁定线。 */
+    public int clearAllHostile(HitCallbacks callbacks) {
+        int count = 0;
+        for (int i = activeProjectiles.size() - 1; i >= 0; i--) {
+            Projectile p = activeProjectiles.get(i);
+            if (!p.kind.hostile) {
+                continue;
+            }
+            double ox = p.x;
+            double oy = p.y;
+            swapRemoveProjectile(i);
+            totalNeutralized++;
+            count++;
+            if (callbacks != null) {
+                callbacks.onProjectileNeutralized(ox, oy, false);
+            }
+        }
+        for (int i = activeAims.size() - 1; i >= 0; i--) {
+            swapRemoveAim(i);
+        }
+        return count;
+    }
+
     public void update(double dt,
                        LowerPlayerController player,
                        List<EnemyEntity> sortedAliveEnemies,
@@ -273,7 +499,25 @@ public final class ProjectileManager {
             return;
         }
 
-        // 1. 更新落石红圈预警
+        // 1. 闪蛾细红预瞄锁定线倒计时 -> 自动发射高速尖弹
+        for (int i = activeAims.size() - 1; i >= 0; i--) {
+            AimTelegraph aim = activeAims.get(i);
+            aim.elapsed += dt;
+            if (aim.elapsed >= aim.duration) {
+                double sx = aim.startX;
+                double sy = aim.startY;
+                double dx = aim.targetX - sx;
+                double dy = aim.targetY - sy;
+                int dmg = aim.damage;
+                swapRemoveAim(i);
+                double len = Math.max(1.0, Math.hypot(dx, dy));
+                spawn(Kind.ENEMY_NEEDLE, sx, sy,
+                        (dx / len) * LINE_NEEDLE_SPEED, (dy / len) * LINE_NEEDLE_SPEED,
+                        6.5, dmg, 1, Element.SPORE_SLOW, 4.0);
+            }
+        }
+
+        // 2. 更新落石红圈预警
         for (int i = activeMeteors.size() - 1; i >= 0; i--) {
             MeteorStrike m = activeMeteors.get(i);
             m.elapsed += dt;
@@ -289,7 +533,33 @@ public final class ProjectileManager {
             }
         }
 
-        // 2. 更新所有活跃弹幕
+        // 3. 阿锈 115px 铁壁弹反护盾自动反弹范围内圆弹（尖弹/贴地波不可弹反）
+        if (player != null && player.isActive() && !player.isDowned() && player.isParrying()) {
+            double px = player.getX();
+            double py = player.getY() - 12.0;
+            for (int i = 0; i < activeProjectiles.size(); i++) {
+                Projectile p = activeProjectiles.get(i);
+                if (!p.isParryable()) {
+                    continue;
+                }
+                double dx = p.x - px;
+                double dy = p.y - py;
+                double r = PARRY_SHIELD_RADIUS + p.radius;
+                if (dx * dx + dy * dy <= r * r) {
+                    double ox = p.x;
+                    double oy = p.y;
+                    reflectProjectile(p, sortedAliveEnemies);
+                    totalParryReflected++;
+                    totalNeutralized++;
+                    if (callbacks != null) {
+                        callbacks.onParryReflected(ox, oy);
+                        callbacks.onProjectileNeutralized(ox, oy, true);
+                    }
+                }
+            }
+        }
+
+        // 4. 更新所有活跃弹幕
         for (int i = activeProjectiles.size() - 1; i >= 0; i--) {
             Projectile p = activeProjectiles.get(i);
             p.age += dt;
@@ -297,8 +567,8 @@ public final class ProjectileManager {
                 swapRemoveProjectile(i);
                 continue;
             }
-            if (p.kind == Kind.ENEMY_ACID) {
-                p.vy += GRAVITY_ACID * dt;
+            if (p.arcGravity > 0.0) {
+                p.vy += p.arcGravity * dt;
             }
             p.x += p.vx * dt;
             p.y += p.vy * dt;
@@ -313,7 +583,7 @@ public final class ProjectileManager {
                     swapRemoveProjectile(i);
                 }
             } else {
-                if (handleFriendlyCollision(p, sortedAliveEnemies)) {
+                if (handleFriendlyCollision(p, sortedAliveEnemies, callbacks)) {
                     swapRemoveProjectile(i);
                 }
             }
@@ -326,16 +596,20 @@ public final class ProjectileManager {
                                            BeaconManager beaconManager,
                                            WorldView world,
                                            HitCallbacks callbacks) {
-        // A. 检测与下层阿锈交互（弹反反转 > 冲刺极闪 > 正常受伤）
+        // A. 检测与下层阿锈交互（圆弹可弹反 > 冲刺极闪 > 正常受伤；尖弹/贴地波不可弹反）
         if (player != null && player.isActive() && !player.isDowned()) {
             double dx = Math.abs(p.x - player.getX());
             double dy = Math.abs(p.y - (player.getY() - 10.0));
             if (dx <= PLAYER_HIT_HALF_W + p.radius && dy <= PLAYER_HIT_HALF_H + p.radius) {
-                if (player.isParrying()) {
+                if (player.isParrying() && p.isParryable()) {
+                    double ox = p.x;
+                    double oy = p.y;
                     reflectProjectile(p, sortedAliveEnemies);
                     totalParryReflected++;
+                    totalNeutralized++;
                     if (callbacks != null) {
-                        callbacks.onParryReflected(p.x, p.y);
+                        callbacks.onParryReflected(ox, oy);
+                        callbacks.onProjectileNeutralized(ox, oy, true);
                     }
                     return false;
                 }
@@ -355,8 +629,11 @@ public final class ProjectileManager {
             }
         }
 
-        // B. 检测抵达前哨信标（芯片伤害）
+        // B. 检测抵达前哨信标（优先消耗 1 层 10s 自动恢复的被动防流弹护盾）
         if (p.x <= BEACON_HIT_X && beaconManager != null) {
+            if (beaconManager.tryAbsorbProjectile()) {
+                return true;
+            }
             int chip = Math.max(2, p.damage / 3);
             beaconManager.applyDamage(chip, world);
             return true;
@@ -371,6 +648,8 @@ public final class ProjectileManager {
         p.age = 0.0;
         p.life = 3.0;
         p.element = Element.PURIFY_HEAT;
+        p.arcGravity = 0.0;
+        p.hasLandingWarning = false;
 
         double speed = Math.max(540.0, Math.hypot(p.vx, p.vy) * 1.8);
         EnemyEntity target = findNearestEnemy(p.x, p.y, sortedAliveEnemies);
@@ -386,7 +665,31 @@ public final class ProjectileManager {
         }
     }
 
-    private boolean handleFriendlyCollision(Projectile p, List<EnemyEntity> sortedAliveEnemies) {
+    private boolean handleFriendlyCollision(Projectile p,
+                                            List<EnemyEntity> sortedAliveEnemies,
+                                            HitCallbacks callbacks) {
+        // 阿锈电弧剑气沿途斩碎敌方圆弹（每颗触发消弹 +3 蓝尘）
+        if (p.kind == Kind.PLAYER_ARC_WAVE) {
+            for (int j = activeProjectiles.size() - 1; j >= 0; j--) {
+                Projectile other = activeProjectiles.get(j);
+                if (!other.isParryable()) {
+                    continue;
+                }
+                double dx = p.x - other.x;
+                double dy = p.y - other.y;
+                double hitR = p.radius + other.radius + 10.0;
+                if (dx * dx + dy * dy <= hitR * hitR) {
+                    double ox = other.x;
+                    double oy = other.y;
+                    swapRemoveProjectile(j);
+                    totalNeutralized++;
+                    if (callbacks != null) {
+                        callbacks.onProjectileNeutralized(ox, oy, false);
+                    }
+                }
+            }
+        }
+
         if (sortedAliveEnemies == null || sortedAliveEnemies.isEmpty()) {
             return false;
         }
@@ -438,7 +741,8 @@ public final class ProjectileManager {
             double dx = e.getX() - x;
             double dy = e.getY() - y;
             double d2 = dx * dx + dy * dy;
-            if (d2 < bestD2) {
+            if (d2 < bestD2 - 1e-6
+                    || (Math.abs(d2 - bestD2) <= 1e-6 && (best == null || e.getId() < best.getId()))) {
                 bestD2 = d2;
                 best = e;
             }
@@ -446,20 +750,47 @@ public final class ProjectileManager {
         return best;
     }
 
+    public List<ThreatSnapshot> snapshotHostileThreats() {
+        if (activeProjectiles.isEmpty()) {
+            return List.of();
+        }
+        List<ThreatSnapshot> out = new ArrayList<>(activeProjectiles.size());
+        for (int i = 0; i < activeProjectiles.size(); i++) {
+            Projectile p = activeProjectiles.get(i);
+            if (p.kind.hostile) {
+                out.add(new ThreatSnapshot(p.x, p.y, p.isParryable(), p.kind == Kind.BOSS_GROUND_WAVE));
+            }
+        }
+        return out.isEmpty() ? List.of() : List.copyOf(out);
+    }
+
     public void render(GraphicsContext g) {
-        if (g == null || (activeProjectiles.isEmpty() && activeMeteors.isEmpty())) {
+        if (g == null || (activeProjectiles.isEmpty() && activeMeteors.isEmpty() && activeAims.isEmpty())) {
             return;
         }
         g.save();
         g.setGlobalBlendMode(BlendMode.SRC_OVER);
 
-        // 1. 落石预警红圈
+        // 1. 闪蛾 0.55s 细红预瞄锁定线
+        for (int i = 0; i < activeAims.size(); i++) {
+            AimTelegraph aim = activeAims.get(i);
+            double progress = Math.max(0.0, Math.min(1.0, aim.elapsed / aim.duration));
+            g.setStroke(COLOR_HOSTILE_RED);
+            g.setLineWidth(1.2 + progress * 1.4);
+            g.setGlobalAlpha(0.42 + 0.54 * progress);
+            g.strokeLine(aim.startX, aim.startY, aim.targetX, aim.targetY);
+            double markR = 6.0 + (1.0 - progress) * 8.0;
+            g.strokeOval(aim.targetX - markR, aim.targetY - markR, markR * 2.0, markR * 2.0);
+        }
+        g.setGlobalAlpha(1.0);
+
+        // 2. 落石预警红圈（#E5324B）
         for (int i = 0; i < activeMeteors.size(); i++) {
             MeteorStrike m = activeMeteors.get(i);
             double progress = Math.max(0.0, Math.min(1.0, m.elapsed / m.duration));
-            g.setFill(COLOR_METEOR_FILL);
+            g.setFill(COLOR_HOSTILE_FILL);
             g.fillOval(m.x - m.radius, m.y - m.radius * 0.42, m.radius * 2.0, m.radius * 0.84);
-            g.setStroke(COLOR_METEOR_STROKE);
+            g.setStroke(COLOR_HOSTILE_RED);
             g.setLineWidth(2.2);
             g.strokeOval(m.x - m.radius, m.y - m.radius * 0.42, m.radius * 2.0, m.radius * 0.84);
             double inner = m.radius * (1.0 - progress);
@@ -467,20 +798,34 @@ public final class ProjectileManager {
             g.strokeOval(m.x - inner, m.y - inner * 0.42, inner * 2.0, inner * 0.84);
         }
 
-        // 2. 所有弹幕实体
+        // 3. 抛物线圆弹的地面收缩落点红圈预警
         for (int i = 0; i < activeProjectiles.size(); i++) {
             Projectile p = activeProjectiles.get(i);
-            Color c = colorForKind(p.kind);
+            if (!p.hasLandingWarning || p.totalFlightSec <= 0.0) {
+                continue;
+            }
+            double progress = Math.max(0.0, Math.min(1.0, p.age / p.totalFlightSec));
+            double wr = p.warningRadius;
+            g.setFill(COLOR_HOSTILE_FILL);
+            g.fillOval(p.landX - wr, p.landY - wr * 0.36, wr * 2.0, wr * 0.72);
+            g.setStroke(COLOR_HOSTILE_RED);
+            g.setLineWidth(1.8);
+            g.strokeOval(p.landX - wr, p.landY - wr * 0.36, wr * 2.0, wr * 0.72);
+            double shrink = wr * (1.0 - progress);
+            g.setLineWidth(1.5);
+            g.strokeOval(p.landX - shrink, p.landY - shrink * 0.36, shrink * 2.0, shrink * 0.72);
+        }
+
+        // 4. 所有弹幕实体（圆弹 / 尖菱光针 / 贴地锯齿岩刺波 / 友方剑气与金反弹弹）
+        for (int i = 0; i < activeProjectiles.size(); i++) {
+            Projectile p = activeProjectiles.get(i);
             if (p.kind == Kind.BOSS_GROUND_WAVE) {
-                double w = p.radius * 2.2;
-                double h = 34.0;
-                g.setFill(c);
-                g.fillRoundRect(p.x - w * 0.5, p.y - h, w, h, 8.0, 8.0);
-                g.setFill(COLOR_CORE_WHITE);
-                g.fillRoundRect(p.x - w * 0.28, p.y - h * 0.78, w * 0.56, h * 0.56, 5.0, 5.0);
+                renderSawtoothGroundWave(g, p);
+            } else if (p.kind == Kind.ENEMY_NEEDLE) {
+                renderSharpNeedle(g, p);
             } else if (p.kind == Kind.PLAYER_ARC_WAVE) {
                 double dir = p.vx >= 0.0 ? 1.0 : -1.0;
-                g.setStroke(c);
+                g.setStroke(COLOR_ARC_WAVE);
                 g.setLineWidth(7.0);
                 g.strokeLine(p.x - dir * 18.0, p.y - 16.0, p.x + dir * 10.0, p.y);
                 g.strokeLine(p.x + dir * 10.0, p.y, p.x - dir * 18.0, p.y + 16.0);
@@ -488,31 +833,75 @@ public final class ProjectileManager {
                 g.setLineWidth(2.6);
                 g.strokeLine(p.x - dir * 12.0, p.y - 11.0, p.x + dir * 10.0, p.y);
                 g.strokeLine(p.x + dir * 10.0, p.y, p.x - dir * 12.0, p.y + 11.0);
-            } else {
+            } else if (p.kind == Kind.REFLECTED_ORB) {
                 double r = p.radius;
                 g.setGlobalAlpha(0.38);
-                g.setFill(c);
-                g.fillOval(p.x - r * 1.65, p.y - r * 1.65, r * 3.3, r * 3.3);
+                g.setFill(COLOR_REFLECTED);
+                g.fillOval(p.x - r * 1.7, p.y - r * 1.7, r * 3.4, r * 3.4);
                 g.setGlobalAlpha(1.0);
                 g.fillOval(p.x - r, p.y - r, r * 2.0, r * 2.0);
                 g.setFill(COLOR_CORE_WHITE);
                 g.fillOval(p.x - r * 0.45, p.y - r * 0.45, r * 0.9, r * 0.9);
+            } else {
+                // 统一敌方警示红 #E5324B 圆弹（清晰区别于尖弹与友方）
+                double r = p.radius;
+                g.setFill(COLOR_HOSTILE_GLOW);
+                g.fillOval(p.x - r * 1.65, p.y - r * 1.65, r * 3.3, r * 3.3);
+                g.setFill(COLOR_HOSTILE_RED);
+                g.fillOval(p.x - r, p.y - r, r * 2.0, r * 2.0);
+                g.setStroke(COLOR_CORE_WHITE);
+                g.setLineWidth(1.4);
+                g.strokeOval(p.x - r, p.y - r, r * 2.0, r * 2.0);
+                g.setFill(COLOR_HOSTILE_LINE_CORE);
+                g.fillOval(p.x - r * 0.42, p.y - r * 0.42, r * 0.84, r * 0.84);
             }
         }
         g.restore();
     }
 
-    private static Color colorForKind(Kind kind) {
-        return switch (kind) {
-            case ENEMY_NEEDLE -> COLOR_NEEDLE;
-            case ENEMY_ACID -> COLOR_ACID;
-            case ENEMY_SCORCH -> COLOR_SCORCH;
-            case ENEMY_RING_ORB -> COLOR_RING;
-            case BOSS_ASH_FAN -> COLOR_ASH_FAN;
-            case BOSS_GROUND_WAVE -> COLOR_GROUND_WAVE;
-            case PLAYER_ARC_WAVE -> COLOR_ARC_WAVE;
-            case REFLECTED_ORB -> COLOR_REFLECTED;
-        };
+    private void renderSharpNeedle(GraphicsContext g, Projectile p) {
+        double len = Math.max(1.0, Math.hypot(p.vx, p.vy));
+        double nx = p.vx / len;
+        double ny = p.vy / len;
+        double px = -ny;
+        double py = nx;
+        double tip = 14.0;
+        double tail = 12.0;
+        double halfW = 4.2;
+
+        diamondX[0] = p.x + nx * tip;
+        diamondY[0] = p.y + ny * tip;
+        diamondX[1] = p.x + px * halfW;
+        diamondY[1] = p.y + py * halfW;
+        diamondX[2] = p.x - nx * tail;
+        diamondY[2] = p.y - ny * tail;
+        diamondX[3] = p.x - px * halfW;
+        diamondY[3] = p.y - py * halfW;
+
+        g.setFill(COLOR_HOSTILE_RED);
+        g.fillPolygon(diamondX, diamondY, 4);
+        g.setStroke(COLOR_HOSTILE_LINE_CORE);
+        g.setLineWidth(1.4);
+        g.strokePolygon(diamondX, diamondY, 4);
+    }
+
+    private void renderSawtoothGroundWave(GraphicsContext g, Projectile p) {
+        double baseY = p.y + 18.0;
+        for (int k = -1; k <= 1; k++) {
+            double cx = p.x + k * 14.0;
+            double h = (k == 0) ? 42.0 : 28.0;
+            spikeX[0] = cx - 10.0;
+            spikeY[0] = baseY;
+            spikeX[1] = cx - 2.0;
+            spikeY[1] = baseY - h;
+            spikeX[2] = cx + 10.0;
+            spikeY[2] = baseY;
+            g.setFill(k == 0 ? COLOR_HOSTILE_RED : COLOR_WAVE_SPIKE_DARK);
+            g.fillPolygon(spikeX, spikeY, 3);
+            g.setStroke(COLOR_HOSTILE_LINE_CORE);
+            g.setLineWidth(1.3);
+            g.strokePolygon(spikeX, spikeY, 3);
+        }
     }
 
     private void swapRemoveProjectile(int index) {
@@ -535,12 +924,25 @@ public final class ProjectileManager {
         meteorPool.release(removed);
     }
 
+    private void swapRemoveAim(int index) {
+        int last = activeAims.size() - 1;
+        AimTelegraph removed = activeAims.get(index);
+        if (index != last) {
+            activeAims.set(index, activeAims.get(last));
+        }
+        activeAims.remove(last);
+        aimPool.release(removed);
+    }
+
     public void clear() {
         for (int i = activeProjectiles.size() - 1; i >= 0; i--) {
             projectilePool.release(activeProjectiles.remove(i));
         }
         for (int i = activeMeteors.size() - 1; i >= 0; i--) {
             meteorPool.release(activeMeteors.remove(i));
+        }
+        for (int i = activeAims.size() - 1; i >= 0; i--) {
+            aimPool.release(activeAims.remove(i));
         }
     }
 
@@ -550,6 +952,10 @@ public final class ProjectileManager {
 
     public int getActiveMeteorCount() {
         return activeMeteors.size();
+    }
+
+    public int getActiveAimCount() {
+        return activeAims.size();
     }
 
     public List<Projectile> getActiveProjectilesSnapshot() {
@@ -570,5 +976,9 @@ public final class ProjectileManager {
 
     public int getTotalChainExplosions() {
         return totalChainExplosions;
+    }
+
+    public int getTotalNeutralized() {
+        return totalNeutralized;
     }
 }

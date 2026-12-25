@@ -1,0 +1,287 @@
+package com.nwpu.dome.combat;
+
+import com.nwpu.dome.api.ConfigRepository;
+import com.nwpu.dome.api.PlayerView;
+import javafx.scene.canvas.GraphicsContext;
+import javafx.scene.effect.BlendMode;
+import javafx.scene.paint.Color;
+import javafx.scene.text.Font;
+import javafx.scene.text.FontWeight;
+import javafx.scene.text.TextAlignment;
+
+/**
+ * 三关环境差异化数据驱动组件（M3）。
+ *
+ * <p>所有关键倍率均从 {@link ConfigRepository} 读取，支持 M4 后台热更新后下一局立刻生效：</p>
+ * <ul>
+ *     <li>1-1 灰井出口：中段固定上升气流区（降低重力，方便起跳空中劈砍闪蛾）；</li>
+ *     <li>1-2 玻璃化公路：中后段玻璃化滑面区（冲刺滑行更远，地面绘制角色低透明倒影）；</li>
+ *     <li>1-3 潮喉沙渊：周期贴地沙潮波（提前 1.2s 预警，灰纹 &gt;= 70 时再提前 0.35s）。</li>
+ * </ul>
+ *
+ * <p>纯确定性计算（零 {@code Math.random()}、零 {@code System.nanoTime()}），渲染仅用 {@link BlendMode#SRC_OVER}。</p>
+ */
+public final class ArenaHazardZone {
+
+    public static final String KEY_L1_UPDRAFT_GRAVITY = "hazard.l1_updraft_gravity_scale";
+    public static final String KEY_L2_GLASS_DASH = "hazard.l2_glass_dash_scale";
+    public static final String KEY_L3_SANDTIDE_INTERVAL = "hazard.l3_sandtide_interval";
+
+    public static final double DEFAULT_UPDRAFT_GRAVITY_SCALE = 0.55;
+    public static final double DEFAULT_GLASS_DASH_SCALE = 1.35;
+    public static final double DEFAULT_SANDTIDE_INTERVAL = 14.0;
+
+    public static final double UPDRAFT_MIN_X = 520.0;
+    public static final double UPDRAFT_MAX_X = 780.0;
+    public static final double GLASS_MIN_X = 600.0;
+    public static final double GLASS_MAX_X = 1060.0;
+    public static final double SANDTIDE_WARNING_SECONDS = 1.2;
+    public static final double ASH_SYMBIOSIS_EARLY_WARN_BONUS = 0.35;
+    private static final int ASH_SYMBIOSIS_THRESHOLD = 70;
+    private static final double GROUND_Y = 510.0;
+
+    // 预缓存颜色与字体（零每帧堆分配）
+    private static final Color UPDRAFT_BG = Color.rgb(122, 186, 198, 0.10);
+    private static final Color UPDRAFT_LINE = Color.rgb(168, 232, 238, 0.42);
+    private static final Color UPDRAFT_VENT = Color.rgb(102, 224, 208, 0.55);
+
+    private static final Color GLASS_SURFACE = Color.rgb(196, 228, 255, 0.22);
+    private static final Color GLASS_STREAK = Color.rgb(232, 246, 255, 0.48);
+    private static final Color GLASS_REFLECT_BODY = Color.rgb(180, 226, 255, 0.22);
+    private static final Color GLASS_REFLECT_VISOR = Color.rgb(126, 249, 255, 0.22);
+
+    private static final Color SAND_WARN_FILL = Color.rgb(229, 50, 75, 0.20);
+    private static final Color SAND_WARN_BORDER = Color.rgb(229, 50, 75, 0.88);
+    private static final Color SAND_WARN_TEXT = Color.web("#FFD166");
+    private static final Color LABEL_MUTED = Color.rgb(208, 232, 240, 0.65);
+
+    private static final Font FONT_LABEL = Font.font("Microsoft YaHei UI", FontWeight.BOLD, 11);
+    private static final Font FONT_WARN = Font.font("Microsoft YaHei UI", FontWeight.BOLD, 13);
+
+    private final int levelId;
+    private final double updraftGravityScale;
+    private final double glassDashScale;
+    private final double sandtideInterval;
+
+    private double elapsedInCycle;
+    private boolean sandtideWarningActive;
+    private double sandtideWarningProgress;
+    private int sandtideTriggeredCount;
+
+    public ArenaHazardZone(int levelId, ConfigRepository config) {
+        this.levelId = levelId;
+        this.updraftGravityScale = parsePositiveDouble(
+                config, KEY_L1_UPDRAFT_GRAVITY, DEFAULT_UPDRAFT_GRAVITY_SCALE, 0.15, 2.0);
+        this.glassDashScale = parsePositiveDouble(
+                config, KEY_L2_GLASS_DASH, DEFAULT_GLASS_DASH_SCALE, 0.5, 3.0);
+        this.sandtideInterval = parsePositiveDouble(
+                config, KEY_L3_SANDTIDE_INTERVAL, DEFAULT_SANDTIDE_INTERVAL, 2.0, 60.0);
+    }
+
+    private static double parsePositiveDouble(ConfigRepository config,
+                                              String key,
+                                              double fallback,
+                                              double min,
+                                              double max) {
+        if (config == null) {
+            return fallback;
+        }
+        String raw = config.getConfigValue(key, Double.toString(fallback));
+        if (raw == null || raw.isBlank()) {
+            return fallback;
+        }
+        try {
+            double value = Double.parseDouble(raw.trim());
+            if (!Double.isFinite(value) || value <= 0.0) {
+                return fallback;
+            }
+            return Math.max(min, Math.min(max, value));
+        } catch (NumberFormatException ignored) {
+            return fallback;
+        }
+    }
+
+    public int getLevelId() {
+        return levelId;
+    }
+
+    public double getUpdraftGravityScale() {
+        return updraftGravityScale;
+    }
+
+    public double getGlassDashScale() {
+        return glassDashScale;
+    }
+
+    public double getSandtideInterval() {
+        return sandtideInterval;
+    }
+
+    public boolean isInUpdraftZone(double x) {
+        return levelId == 1 && x >= UPDRAFT_MIN_X && x <= UPDRAFT_MAX_X;
+    }
+
+    public boolean isInGlassZone(double x) {
+        return levelId == 2 && x >= GLASS_MIN_X && x <= GLASS_MAX_X;
+    }
+
+    /** 返回指定横坐标处的重力缩放系数（1-1 上升气流区内返回配置值，其余为 1.0）。 */
+    public double gravityScaleAt(double x) {
+        return isInUpdraftZone(x) ? updraftGravityScale : 1.0;
+    }
+
+    /** 返回指定横坐标处的冲刺速度缩放系数（1-2 玻璃滑面区内返回配置值，其余为 1.0）。 */
+    public double dashSpeedScaleAt(double x) {
+        return isInGlassZone(x) ? glassDashScale : 1.0;
+    }
+
+    /**
+     * 推进 1-3 沙潮波周期计时；预警结束需发射贴地沙潮波时返回 {@code true}。
+     */
+    public boolean update(double dt, int ashMark) {
+        if (levelId != 3 || !Double.isFinite(dt) || dt <= 0.0) {
+            sandtideWarningActive = false;
+            sandtideWarningProgress = 0.0;
+            return false;
+        }
+        elapsedInCycle += dt;
+        double warnWindow = SANDTIDE_WARNING_SECONDS
+                + (ashMark >= ASH_SYMBIOSIS_THRESHOLD ? ASH_SYMBIOSIS_EARLY_WARN_BONUS : 0.0);
+        warnWindow = Math.min(warnWindow, sandtideInterval * 0.85);
+        double warnStart = sandtideInterval - warnWindow;
+
+        if (elapsedInCycle >= sandtideInterval) {
+            elapsedInCycle -= sandtideInterval;
+            sandtideWarningActive = false;
+            sandtideWarningProgress = 0.0;
+            sandtideTriggeredCount++;
+            return true;
+        }
+        if (elapsedInCycle >= warnStart) {
+            sandtideWarningActive = true;
+            sandtideWarningProgress = Math.max(0.0, Math.min(1.0, (elapsedInCycle - warnStart) / warnWindow));
+        } else {
+            sandtideWarningActive = false;
+            sandtideWarningProgress = 0.0;
+        }
+        return false;
+    }
+
+    public boolean isSandtideWarningActive() {
+        return sandtideWarningActive;
+    }
+
+    public double getSandtideWarningProgress() {
+        return sandtideWarningProgress;
+    }
+
+    public double getElapsedInCycle() {
+        return elapsedInCycle;
+    }
+
+    public int getSandtideTriggeredCount() {
+        return sandtideTriggeredCount;
+    }
+
+    public void reset() {
+        elapsedInCycle = 0.0;
+        sandtideWarningActive = false;
+        sandtideWarningProgress = 0.0;
+        sandtideTriggeredCount = 0;
+    }
+
+    /** 纯 Canvas SRC_OVER 渲染当前关卡环境区域特效与预警。 */
+    public void render(GraphicsContext g, PlayerView lower, double elapsedSeconds) {
+        if (g == null) {
+            return;
+        }
+        g.save();
+        g.setGlobalBlendMode(BlendMode.SRC_OVER);
+
+        if (levelId == 1) {
+            renderUpdraftZone(g, elapsedSeconds);
+        } else if (levelId == 2) {
+            renderGlassZone(g, lower);
+        } else if (levelId == 3 && sandtideWarningActive) {
+            renderSandtideWarning(g, elapsedSeconds);
+        }
+        g.restore();
+    }
+
+    private void renderUpdraftZone(GraphicsContext g, double elapsedSeconds) {
+        double w = UPDRAFT_MAX_X - UPDRAFT_MIN_X;
+        g.setFill(UPDRAFT_BG);
+        g.fillRect(UPDRAFT_MIN_X, 270.0, w, 258.0);
+
+        g.setFill(UPDRAFT_VENT);
+        g.fillRoundRect(UPDRAFT_MIN_X + 6.0, 523.0, w - 12.0, 6.0, 3.0, 3.0);
+
+        // 8 条确定性上升气流流线
+        g.setStroke(UPDRAFT_LINE);
+        g.setLineWidth(1.8);
+        for (int i = 0; i < 8; i++) {
+            double lx = UPDRAFT_MIN_X + 20.0 + i * ((w - 40.0) / 7.0);
+            double phase = (elapsedSeconds * 1.15 + i * 0.23) % 1.0;
+            double bottomY = 516.0 - phase * 220.0;
+            double topY = bottomY - 38.0;
+            double alpha = Math.sin(phase * Math.PI);
+            g.setGlobalAlpha(alpha * 0.65);
+            g.strokeLine(lx, bottomY, lx + Math.sin(elapsedSeconds * 3.0 + i) * 6.0, topY);
+        }
+        g.setGlobalAlpha(1.0);
+        g.setTextAlign(TextAlignment.CENTER);
+        g.setFont(FONT_LABEL);
+        g.setFill(LABEL_MUTED);
+        g.fillText("上升气流区 · 起跳滞空对空", (UPDRAFT_MIN_X + UPDRAFT_MAX_X) * 0.5, 545.0);
+    }
+
+    private void renderGlassZone(GraphicsContext g, PlayerView lower) {
+        double w = GLASS_MAX_X - GLASS_MIN_X;
+        g.setFill(GLASS_SURFACE);
+        g.fillRect(GLASS_MIN_X, 514.0, w, 20.0);
+
+        g.setStroke(GLASS_STREAK);
+        g.setLineWidth(1.6);
+        for (double sx = GLASS_MIN_X + 18.0; sx < GLASS_MAX_X - 30.0; sx += 72.0) {
+            g.strokeLine(sx, 530.0, sx + 38.0, 516.0);
+        }
+
+        // 阿锈位于玻璃化公路上时，在地面线下方绘制 alpha=0.22 垂直倒影
+        if (lower != null && lower.active() && !lower.downed() && isInGlassZone(lower.x())) {
+            double airLift = Math.max(0.0, GROUND_Y - lower.y());
+            double rx = lower.x();
+            double ry = GROUND_Y + 26.0 + airLift * 0.35;
+            g.setFill(GLASS_REFLECT_BODY);
+            g.fillRoundRect(rx - 12.0, ry, 24.0, 26.0, 6.0, 6.0);
+            g.fillOval(rx - 10.0, ry + 24.0, 20.0, 18.0);
+            g.setFill(GLASS_REFLECT_VISOR);
+            double visorOffset = lower.facing() >= 0 ? 2.0 : -11.0;
+            g.fillRect(rx + visorOffset, ry + 31.0, 9.0, 4.0);
+        }
+        g.setTextAlign(TextAlignment.CENTER);
+        g.setFont(FONT_LABEL);
+        g.setFill(LABEL_MUTED);
+        g.fillText("玻璃化滑面 · 冲刺滑行 +35%", (GLASS_MIN_X + GLASS_MAX_X) * 0.5, 545.0);
+    }
+
+    private void renderSandtideWarning(GraphicsContext g, double elapsedSeconds) {
+        double pulse = 0.55 + 0.45 * Math.sin(elapsedSeconds * 16.0);
+        g.setFill(SAND_WARN_FILL);
+        g.setGlobalAlpha(0.45 + 0.45 * pulse);
+        g.fillRect(240.0, 492.0, 1020.0, 32.0);
+        g.setGlobalAlpha(1.0);
+        g.setStroke(SAND_WARN_BORDER);
+        g.setLineWidth(2.2);
+        g.strokeRect(240.0, 492.0, 1020.0, 32.0);
+
+        // 右向左预警推进线
+        double progressX = 1260.0 - 1020.0 * sandtideWarningProgress;
+        g.setLineWidth(3.0);
+        g.strokeLine(progressX, 488.0, progressX, 528.0);
+
+        g.setTextAlign(TextAlignment.CENTER);
+        g.setFont(FONT_WARN);
+        g.setFill(SAND_WARN_TEXT);
+        g.fillText("沙潮来袭 · 准备跳跃!", 750.0, 484.0);
+    }
+}

@@ -48,6 +48,7 @@ public final class AudioEngine {
     public static final double JITTER_MAX = 1.05;
     public static final String SFX_HIT_IMPACT = "audio/sfx_hit_impact.wav";
     public static final String ULTIMATE_CUTIN_SFX_KEY = "audio/sfx_ultimate_cutin.wav";
+    public static final String SFX_ENCHANT_LOW_WARN = "audio/sfx_enchant_low.wav";
 
     private final Map<String, AudioClip> sfxCache = new HashMap<>();
     private final Set<String> missingAudioKeys = new HashSet<>();

@@ -37,7 +37,10 @@ INSERT OR IGNORE INTO game_config (config_key, config_value, remark) VALUES
     ('ash_mark.critical_threshold',  '80',   '灰纹>=80进入临界高收益警示态'),
     ('ash_mark.overload_reset',      '40',   '灰纹满100触发全场暴走爆发后回落值'),
     ('ash_mark.overload_lock_seconds','5.0', '灰纹暴走爆发后的禁牌惩罚时长(秒)'),
-    ('boss.fixed_sonic_cooldown',    '12.0', '1-3 Boss关固定赠送声波打断技能冷却(秒)');
+    ('boss.fixed_sonic_cooldown',    '12.0', '1-3 Boss关固定赠送声波打断技能冷却(秒)'),
+    ('hazard.l1_updraft_gravity_scale','0.55','1-1 灰井出口上升气流重力缩放系数'),
+    ('hazard.l2_glass_dash_scale',   '1.35', '1-2 玻璃化公路滑面冲刺滑行倍率'),
+    ('hazard.l3_sandtide_interval',  '14.0', '1-3 潮喉沙渊贴地沙潮波触发间隔(秒)');
 
 -- 3. 落灰原 4 种机制怪 + 三阶段 Boss《潮喉》
 INSERT OR IGNORE INTO enemy_def (id, name, hp, speed, damage, blue_dust_reward, score_reward, behavior, airborne, shielded, is_boss) VALUES

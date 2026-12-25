@@ -92,6 +92,9 @@ public final class GameJuiceManager {
     private static final Color COLOR_SONIC_SKY = Color.web("#7DD3FC");
     private static final Color COLOR_GALE_GOLD = Color.web("#FFD166");
     private static final Color COLOR_DEFAULT_STEEL = Color.web("#E2F1F8");
+    private static final Color COLOR_POLARITY_WHITE = Color.web("#E2FAFF");
+    private static final Color COLOR_POLARITY_MOSS = Color.web("#4ADE80");
+    private static final Color COLOR_TEXT_STROKE = Color.rgb(7, 14, 20, 0.94);
     private static final Color COLOR_DANGER_RED = Color.web("#EF6461");
     private static final Color COLOR_DUST_CORE = Color.rgb(228, 255, 255, 1.0);
     private static final Color COLOR_DUST_HALO = Color.rgb(102, 224, 208, 0.48);
@@ -196,6 +199,9 @@ public final class GameJuiceManager {
     private final ObjectPool<HitCrossFlash> crossFlashPool = new ObjectPool<>(
             HitCrossFlash::new, HitCrossFlash::reset, 8, 32
     );
+    private final ObjectPool<ResonanceBeam> beamPool = new ObjectPool<>(
+            ResonanceBeam::new, ResonanceBeam::reset, 6, 24
+    );
 
     private final List<DamagePopup> activePopups = new ArrayList<>(32);
     private final List<BreakStamp> activeStamps = new ArrayList<>(8);
@@ -206,6 +212,7 @@ public final class GameJuiceManager {
     private final List<ElementalSpellVfx> activeSpellVfx = new ArrayList<>(16);
     private final List<HitSpark> activeHitSparks = new ArrayList<>(48);
     private final List<HitCrossFlash> activeCrossFlashes = new ArrayList<>(16);
+    private final List<ResonanceBeam> activeBeams = new ArrayList<>(8);
 
     /**
      * 构造打击感与特效管理器。
@@ -485,16 +492,48 @@ public final class GameJuiceManager {
     // ==================== 6. 三段附魔弯月刀光 + 冲刺残影 ====================
 
     /**
+     * 生成一条连接上层 07 与下层阿锈（或反弹弹幕）的双层共鸣贝塞尔光弧（0.35s 快速衰减，纯 SRC_OVER）。
+     */
+    public void spawnResonanceBeam(double x1, double y1, double x2, double y2, Color color) {
+        ResonanceBeam beam = beamPool.acquire();
+        beam.x1 = x1;
+        beam.y1 = y1;
+        beam.x2 = x2;
+        beam.y2 = y2;
+        beam.ctrlX = (x1 + x2) * 0.5;
+        beam.ctrlY = Math.min(y1, y2) - 96.0;
+        beam.color = color != null ? color : COLOR_CYAN_ACCENT;
+        beam.age = 0.0;
+        beam.life = 0.35;
+        activeBeams.add(beam);
+    }
+
+    /**
      * 生成一段弯月附魔刀光（第 3 段范围自动放大 {@code 1.35x}）。
      */
     public void spawnMeleeSlash(double x, double y, int facing, int comboStep, Element enchant) {
+        spawnMeleeSlash(x, y, facing, comboStep, enchant, 0);
+    }
+
+    /**
+     * 生成一段带灰纹双极刀光色相的弯月刀光（无附魔时：-1 冷白结晶 / +1 荧绿菌丝）。
+     */
+    public void spawnMeleeSlash(double x, double y, int facing, int comboStep, Element enchant, int ashPolarity) {
         MeleeSlash slash = slashPool.acquire();
         slash.x = x;
         slash.y = y;
         slash.facing = (facing < 0) ? -1 : 1;
         int clampedStep = Math.max(1, Math.min(3, comboStep));
         slash.comboStep = clampedStep;
-        slash.color = colorForElement(enchant);
+        if (enchant != null) {
+            slash.color = colorForElement(enchant);
+        } else if (ashPolarity < 0) {
+            slash.color = COLOR_POLARITY_WHITE;
+        } else if (ashPolarity > 0) {
+            slash.color = COLOR_POLARITY_MOSS;
+        } else {
+            slash.color = COLOR_DEFAULT_STEEL;
+        }
         slash.radius = (clampedStep == 3 ? 66.0 * 1.35 : 64.0);
         slash.age = 0.0;
         slash.life = (clampedStep == 3) ? 0.24 : 0.18;
@@ -908,10 +947,19 @@ public final class GameJuiceManager {
                 swapRemove(activeCrossFlashes, i, crossFlashPool);
             }
         }
+
+        // 14. 更新双层共鸣贝塞尔光弧（0.35s 快速衰减）
+        for (int i = activeBeams.size() - 1; i >= 0; i--) {
+            ResonanceBeam b = activeBeams.get(i);
+            b.age += dt;
+            if (b.age >= b.life) {
+                swapRemove(activeBeams, i, beamPool);
+            }
+        }
     }
 
     /**
-     * 渲染世界空间特效层（随相机震屏偏移）：冲刺残影 → 冲击波 → 元素法术 → 弯月刀光 → 十字星芒 → 受击火星 → 抛物线飘字 → 「破！」印章。
+     * 渲染世界空间特效层（随相机震屏偏移）：冲刺残影 → 冲击波 → 双层共鸣光弧 → 元素法术 → 弯月刀光 → 十字星芒 → 受击火星 → 抛物线飘字 → 「破！」印章。
      */
     public void renderWorldEffects(GraphicsContext g) {
         if (g == null) {
@@ -921,6 +969,7 @@ public final class GameJuiceManager {
         g.setGlobalBlendMode(BlendMode.SRC_OVER);
         renderAfterimages(g);
         renderShockwaves(g);
+        renderResonanceBeams(g);
         renderElementalSpellVfx(g);
         renderMeleeSlashes(g);
         renderHitCrossFlashes(g);
@@ -928,6 +977,43 @@ public final class GameJuiceManager {
         renderDamagePopups(g);
         renderBreakStamps(g);
         g.restore();
+    }
+
+    private void renderResonanceBeams(GraphicsContext g) {
+        if (activeBeams.isEmpty()) {
+            return;
+        }
+        for (int i = 0; i < activeBeams.size(); i++) {
+            ResonanceBeam b = activeBeams.get(i);
+            double t = clamp01(b.age / b.life);
+            double alpha = 1.0 - t * t;
+
+            g.setGlobalAlpha(alpha * 0.45);
+            g.setStroke(b.color);
+            g.setLineWidth(11.0 * (1.0 - t * 0.65));
+            g.beginPath();
+            g.moveTo(b.x1, b.y1);
+            g.quadraticCurveTo(b.ctrlX, b.ctrlY, b.x2, b.y2);
+            g.stroke();
+
+            g.setGlobalAlpha(alpha * 0.96);
+            g.setStroke(COLOR_PURE_WHITE);
+            g.setLineWidth(2.8 * (1.0 - t * 0.55));
+            g.beginPath();
+            g.moveTo(b.x1, b.y1);
+            g.quadraticCurveTo(b.ctrlX, b.ctrlY, b.x2, b.y2);
+            g.stroke();
+
+            // 沿曲线飞驰的流动光珠
+            double inv = 1.0 - t;
+            double ox = inv * inv * b.x1 + 2.0 * inv * t * b.ctrlX + t * t * b.x2;
+            double oy = inv * inv * b.y1 + 2.0 * inv * t * b.ctrlY + t * t * b.y2;
+            g.setFill(b.color);
+            g.fillOval(ox - 7.0, oy - 7.0, 14.0, 14.0);
+            g.setFill(COLOR_PURE_WHITE);
+            g.fillOval(ox - 3.5, oy - 3.5, 7.0, 7.0);
+        }
+        g.setGlobalAlpha(1.0);
     }
 
     /**
@@ -992,8 +1078,9 @@ public final class GameJuiceManager {
         g.fillText("COMBO", -22.0, -10.0);
 
         g.setFont(FONT_COMBO_NUM);
-        g.setFill(COLOR_SHADOW);
-        g.fillText("×" + comboCount, 12.0, 13.0);
+        g.setStroke(COLOR_TEXT_STROKE);
+        g.setLineWidth(4.0);
+        g.strokeText("×" + comboCount, 10.0, 11.0);
         g.setFill(accent);
         g.fillText("×" + comboCount, 10.0, 11.0);
 
@@ -1454,9 +1541,9 @@ public final class GameJuiceManager {
             g.scale(scale, scale);
             g.setGlobalAlpha(alpha);
             g.setFont(p.crit ? FONT_POPUP_CRIT : FONT_POPUP_NORMAL);
-
-            g.setFill(COLOR_SHADOW);
-            g.fillText(p.text, 1.8, 1.8);
+            g.setStroke(COLOR_TEXT_STROKE);
+            g.setLineWidth(p.crit ? 4.2 : 3.2);
+            g.strokeText(p.text, 0.0, 0.0);
             g.setFill(p.color);
             g.fillText(p.text, 0.0, 0.0);
 
@@ -1544,6 +1631,11 @@ public final class GameJuiceManager {
         return activeCrossFlashes.size();
     }
 
+    /** 当前活跃双层共鸣贝塞尔光弧数量。 */
+    public int getActiveResonanceBeamCount() {
+        return activeBeams.size();
+    }
+
     /** 返回受击火星粒子对象池。 */
     public ObjectPool<HitSpark> getHitSparkPool() {
         return sparkPool;
@@ -1570,7 +1662,8 @@ public final class GameJuiceManager {
                 + afterimagePool.getReusedCount()
                 + spellVfxPool.getReusedCount()
                 + sparkPool.getReusedCount()
-                + crossFlashPool.getReusedCount();
+                + crossFlashPool.getReusedCount()
+                + beamPool.getReusedCount();
     }
 
     /** 清空全部活跃特效并将实体归还各自对象池，同时复位顿帧、震屏、连击与挤压状态。 */
@@ -1599,6 +1692,7 @@ public final class GameJuiceManager {
         releaseAll(activeSpellVfx, spellVfxPool);
         releaseAll(activeHitSparks, sparkPool);
         releaseAll(activeCrossFlashes, crossFlashPool);
+        releaseAll(activeBeams, beamPool);
     }
 
     private static <T> void releaseAll(List<T> list, ObjectPool<T> pool) {
@@ -1880,6 +1974,31 @@ public final class GameJuiceManager {
             angleDeg = 0.0;
             age = 0.0;
             life = 0.16;
+        }
+    }
+
+    /** 池化双层共鸣贝塞尔连接光弧实体（0.35s 快速衰减）。 */
+    public static final class ResonanceBeam {
+        double x1;
+        double y1;
+        double ctrlX;
+        double ctrlY;
+        double x2;
+        double y2;
+        Color color = COLOR_CYAN_ACCENT;
+        double age;
+        double life = 0.35;
+
+        void reset() {
+            x1 = 0.0;
+            y1 = 0.0;
+            ctrlX = 0.0;
+            ctrlY = 0.0;
+            x2 = 0.0;
+            y2 = 0.0;
+            color = COLOR_CYAN_ACCENT;
+            age = 0.0;
+            life = 0.35;
         }
     }
 }

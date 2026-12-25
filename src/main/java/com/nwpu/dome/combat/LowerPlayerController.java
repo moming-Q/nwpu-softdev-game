@@ -100,6 +100,16 @@ public final class LowerPlayerController {
     public static final int PERFECT_DODGE_BASE_DUST = 10;
     public static final int PARRY_BASE_DUST = 12;
 
+    /** 预留负槽位指令常量（复用冻结 {@link Command.CastCard} 实现下层主动技能确定性回放）。 */
+    public static final int SLOT_RESERVED_PARRY = -101;
+    public static final int SLOT_RESERVED_ARC_WAVE = -102;
+
+    public static final int ASH_PURIFY_MAX = 35;
+    public static final int ASH_SYMBIOSIS_MIN = 70;
+    public static final double ASH_PURIFY_SPEED_SCALE = 1.08;
+    public static final double ASH_PURIFY_DASH_CD_SCALE = 0.85;
+    public static final double ASH_SYMBIOSIS_INVULN_BONUS = 0.10;
+
     private static final double CONTACT_HALF_WIDTH = 14.0;
     private static final double CONTACT_HALF_HEIGHT = 24.0;
 
@@ -152,8 +162,12 @@ public final class LowerPlayerController {
             int facing,
             int comboStep,
             Element enchant,
-            AttackType attackType
+            AttackType attackType,
+            int ashPolarity
     ) {
+        public SlashCue(double x, double y, int facing, int comboStep, Element enchant, AttackType attackType) {
+            this(x, y, facing, comboStep, enchant, attackType, 0);
+        }
     }
 
     /**
@@ -221,6 +235,8 @@ public final class LowerPlayerController {
     private double hurtInvulnScale = 1.0;
     private int perfectDodgeBonusDust = 0;
     private boolean arcFinisherEnabled = false;
+    private int currentAshMark = 50;
+    private ArenaHazardZone hazardZone;
 
     private Predicate<Integer> vulnerableChecker = ignored -> false;
     private IntConsumer revivePenaltyHandler = ignored -> { };
@@ -327,6 +343,55 @@ public final class LowerPlayerController {
         }
     }
 
+    /** 注入三关环境差异化区域组件（1-1 上升气流 / 1-2 玻璃滑面）。 */
+    public void setHazardZone(ArenaHazardZone hazardZone) {
+        this.hazardZone = hazardZone;
+    }
+
+    /** 返回当前灰纹极性：-1（0-35 白垩净化）/ 0（36-69 平衡）/ +1（70-100 苔庭共生）。 */
+    public int getAshPolarity() {
+        if (!enhancedMode) {
+            return 0;
+        }
+        if (currentAshMark <= ASH_PURIFY_MAX) {
+            return -1;
+        }
+        if (currentAshMark >= ASH_SYMBIOSIS_MIN) {
+            return 1;
+        }
+        return 0;
+    }
+
+    public int getCurrentAshMark() {
+        return currentAshMark;
+    }
+
+    /** 灰纹双极联动：0-35 白垩净化移速 +8%。 */
+    public double getEffectiveMoveSpeed(int ashMark) {
+        if (enhancedMode && ashMark <= ASH_PURIFY_MAX) {
+            return MOVE_SPEED * ASH_PURIFY_SPEED_SCALE;
+        }
+        return MOVE_SPEED;
+    }
+
+    /** 灰纹双极联动：0-35 白垩净化冲刺 CD -15%。 */
+    public double getEffectiveDashCooldown(int ashMark) {
+        double base = DASH_COOLDOWN * skillCooldownScale;
+        if (enhancedMode && ashMark <= ASH_PURIFY_MAX) {
+            return base * ASH_PURIFY_DASH_CD_SCALE;
+        }
+        return base;
+    }
+
+    /** 灰纹双极联动：70-100 苔庭共生受击无敌帧 +0.10s。 */
+    public double getEffectiveHurtInvulnSeconds(int ashMark) {
+        double base = HURT_INVULN_SECONDS * hurtInvulnScale;
+        if (enhancedMode && ashMark >= ASH_SYMBIOSIS_MIN) {
+            return base + ASH_SYMBIOSIS_INVULN_BONUS;
+        }
+        return base;
+    }
+
     /** 恢复阿锈生命值。 */
     public void heal(int amount) {
         if (!active || downed || amount <= 0) {
@@ -361,7 +426,7 @@ public final class LowerPlayerController {
         Element activeEnchant = enchantRemaining > 0.0 ? enchantElement : Element.SONIC_STUN;
         int waveDmg = (int) Math.round(Math.max(24, baseWeaponDamage * 1.10) * meleeDamageMultiplier);
         arcWaveSpawner.spawn(x + facing * 18.0, y - 10.0, dirX, dirY, waveDmg, activeEnchant);
-        pendingSlashCues.add(new SlashCue(x, y - 8.0, facing, 3, activeEnchant, AttackType.DASH_THRUST));
+        pendingSlashCues.add(new SlashCue(x, y - 8.0, facing, 3, activeEnchant, AttackType.DASH_THRUST, getAshPolarity()));
         return true;
     }
 
@@ -499,6 +564,13 @@ public final class LowerPlayerController {
             case Command.Dash ignored -> dashBufferRemaining = INPUT_BUFFER_SECONDS;
             case Command.Attack ignored -> attackBufferRemaining = INPUT_BUFFER_SECONDS;
             case Command.ToggleAiAssist assist -> setAutoAssistEnabled(assist.lowerAi());
+            case Command.CastCard cast -> {
+                if (cast.slotIndex() == SLOT_RESERVED_PARRY) {
+                    tryTriggerParryGuard();
+                } else if (cast.slotIndex() == SLOT_RESERVED_ARC_WAVE) {
+                    tryTriggerArcWave(cast.targetX(), cast.targetY());
+                }
+            }
             default -> {
                 // 上层卡牌/策略指令由 UpperStrategySystem 处理
             }
@@ -514,6 +586,9 @@ public final class LowerPlayerController {
         }
         if (!active || dt == 0.0) {
             return;
+        }
+        if (world != null) {
+            this.currentAshMark = world.ashMark();
         }
 
         if (enchantRemaining > 0.0) {
@@ -565,26 +640,27 @@ public final class LowerPlayerController {
             applyDeterministicAutoAssist(sortedEnemies);
         }
 
-        // 1. 冲刺触发与位移（带无敌帧与残影提示）
+        // 1. 冲刺触发与位移（带无敌帧、灰纹白垩冷却缩短与玻璃滑面加速）
         if (dashBufferRemaining > 0.0 && dashCooldownRemaining <= 0.0 && dashRemaining <= 0.0) {
             dashBufferRemaining = 0.0;
             dashRemaining = DASH_DURATION;
             dashInvulnRemaining = DASH_INVULN_DURATION;
-            dashCooldownRemaining = DASH_COOLDOWN * skillCooldownScale;
+            dashCooldownRemaining = getEffectiveDashCooldown(currentAshMark);
             afterimageTimer = 0.0;
             pendingDashCues.add(new DashCue(x, y, facing));
         }
 
         if (dashRemaining > 0.0) {
             dashRemaining = Math.max(0.0, dashRemaining - dt);
-            x += facing * DASH_SPEED * dt;
+            double dashScale = hazardZone != null ? hazardZone.dashSpeedScaleAt(x) : 1.0;
+            x += facing * DASH_SPEED * dashScale * dt;
             afterimageTimer += dt;
             if (afterimageTimer >= AFTERIMAGE_INTERVAL) {
                 afterimageTimer -= AFTERIMAGE_INTERVAL;
                 pendingDashCues.add(new DashCue(x, y, facing));
             }
         } else if (moveDir != 0) {
-            x += moveDir * MOVE_SPEED * dt;
+            x += moveDir * getEffectiveMoveSpeed(currentAshMark) * dt;
         }
         x = clampX(x);
 
@@ -610,7 +686,8 @@ public final class LowerPlayerController {
             }
         }
 
-        vy += GRAVITY * dt;
+        double gravityScale = hazardZone != null ? hazardZone.gravityScaleAt(x) : 1.0;
+        vy += GRAVITY * gravityScale * dt;
         y += vy * dt;
         if (y >= GROUND_Y) {
             y = GROUND_Y;
@@ -778,7 +855,7 @@ public final class LowerPlayerController {
         // 前冲步位移（严格钳制在战场边界内）
         x = clampX(x + facing * lungeDistance);
 
-        pendingSlashCues.add(new SlashCue(x, y - 8.0, facing, visualComboStep, activeEnchant, attackType));
+        pendingSlashCues.add(new SlashCue(x, y - 8.0, facing, visualComboStep, activeEnchant, attackType, getAshPolarity()));
 
         // 附魔形态【音波共振刃】或词条【三段电弧】自动发射穿透电弧波
         if (activeEnchant == Element.SONIC_STUN) {
@@ -908,7 +985,7 @@ public final class LowerPlayerController {
             return false;
         }
         hp = Math.max(0, hp - damage);
-        hurtInvulnRemaining = HURT_INVULN_SECONDS * hurtInvulnScale;
+        hurtInvulnRemaining = getEffectiveHurtInvulnSeconds(currentAshMark);
         double pushDir = sourceX >= x ? -1.0 : 1.0;
         x = clampX(x + pushDir * 34.0);
         if (hp <= 0) {
@@ -985,7 +1062,7 @@ public final class LowerPlayerController {
             return;
         }
         for (SlashCue s : slashes) {
-            juiceManager.spawnMeleeSlash(s.x(), s.y(), s.facing(), s.comboStep(), s.enchant());
+            juiceManager.spawnMeleeSlash(s.x(), s.y(), s.facing(), s.comboStep(), s.enchant(), s.ashPolarity());
         }
         for (DashCue d : dashes) {
             juiceManager.spawnDashAfterimage(d.x(), d.y(), d.facing());

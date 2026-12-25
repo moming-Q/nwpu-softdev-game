@@ -124,15 +124,15 @@ public final class LevelSelectPane extends BorderPane {
             detail.setText("当前没有可用关卡，请先在管理后台新增关卡。");
         }
 
-        // 横向 3 张运行模式战术切换卡
+        // 横向 3 张运行模式战术切换卡（默认选中推荐的指挥官模式）
         Label modeTitle = UiSupport.sectionTitle("选择运行模式");
         ToggleGroup modeGroup = new ToggleGroup();
-        ToggleButton upperOnly = buildModePill(modeGroup, "单上层保底", "UPPER_ONLY",
-                "仅通过抽卡 / 合成 / 灰纹闭环完成防守通关", true);
-        ToggleButton dualSync = buildModePill(modeGroup, "双层同控", "DUAL_SYNC",
-                "上层策略施法 + 下层阿锈近战双线协同操作", false);
-        ToggleButton aiAssist = buildModePill(modeGroup, "AI 托管", "AI_ASSIST_UPPER",
-                "规则 AI 自动接管上层，玩家专注下层动作突击", false);
+        ToggleButton commander = buildModePill(modeGroup, "指挥官模式（推荐）", "AI_ASSIST_LOWER",
+                "单人最顺手：右手控 07 策略 + 确定性 AI 控阿锈弹反跳避（攻击令牌=2）", true);
+        ToggleButton dualSync = buildModePill(modeGroup, "双层同控 / 同机双人", "DUAL_SYNC",
+                "左手键盘全控阿锈 + 右手鼠标全控 07，支持同机双人协作（攻击令牌=3）", false);
+        ToggleButton upperOnly = buildModePill(modeGroup, "纯上层保底", "UPPER_ONLY",
+                "仅通过抽卡 / 合成 / 灰纹闭环完成防守通关（攻击令牌=2）", false);
 
         modeGroup.selectedToggleProperty().addListener((obs, oldToggle, newToggle) -> {
             if (newToggle == null && oldToggle != null) {
@@ -140,7 +140,7 @@ public final class LevelSelectPane extends BorderPane {
             }
         });
 
-        HBox modeRow = new HBox(14, upperOnly, dualSync, aiAssist);
+        HBox modeRow = new HBox(14, commander, dualSync, upperOnly);
         modeRow.setAlignment(Pos.CENTER_LEFT);
         for (javafx.scene.Node node : modeRow.getChildren()) {
             HBox.setHgrow(node, Priority.ALWAYS);
@@ -165,8 +165,8 @@ public final class LevelSelectPane extends BorderPane {
                 startError.setText("请先选择关卡");
                 return;
             }
-            GameMode mode = aiAssist.isSelected() ? GameMode.AI_ASSIST_UPPER
-                    : dualSync.isSelected() ? GameMode.DUAL_SYNC : GameMode.UPPER_ONLY;
+            GameMode mode = upperOnly.isSelected() ? GameMode.UPPER_ONLY
+                    : dualSync.isSelected() ? GameMode.DUAL_SYNC : GameMode.AI_ASSIST_LOWER;
             if (onLaunch != null) {
                 onLaunch.accept(new BattleRequest((Integer) selectedLevel.getUserData(), mode));
             }

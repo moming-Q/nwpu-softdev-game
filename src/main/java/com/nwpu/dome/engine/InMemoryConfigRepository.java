@@ -96,7 +96,10 @@ public final class InMemoryConfigRepository implements ConfigRepository {
             Map.entry("ash_mark.critical_threshold", "80"),
             Map.entry("ash_mark.overload_reset", "40"),
             Map.entry("ash_mark.overload_lock_seconds", "5.0"),
-            Map.entry("boss.fixed_sonic_cooldown", "12.0")
+            Map.entry("boss.fixed_sonic_cooldown", "12.0"),
+            Map.entry("hazard.l1_updraft_gravity_scale", "0.55"),
+            Map.entry("hazard.l2_glass_dash_scale", "1.35"),
+            Map.entry("hazard.l3_sandtide_interval", "14.0")
     );
 
     @Override

@@ -96,6 +96,25 @@ public final class ParallaxBackgroundRenderer {
             new Stop(0.0, Color.web("#2c3f50")),
             new Stop(1.0, Color.web("#18242e"))
     );
+    // 三关主色调 10%-13% 垂直渐变薄雾（背景与前景实体之间拉开明度差，纯 SRC_OVER）
+    private static final LinearGradient LEVEL1_MIST = new LinearGradient(
+            0, 0, 0, H, false, CycleMethod.NO_CYCLE,
+            new Stop(0.0, Color.rgb(122, 168, 184, 0.06)),
+            new Stop(0.68, Color.rgb(112, 166, 178, 0.12)),
+            new Stop(1.0, Color.rgb(32, 54, 64, 0.11))
+    );
+    private static final LinearGradient LEVEL2_MIST = new LinearGradient(
+            0, 0, 0, H, false, CycleMethod.NO_CYCLE,
+            new Stop(0.0, Color.rgb(196, 224, 255, 0.07)),
+            new Stop(0.68, Color.rgb(186, 220, 255, 0.13)),
+            new Stop(1.0, Color.rgb(52, 82, 118, 0.11))
+    );
+    private static final LinearGradient LEVEL3_MIST = new LinearGradient(
+            0, 0, 0, H, false, CycleMethod.NO_CYCLE,
+            new Stop(0.0, Color.rgb(218, 108, 62, 0.06)),
+            new Stop(0.68, Color.rgb(186, 72, 48, 0.12)),
+            new Stop(1.0, Color.rgb(74, 22, 24, 0.13))
+    );
 
     // 预缓存全部颜色与字体
     private static final Color DOME_ARCH_STROKE = Color.rgb(203, 226, 238, 0.16);
@@ -204,6 +223,11 @@ public final class ParallaxBackgroundRenderer {
             renderBossOverlay(g, bossPhase, elapsedSeconds);
         }
         renderAshFlakes(g, ashMark, bossPhase);
+        // 叠加一层 10%-13% 关卡主色调垂直渐变薄雾，拉开背景与实体明度差
+        int levelId = (world instanceof BattleWorld bw) ? bw.getLevelId() : 1;
+        LinearGradient mist = levelId == 2 ? LEVEL2_MIST : (levelId == 3 ? LEVEL3_MIST : LEVEL1_MIST);
+        g.setFill(mist);
+        g.fillRect(0.0, 0.0, W, H);
         g.restore();
     }
 

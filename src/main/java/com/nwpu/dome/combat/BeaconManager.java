@@ -35,12 +35,18 @@ public final class BeaconManager {
     public static final double SIEGE_ATTACK_INTERVAL = 1.40;
     public static final int SHIELDED_HOUND_SIEGE_MULTIPLIER = 2;
     public static final double HIT_WARNING_DURATION = 0.45;
+    public static final double PROJECTILE_SHIELD_REGEN_SECONDS = 10.0;
+    public static final double SHIELD_RIPPLE_DURATION = 0.45;
     private static final int DEFAULT_BEACON_HP = 100;
 
     private final EventBus eventBus;
     private final int maxHp;
     private int hp;
     private boolean invincible;
+    private boolean projectileShieldEnabled;
+    private boolean projectileShieldReady;
+    private double projectileShieldCooldown;
+    private double shieldRippleRemaining;
     private double hitWarningRemaining;
     private int totalDamageTaken;
     private int blockedHitsWhenInvincible;
@@ -126,6 +132,14 @@ public final class BeaconManager {
             throw new IllegalArgumentException("dt must be finite and non-negative");
         }
         hitWarningRemaining = Math.max(0.0, hitWarningRemaining - dt);
+        shieldRippleRemaining = Math.max(0.0, shieldRippleRemaining - dt);
+        if (projectileShieldEnabled && !projectileShieldReady) {
+            projectileShieldCooldown = Math.max(0.0, projectileShieldCooldown - dt);
+            if (projectileShieldCooldown <= 1e-9) {
+                projectileShieldCooldown = 0.0;
+                projectileShieldReady = true;
+            }
+        }
 
         if (sortedAliveEnemies == null || sortedAliveEnemies.isEmpty()) {
             enemySiegeCooldowns.clear();
@@ -210,6 +224,41 @@ public final class BeaconManager {
 
     public void setInvincible(boolean invincible) {
         this.invincible = invincible;
+    }
+
+    /** 开启/关闭信标每 10s 自动恢复 1 层的被动防流弹护盾（Opt-in，保障旧单测零回归）。 */
+    public void enableProjectileShield(boolean enabled) {
+        this.projectileShieldEnabled = enabled;
+        this.projectileShieldReady = enabled;
+        this.projectileShieldCooldown = 0.0;
+        this.shieldRippleRemaining = 0.0;
+    }
+
+    /** 尝试用被动防流弹护盾吸收 1 发敌方弹幕；成功拦截返回 {@code true}。 */
+    public boolean tryAbsorbProjectile() {
+        if (!projectileShieldEnabled || !projectileShieldReady || hp <= 0) {
+            return false;
+        }
+        projectileShieldReady = false;
+        projectileShieldCooldown = PROJECTILE_SHIELD_REGEN_SECONDS;
+        shieldRippleRemaining = SHIELD_RIPPLE_DURATION;
+        return true;
+    }
+
+    public boolean isProjectileShieldEnabled() {
+        return projectileShieldEnabled;
+    }
+
+    public boolean hasProjectileShield() {
+        return projectileShieldEnabled && projectileShieldReady;
+    }
+
+    public double getProjectileShieldCooldown() {
+        return projectileShieldCooldown;
+    }
+
+    public double getShieldRippleRemaining() {
+        return shieldRippleRemaining;
     }
 
     public double getHitWarningRemaining() {

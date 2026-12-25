@@ -6,6 +6,10 @@ import javafx.scene.layout.StackPane;
 import javafx.stage.Stage;
 
 import java.nio.file.Path;
+import java.sql.SQLException;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -60,6 +64,7 @@ public final class AppShellNavigator {
         this.replayDirectory = Path.of(System.getProperty("user.home"), ".above-the-dome", "replays");
         this.scene = new Scene(root, 1280, 720);
         SystemStyles.apply(scene);
+        TacticalCursorFactory.applyToScene(scene);
         stage.setMinWidth(1100);
         stage.setMinHeight(700);
         stage.setTitle("地穹之上 · 登入");
@@ -139,7 +144,25 @@ public final class AppShellNavigator {
             showDenied("当前账号没有进入对局的权限");
             return;
         }
-        showPage(new LevelSelectPane(configRepository, session, this::startBattle, this::showMainMenu), "关卡选择");
+        Map<Integer, Integer> bestScores = loadCurrentUserBestScores(session);
+        showPage(new LevelSelectPane(configRepository, session, this::startBattle, this::showMainMenu, bestScores),
+                "关卡选择");
+    }
+
+    private Map<Integer, Integer> loadCurrentUserBestScores(UserSession current) {
+        Map<Integer, Integer> bestScores = new HashMap<>();
+        try {
+            List<MatchRecordDao.MatchRecordRow> rows = matchRecordDao.findRecent(current, 200);
+            for (MatchRecordDao.MatchRecordRow row : rows) {
+                if (row.userId() != current.userId() || !row.victory()) {
+                    continue;
+                }
+                bestScores.merge(row.levelId(), row.score(), Math::max);
+            }
+        } catch (SQLException | RuntimeException ex) {
+            LOGGER.log(Level.FINE, "读取当前用户关卡最高分失败，已忽略并继续打开选关页", ex);
+        }
+        return bestScores;
     }
 
     private void showDashboard() {

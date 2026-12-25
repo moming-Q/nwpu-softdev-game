@@ -1,19 +1,26 @@
 /*
- * 《地穹之上》全局样式变量表
- * 注意：当前配色仅为高可读性占位初版，后续确定最终美术色板时
- * 只需修改 .root 内的变量即可全站一键换肤，无需改动任何 Java 代码。
+ * 《地穹之上》全局样式变量表 — 废土科幻玻璃拟态精修版
+ * 完整保留原有 -dome-* 变量名以兼容全部页面与战斗 HUD，
+ * 后续换肤只需调整 .root 内令牌即可。
  */
 
 .root {
-    -dome-bg-primary: #141c24;
-    -dome-bg-panel: #1d2935;
-    -dome-bg-elevated: #253646;
-    -dome-text-main: #edf2f4;
-    -dome-text-muted: #9bb0c1;
+    -dome-bg-primary: #0c151c;
+    -dome-bg-panel: #101e27;
+    -dome-bg-elevated: #172b38;
+    -dome-bg-glass: rgba(14, 28, 37, 0.80);
+    -dome-bg-glass-strong: rgba(10, 21, 29, 0.86);
+    -dome-bg-glass-soft: rgba(16, 32, 42, 0.62);
+    -dome-text-main: #edf4f6;
+    -dome-text-muted: #93acb9;
     -dome-accent-purify: #f2a65a;
+    -dome-accent-purify-light: #f8c27d;
+    -dome-accent-purify-dark: #d98236;
     -dome-accent-symbiosis: #5eead4;
     -dome-accent-danger: #ef6461;
-    -dome-border: rgba(255, 255, 255, 0.14);
+    -dome-border: rgba(94, 234, 212, 0.24);
+    -dome-border-subtle: rgba(168, 212, 224, 0.16);
+    -dome-border-amber: rgba(242, 166, 90, 0.50);
 
     -fx-background-color: -dome-bg-primary;
     -fx-font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
@@ -33,7 +40,7 @@
 }
 
 .dome-card {
-    -fx-background-color: -dome-bg-panel;
+    -fx-background-color: linear-gradient(to bottom, rgba(20, 39, 50, 0.86), rgba(11, 22, 30, 0.82));
     -fx-background-radius: 12px;
     -fx-border-color: -dome-border;
     -fx-border-radius: 12px;
@@ -42,22 +49,26 @@
 }
 
 .dome-btn-primary {
-    -fx-background-color: -dome-accent-purify;
-    -fx-text-fill: #121820;
+    -fx-background-color: linear-gradient(to bottom, -dome-accent-purify-light, -dome-accent-purify 48%, -dome-accent-purify-dark);
+    -fx-text-fill: #10171d;
     -fx-font-weight: bold;
     -fx-background-radius: 8px;
+    -fx-border-color: rgba(255, 232, 198, 0.50);
+    -fx-border-radius: 8px;
+    -fx-border-width: 1px;
     -fx-padding: 10px 22px;
     -fx-cursor: hand;
 }
 
 .dome-btn-primary:hover {
-    -fx-opacity: 0.9;
+    -fx-background-color: linear-gradient(to bottom, #ffd399, #f5b268 48%, #e28d40);
+    -fx-border-color: rgba(255, 244, 224, 0.82);
 }
 
 .dome-btn-secondary {
-    -fx-background-color: -dome-bg-elevated;
+    -fx-background-color: linear-gradient(to bottom, rgba(28, 50, 63, 0.80), rgba(16, 31, 41, 0.84));
     -fx-text-fill: -dome-text-main;
-    -fx-border-color: -dome-border;
+    -fx-border-color: -dome-border-subtle;
     -fx-border-radius: 8px;
     -fx-background-radius: 8px;
     -fx-padding: 9px 18px;
@@ -65,19 +76,24 @@
 }
 
 .dome-btn-secondary:hover {
+    -fx-background-color: linear-gradient(to bottom, rgba(34, 62, 76, 0.88), rgba(18, 38, 49, 0.90));
     -fx-border-color: -dome-accent-symbiosis;
 }
 
 .dome-badge-purify {
-    -fx-background-color: rgba(242, 166, 90, 0.2);
+    -fx-background-color: rgba(242, 166, 90, 0.18);
     -fx-text-fill: -dome-accent-purify;
+    -fx-border-color: rgba(242, 166, 90, 0.36);
+    -fx-border-radius: 6px;
     -fx-background-radius: 6px;
     -fx-padding: 4px 10px;
 }
 
 .dome-badge-symbiosis {
-    -fx-background-color: rgba(94, 234, 212, 0.2);
+    -fx-background-color: rgba(94, 234, 212, 0.16);
     -fx-text-fill: -dome-accent-symbiosis;
+    -fx-border-color: rgba(94, 234, 212, 0.34);
+    -fx-border-radius: 6px;
     -fx-background-radius: 6px;
     -fx-padding: 4px 10px;
 }

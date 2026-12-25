@@ -177,6 +177,7 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
 
         Scene scene = new Scene(view, 1280, 720);
         SystemStyles.apply(scene);
+        TacticalCursorFactory.applyToScene(scene);
 
         AtomicBoolean resolved = new AtomicBoolean(false);
         eventBus.subscribe(GameEvent.MatchEnded.class, event -> {

@@ -81,10 +81,10 @@ class V04RetinaArtAndVfxTest {
 
     @Test
     void platformFootOffsetsMatchThreeLevelDecksAndRadiiRemainFrozen() {
-        assertEquals(390.0, BattleCanvasView.resolvePlatformFootY(1), 0.001);
-        assertEquals(415.0, BattleCanvasView.resolvePlatformFootY(2), 0.001);
-        assertEquals(435.0, BattleCanvasView.resolvePlatformFootY(3), 0.001);
-        assertEquals(410.0, BattleCanvasView.resolvePlatformFootY(99), 0.001);
+        assertEquals(368.0, BattleCanvasView.resolvePlatformFootY(1), 0.001);
+        assertEquals(402.0, BattleCanvasView.resolvePlatformFootY(2), 0.001);
+        assertEquals(402.0, BattleCanvasView.resolvePlatformFootY(3), 0.001);
+        assertEquals(390.0, BattleCanvasView.resolvePlatformFootY(99), 0.001);
 
         // 严守零碰撞半径改动红线
         assertEquals(18.0, WaveSpawner.RADIUS_MITE, 0.001);

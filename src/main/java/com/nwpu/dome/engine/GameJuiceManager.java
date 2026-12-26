@@ -1096,29 +1096,29 @@ public final class GameJuiceManager {
         g.setGlobalAlpha(fadeAlpha);
 
         g.setFill(COLOR_COMBO_BG);
-        g.fillRoundRect(-62.0, -28.0, 124.0, 56.0, 8.0, 8.0);
+        g.fillRoundRect(-66.0, -32.0, 132.0, 62.0, 8.0, 8.0);
         g.setStroke(accent);
         g.setLineWidth(2.2);
-        g.strokeRoundRect(-62.0, -28.0, 124.0, 56.0, 8.0, 8.0);
+        g.strokeRoundRect(-66.0, -32.0, 132.0, 62.0, 8.0, 8.0);
 
         g.setTextAlign(TextAlignment.CENTER);
         g.setFont(FONT_COMBO_LABEL);
         g.setFill(COLOR_DEFAULT_STEEL);
-        g.fillText("COMBO", -22.0, -10.0);
+        g.fillText("COMBO", -26.0, -14.0);
 
         g.setFont(FONT_COMBO_NUM);
         g.setStroke(COLOR_TEXT_STROKE);
         g.setLineWidth(4.0);
-        g.strokeText("×" + comboCount, 10.0, 11.0);
+        g.strokeText("×" + comboCount, 12.0, 10.0);
         g.setFill(accent);
-        g.fillText("×" + comboCount, 10.0, 11.0);
+        g.fillText("×" + comboCount, 12.0, 10.0);
 
         // 2.5s 衰减倒计时槽
-        double barW = 104.0;
+        double barW = 108.0;
         g.setFill(COLOR_COMBO_TRACK);
-        g.fillRoundRect(-52.0, 18.0, barW, 4.5, 2.2, 2.2);
+        g.fillRoundRect(-54.0, 19.0, barW, 4.5, 2.2, 2.2);
         g.setFill(accent);
-        g.fillRoundRect(-52.0, 18.0, barW * ratio, 4.5, 2.2, 2.2);
+        g.fillRoundRect(-54.0, 19.0, barW * ratio, 4.5, 2.2, 2.2);
 
         g.restore();
     }
@@ -1573,6 +1573,7 @@ public final class GameJuiceManager {
             g.save();
             g.translate(s.x, s.y);
             g.scale(s.facing, 1.0);
+            g.translate(8.0, 0.0);
             double tilt = switch (s.comboStep) {
                 case 1 -> -18.0;
                 case 2 -> 24.0;
@@ -1607,13 +1608,13 @@ public final class GameJuiceManager {
         int inkN = buildSlashCrescent(r * 1.07, yAspect, headRad + 0.03, sweepRad * 1.04,
                 Math.min(0.58, thickRatio + 0.09), sawtoothOuter);
         g.save();
-        g.scale(1.08, 1.08);
-        g.setGlobalAlpha(alpha * 0.48);
+        g.scale(1.07, 1.07);
+        g.setGlobalAlpha(alpha * 0.36);
         g.setFill(COLOR_SLASH_INK_HAZE);
         g.fillPolygon(slashPolyX, slashPolyY, inkN);
         g.restore();
 
-        g.setGlobalAlpha(alpha * 0.90);
+        g.setGlobalAlpha(alpha * 0.84);
         g.setFill(COLOR_SLASH_INK_SMOKE);
         g.fillPolygon(slashPolyX, slashPolyY, inkN);
     }

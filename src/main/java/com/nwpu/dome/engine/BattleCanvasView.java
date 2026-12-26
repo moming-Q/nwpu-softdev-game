@@ -43,13 +43,13 @@ public final class BattleCanvasView extends Pane {
     private static final double BEACON_X = 78.0;
     private static final double CAPTAIN_X = 212.0;
 
-    /** 纯视觉：按关卡微调左侧高台甲板脚底 Y，使 07 与信标塔双脚精准踩在三关铁架甲板上（零物理/碰撞改动）。 */
+    /** 纯视觉：按关卡背景 PNG 实测甲板表面精确像素 Y（1-1=368 / 1-2=402 / 1-3=402，零物理/碰撞改动）。 */
     public static double resolvePlatformFootY(int levelId) {
         return switch (levelId) {
-            case 1 -> 390.0;
-            case 2 -> 415.0;
-            case 3 -> 435.0;
-            default -> 410.0;
+            case 1 -> 368.0;
+            case 2 -> 402.0;
+            case 3 -> 402.0;
+            default -> 390.0;
         };
     }
 
@@ -1405,12 +1405,9 @@ public final class BattleCanvasView extends Pane {
 
             g.setFont(FONT_HUD_BODY);
             g.setFill(TEXT_MAIN);
-            String desc = aug.description;
-            if (desc.length() > 14) {
-                g.fillText(desc.substring(0, 14), ax + 16.0, AUG_CARD_Y + 78.0);
-                g.fillText(desc.substring(14), ax + 16.0, AUG_CARD_Y + 102.0);
-            } else {
-                g.fillText(desc, ax + 16.0, AUG_CARD_Y + 86.0);
+            String[] descLines = wrapAugmentDescription(aug.description);
+            for (int li = 0; li < descLines.length; li++) {
+                g.fillText(descLines[li], ax + 16.0, AUG_CARD_Y + (descLines.length == 1 ? 86.0 : (76.0 + li * 24.0)));
             }
 
             g.setFont(FONT_HUD_SMALL);
@@ -1418,6 +1415,31 @@ public final class BattleCanvasView extends Pane {
             g.fillText("点击此卡确认强化", ax + 16.0, AUG_CARD_Y + AUG_CARD_H - 18.0);
         }
         g.restore();
+    }
+
+    private static String[] wrapAugmentDescription(String desc) {
+        if (desc == null || desc.isBlank()) {
+            return new String[]{""};
+        }
+        String trimmed = desc.trim();
+        if (trimmed.length() <= 13) {
+            return new String[]{trimmed};
+        }
+        // 优先在中文标点处自然分行，避免拆开“电弧 / 极闪”等完整词
+        int bestSplit = -1;
+        for (int i = 6; i <= Math.min(14, trimmed.length() - 2); i++) {
+            char ch = trimmed.charAt(i);
+            if (ch == '，' || ch == '、' || ch == ',' || ch == '；' || ch == '·') {
+                bestSplit = i + 1;
+            }
+        }
+        if (bestSplit < 0) {
+            // 无标点时按词边界语义微调（避免在“电弧”中间折断）
+            bestSplit = trimmed.indexOf("自动") > 0 ? trimmed.indexOf("自动") : Math.min(11, trimmed.length() - 2);
+        }
+        String line1 = trimmed.substring(0, bestSplit).trim();
+        String line2 = trimmed.substring(bestSplit).trim();
+        return line2.isEmpty() ? new String[]{line1} : new String[]{line1, line2};
     }
 
     private void renderLeftCardDragFeedback(GraphicsContext g,

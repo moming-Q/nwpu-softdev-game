@@ -201,9 +201,9 @@ public final class PerformanceHud {
         // 右侧 60 帧耗时折线图
         renderFrameGraph(g, graphX, graphY, graphW, graphH);
 
-        // 底部双行热键与演示说明条（默认隐藏，全部调试/展示热键集中收纳于 F3 面板）
+        // 底部双行热键与演示说明条（默认隐藏，全部调试/展示热键集中收纳于 F3 面板，宽 960px 零溢出）
         final double barY = y + panelH + 6.0;
-        final double barW = 876.0;
+        final double barW = 960.0;
         final double barH = 42.0;
         g.setFill(BG_HOTKEY_BAR);
         g.fillRoundRect(x, barY, barW, barH, 6, 6);
@@ -212,10 +212,10 @@ public final class PerformanceHud {
 
         g.setFont(FONT_SMALL);
         g.setFill(TEXT_MUTED);
-        g.fillText("[F2]回放 [F3]显隐 [F4]压测档位 [F5]满蓝尘 [F6]跳Boss [F7]无敌 [F8]慢放 [F9]哈希 [F10]对象池 [F11]导出CSV [F12]快捷结算",
+        g.fillText("[F2]回放 [F3]显隐 [F4]压测 [F5]满尘 [F6]跳波/Boss [F7]无敌 [F8]慢放 [F9]哈希 [F10]对象池 [F11]CSV [F12]结算",
                 x + 10, barY + 16);
         g.setFill(TEXT_ACCENT);
-        g.fillText("[Q]抽卡 [E]抑制剂 [R]大招 [T]声波 · [1-6]出牌/分支 · [Space]暂停 · [左键拖牌]施放/合成(0.2x慢放)",
+        g.fillText("右手:[左键]放牌 [右键]附魔 [中键/F]合成 [Q]抽 [X]抑制 [R]大招 [T]声波 · 左手:[Space/J]斩 [E/U]剑气 [C]弹反 [Shift]极闪 [Tab]冻结 [P]暂停",
                 x + 10, barY + 34);
 
         g.restore();

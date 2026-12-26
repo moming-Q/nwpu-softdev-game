@@ -53,9 +53,10 @@ public final class ArenaHazardZone {
     private static final Color SAND_WARN_FILL = Color.rgb(229, 50, 75, 0.20);
     private static final Color SAND_WARN_BORDER = Color.rgb(229, 50, 75, 0.88);
     private static final Color SAND_WARN_TEXT = Color.web("#FFD166");
-    private static final Color LABEL_MUTED = Color.rgb(208, 232, 240, 0.65);
+    private static final Color LABEL_INK = Color.rgb(14, 32, 41, 0.90);
+    private static final Color LABEL_LIGHT = Color.rgb(228, 244, 250, 0.94);
 
-    private static final Font FONT_LABEL = Font.font("Microsoft YaHei UI", FontWeight.BOLD, 11);
+    private static final Font FONT_LABEL = Font.font("Microsoft YaHei UI", FontWeight.BOLD, 11.5);
     private static final Font FONT_WARN = Font.font("Microsoft YaHei UI", FontWeight.BOLD, 13);
 
     private final int levelId;
@@ -229,10 +230,7 @@ public final class ArenaHazardZone {
             g.strokeLine(lx, bottomY, lx + Math.sin(elapsedSeconds * 3.0 + i) * 6.0, topY);
         }
         g.setGlobalAlpha(1.0);
-        g.setTextAlign(TextAlignment.CENTER);
-        g.setFont(FONT_LABEL);
-        g.setFill(LABEL_MUTED);
-        g.fillText("上升气流区 · 起跳滞空对空", (UPDRAFT_MIN_X + UPDRAFT_MAX_X) * 0.5, 286.0);
+        drawOutlinedLabel(g, "上升气流区 · 起跳滞空对空", (UPDRAFT_MIN_X + UPDRAFT_MAX_X) * 0.5, 286.0, FONT_LABEL, LABEL_LIGHT);
     }
 
     private void renderGlassZone(GraphicsContext g, PlayerView lower) {
@@ -246,22 +244,21 @@ public final class ArenaHazardZone {
             g.strokeLine(sx, 530.0, sx + 38.0, 516.0);
         }
 
-        // 阿锈位于玻璃化公路上时，在地面线下方绘制 alpha=0.22 垂直倒影
+        // 阿锈位于玻璃化公路上时，在地面线下方绘制柔和冷青渐变倒影（告别旧版硬方块倒影）
         if (lower != null && lower.active() && !lower.downed() && isInGlassZone(lower.x())) {
             double airLift = Math.max(0.0, GROUND_Y - lower.y());
+            double fade = Math.max(0.28, 1.0 - airLift / 220.0);
             double rx = lower.x();
-            double ry = GROUND_Y + 26.0 + airLift * 0.35;
+            double ry = GROUND_Y + 24.0;
+            g.setGlobalAlpha(0.32 * fade);
             g.setFill(GLASS_REFLECT_BODY);
-            g.fillRoundRect(rx - 12.0, ry, 24.0, 26.0, 6.0, 6.0);
-            g.fillOval(rx - 10.0, ry + 24.0, 20.0, 18.0);
+            g.fillOval(rx - 28.0 * fade, ry - 4.0, 56.0 * fade, 16.0);
+            g.fillOval(rx - 18.0 * fade, ry + 8.0, 36.0 * fade, 24.0 * fade);
             g.setFill(GLASS_REFLECT_VISOR);
-            double visorOffset = lower.facing() >= 0 ? 2.0 : -11.0;
-            g.fillRect(rx + visorOffset, ry + 31.0, 9.0, 4.0);
+            g.fillOval(rx - 9.0, ry + 2.0, 18.0, 5.0);
+            g.setGlobalAlpha(1.0);
         }
-        g.setTextAlign(TextAlignment.CENTER);
-        g.setFont(FONT_LABEL);
-        g.setFill(LABEL_MUTED);
-        g.fillText("玻璃化滑面 · 冲刺滑行 +35%", (GLASS_MIN_X + GLASS_MAX_X) * 0.5, 472.0);
+        drawOutlinedLabel(g, "玻璃化滑面 · 冲刺滑行 +35%", (GLASS_MIN_X + GLASS_MAX_X) * 0.5, 472.0, FONT_LABEL, LABEL_LIGHT);
     }
 
     private void renderSandtideWarning(GraphicsContext g, double elapsedSeconds) {
@@ -279,9 +276,17 @@ public final class ArenaHazardZone {
         g.setLineWidth(3.0);
         g.strokeLine(progressX, 488.0, progressX, 528.0);
 
+        drawOutlinedLabel(g, "沙潮来袭 · 准备跳跃!", 750.0, 484.0, FONT_WARN, SAND_WARN_TEXT);
+    }
+
+    private static void drawOutlinedLabel(GraphicsContext g, String text, double x, double y,
+                                          Font font, Color fill) {
         g.setTextAlign(TextAlignment.CENTER);
-        g.setFont(FONT_WARN);
-        g.setFill(SAND_WARN_TEXT);
-        g.fillText("沙潮来袭 · 准备跳跃!", 750.0, 484.0);
+        g.setFont(font);
+        g.setStroke(LABEL_INK);
+        g.setLineWidth(3.4);
+        g.strokeText(text, x, y);
+        g.setFill(fill);
+        g.fillText(text, x, y);
     }
 }

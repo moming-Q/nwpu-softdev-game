@@ -43,15 +43,22 @@ try {
     Copy-Item $fatJar $stageDir
 
     Write-Host "[2/3] 正在调用 $jpackageExe 生成免安装 app-image..." -ForegroundColor Cyan
-    & $jpackageExe `
-        --type app-image `
-        --name $AppName `
-        --app-version $Version `
-        --input $stageDir `
-        --main-jar "above-the-dome-all.jar" `
-        --main-class "com.nwpu.dome.Launcher" `
-        --dest $outDir `
-        --java-options "-Dfile.encoding=UTF-8"
+    $jpackageArgs = @(
+        "--type", "app-image",
+        "--name", $AppName,
+        "--app-version", $Version,
+        "--input", $stageDir,
+        "--main-jar", "above-the-dome-all.jar",
+        "--main-class", "com.nwpu.dome.Launcher",
+        "--dest", $outDir,
+        "--java-options", "-Dfile.encoding=UTF-8"
+    )
+    $iconPath = Join-Path $ProjectRoot "src\main\resources\assets\ui\app_icon.ico"
+    if (Test-Path $iconPath) {
+        Write-Host "      已检测到自定义图标：$iconPath" -ForegroundColor Gray
+        $jpackageArgs += @("--icon", $iconPath)
+    }
+    & $jpackageExe @jpackageArgs
 
     if ($LASTEXITCODE -ne 0) { throw "jpackage 执行失败" }
 

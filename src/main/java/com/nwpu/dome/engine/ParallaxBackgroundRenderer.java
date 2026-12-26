@@ -210,21 +210,42 @@ public final class ParallaxBackgroundRenderer {
 
     /**
      * 按四层视差顺序绘制固定逻辑尺寸 1280×720 的《地穹之上》战场背景。
+     * 若资源目录下存在对应关卡的整图背景 PNG（1-1/1-2/1-3），优先等比铺满绘制；
+     * 否则自动回退到通用远景图或程序化分层剪影背景。
      */
     public void render(GraphicsContext g, WorldView world, double elapsedSeconds) {
         int ashMark = (world != null) ? world.ashMark() : 50;
         int bossPhase = resolveBossPhase(world);
+        int levelId = (world instanceof BattleWorld bw) ? bw.getLevelId() : 1;
 
         g.save();
-        renderFarLayer(g, ashMark, bossPhase, elapsedSeconds);
-        renderMidLayer(g, elapsedSeconds);
-        renderNearLayer(g);
+        Optional<Image> fullLevelBg = assetManager.getImage(AssetManager.resolveLevelBackgroundKey(levelId));
+        if (fullLevelBg.isEmpty()
+                && assetManager.getImage(AssetKeys.BG_ASH_PLAIN_MID).isEmpty()
+                && assetManager.getImage(AssetKeys.BG_ASH_PLAIN_GROUND).isEmpty()) {
+            fullLevelBg = assetManager.getImage(AssetManager.BG_ASH_PLAIN_FAR);
+        }
+
+        if (fullLevelBg.isPresent()) {
+            drawCoverImage(g, fullLevelBg.get(), W, H);
+            // 保留轻薄地面发光参考线，确保下层落脚点在任意背景图上均清晰可读
+            g.setStroke(LANE_DIVIDER_GLOW);
+            g.setLineWidth(5.0);
+            g.strokeLine(0.0, LANE_Y, W, LANE_Y);
+            g.setStroke(LANE_DIVIDER_CORE);
+            g.setLineWidth(1.4);
+            g.strokeLine(0.0, LANE_Y, W, LANE_Y);
+        } else {
+            renderFarLayer(g, ashMark, bossPhase, elapsedSeconds);
+            renderMidLayer(g, elapsedSeconds);
+            renderNearLayer(g);
+        }
+
         if (bossPhase > 0) {
             renderBossOverlay(g, bossPhase, elapsedSeconds);
         }
         renderAshFlakes(g, ashMark, bossPhase);
         // 叠加一层 10%-13% 关卡主色调垂直渐变薄雾，拉开背景与实体明度差
-        int levelId = (world instanceof BattleWorld bw) ? bw.getLevelId() : 1;
         LinearGradient mist = levelId == 2 ? LEVEL2_MIST : (levelId == 3 ? LEVEL3_MIST : LEVEL1_MIST);
         g.setFill(mist);
         g.fillRect(0.0, 0.0, W, H);
@@ -245,7 +266,10 @@ public final class ParallaxBackgroundRenderer {
 
     private void renderFarLayer(GraphicsContext g, int ashMark, int bossPhase, double elapsedSeconds) {
         double farOffset = wrapOffset(scrollOffset * FAR_PARALLAX, W);
-        Optional<Image> skyOpt = assetManager.getImage(AssetKeys.BG_ASH_PLAIN_SKY);
+        Optional<Image> skyOpt = assetManager.getImage(AssetManager.BG_ASH_PLAIN_FAR);
+        if (skyOpt.isEmpty()) {
+            skyOpt = assetManager.getImage(AssetKeys.BG_ASH_PLAIN_SKY);
+        }
         if (skyOpt.isPresent()) {
             drawTiledLayer(g, skyOpt.get(), farOffset, 0.0, W, H);
             return;
@@ -490,6 +514,20 @@ public final class ParallaxBackgroundRenderer {
         for (double x = -wrapped; x < viewW; x += imgW) {
             g.drawImage(img, x, y, imgW, drawH);
         }
+    }
+
+    private void drawCoverImage(GraphicsContext g, Image img, double viewW, double viewH) {
+        double iw = img.getWidth();
+        double ih = img.getHeight();
+        if (iw <= 0.0 || ih <= 0.0) {
+            return;
+        }
+        double scale = Math.max(viewW / iw, viewH / ih);
+        double sw = viewW / scale;
+        double sh = viewH / scale;
+        double sx = (iw - sw) * 0.5;
+        double sy = (ih - sh) * 0.5;
+        g.drawImage(img, sx, sy, sw, sh, 0.0, 0.0, viewW, viewH);
     }
 
     private void initFlake(AshFlake flake, boolean anywhereOnScreen) {

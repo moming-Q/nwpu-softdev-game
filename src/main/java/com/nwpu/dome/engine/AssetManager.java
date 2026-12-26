@@ -44,6 +44,24 @@ public final class AssetManager {
     public static final String ICON_CARD_SONIC_STUN = "icons/card_sonic_stun.png";
     public static final String ICON_CARD_GALE_KNOCKBACK = "icons/card_gale_knockback.png";
 
+    /** 三关独立整图背景与通用远景回退逻辑键名（避免修改冻结的 com.nwpu.dome.api.AssetKeys）。 */
+    public static final String BG_LEVEL_1_ASH_WELL = "bg/level_1_ash_well.png";
+    public static final String BG_LEVEL_2_GLASS_HIGHWAY = "bg/level_2_glass_highway.png";
+    public static final String BG_LEVEL_3_TIDE_ABYSS = "bg/level_3_tide_abyss.png";
+    public static final String BG_ASH_PLAIN_FAR = "bg/ash_plain_far.png";
+
+    /** 图标与单关整图背景预加载清单（仅缓存原图，不生成无谓的受击闪白帧）。 */
+    private static final List<String> KNOWN_UI_AND_BG_KEYS = List.of(
+            ICON_CARD_PURIFY_HEAT,
+            ICON_CARD_SPORE_SLOW,
+            ICON_CARD_SONIC_STUN,
+            ICON_CARD_GALE_KNOCKBACK,
+            BG_LEVEL_1_ASH_WELL,
+            BG_LEVEL_2_GLASS_HIGHWAY,
+            BG_LEVEL_3_TIDE_ABYSS,
+            BG_ASH_PLAIN_FAR
+    );
+
     /** 全部已知场景分层、角色、设施与落灰原怪物/Boss 逻辑贴图键名（共 11 项）。 */
     private static final List<String> KNOWN_SPRITE_KEYS = List.of(
             AssetKeys.BG_ASH_PLAIN_SKY,
@@ -101,6 +119,29 @@ public final class AssetManager {
             case GALE_KNOCKBACK -> ICON_CARD_GALE_KNOCKBACK;
         };
         return getImage(key);
+    }
+
+    /**
+     * 解析关卡对应的独立背景图逻辑键名（未匹配关卡回退至通用远景 {@link #BG_ASH_PLAIN_FAR}）。
+     */
+    public static String resolveLevelBackgroundKey(int levelId) {
+        return switch (levelId) {
+            case 1 -> BG_LEVEL_1_ASH_WELL;
+            case 2 -> BG_LEVEL_2_GLASS_HIGHWAY;
+            case 3 -> BG_LEVEL_3_TIDE_ABYSS;
+            default -> BG_ASH_PLAIN_FAR;
+        };
+    }
+
+    /**
+     * 获取指定关卡的独立背景图，缺失时自动回退至 {@link #BG_ASH_PLAIN_FAR}。
+     */
+    public Optional<Image> getLevelBackgroundImage(int levelId) {
+        Optional<Image> levelBg = getImage(resolveLevelBackgroundKey(levelId));
+        if (levelBg.isPresent()) {
+            return levelBg;
+        }
+        return getImage(BG_ASH_PLAIN_FAR);
     }
 
     /**
@@ -204,6 +245,11 @@ public final class AssetManager {
                 } catch (Throwable t) {
                     LOGGER.log(Level.FINE, "预生成受击闪白帧失败，保留主贴图: " + key, t);
                 }
+            }
+        }
+        for (String key : KNOWN_UI_AND_BG_KEYS) {
+            if (getImage(key).isPresent()) {
+                loaded++;
             }
         }
         return loaded;

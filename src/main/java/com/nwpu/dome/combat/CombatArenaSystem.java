@@ -1397,6 +1397,11 @@ public final class CombatArenaSystem implements GameSystem {
         return eliteEnemyIds.size();
     }
 
+    /** 只读查询 Boss《潮喉》当前蓄力进度（0.0..1.0，供渲染层单调推进抬剑帧）。 */
+    public double getBossChargeProgress() {
+        return bossController.getChargeProgress();
+    }
+
     // ===== 同包测试与组件只读访问 =====
 
     EnemyCombatSystem getEnemyCombatSystem() {

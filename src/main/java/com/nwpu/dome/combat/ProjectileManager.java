@@ -214,9 +214,11 @@ public final class ProjectileManager {
         }
     }
 
-    // ===== 全局冻结色彩语义：敌方警示红 #E5324B 绝不用于己方特效 =====
+    // ===== 全局冻结色彩语义：敌方警示红 #E5324B 绝不用于己方特效（三层靶心：墨 / 奶白 / 亮红） =====
     public static final Color COLOR_HOSTILE_RED = Color.web("#E5324B");
-    private static final Color COLOR_HOSTILE_FILL = Color.rgb(229, 50, 75, 0.20);
+    private static final Color COLOR_BULLSEYE_INK = Color.web("#0E2029");
+    private static final Color COLOR_BULLSEYE_CREAM = Color.web("#FFF6E8");
+    private static final Color COLOR_HOSTILE_FILL = Color.rgb(229, 50, 75, 0.22);
     private static final Color COLOR_HOSTILE_GLOW = Color.rgb(229, 50, 75, 0.36);
     private static final Color COLOR_HOSTILE_LINE_CORE = Color.rgb(255, 224, 228, 0.96);
     private static final Color COLOR_WAVE_SPIKE_DARK = Color.rgb(168, 22, 46, 0.95);
@@ -784,21 +786,21 @@ public final class ProjectileManager {
         }
         g.setGlobalAlpha(1.0);
 
-        // 2. 落石预警红圈（#E5324B）
+        // 2. 落石预警红圈（三层叠描：9px 墨 / 6px 奶白 / 3px 亮红，确保三关高对比防隐身）
         for (int i = 0; i < activeMeteors.size(); i++) {
             MeteorStrike m = activeMeteors.get(i);
             double progress = Math.max(0.0, Math.min(1.0, m.elapsed / m.duration));
+            double ry = m.radius * 0.42;
             g.setFill(COLOR_HOSTILE_FILL);
-            g.fillOval(m.x - m.radius, m.y - m.radius * 0.42, m.radius * 2.0, m.radius * 0.84);
-            g.setStroke(COLOR_HOSTILE_RED);
-            g.setLineWidth(2.2);
-            g.strokeOval(m.x - m.radius, m.y - m.radius * 0.42, m.radius * 2.0, m.radius * 0.84);
+            g.fillOval(m.x - m.radius, m.y - ry, m.radius * 2.0, ry * 2.0);
+            strokeBullseyeEllipse(g, m.x, m.y, m.radius, ry, 9.0, 6.0, 3.0);
             double inner = m.radius * (1.0 - progress);
-            g.setLineWidth(1.6);
-            g.strokeOval(m.x - inner, m.y - inner * 0.42, inner * 2.0, inner * 0.84);
+            if (inner > 2.0) {
+                strokeBullseyeEllipse(g, m.x, m.y, inner, inner * 0.42, 4.5, 2.8, 1.4);
+            }
         }
 
-        // 3. 抛物线圆弹的地面收缩落点红圈预警
+        // 3. 抛物线圆弹的地面收缩落点红圈预警（三层叠描：9px 墨 / 6px 奶白 / 3px 亮红）
         for (int i = 0; i < activeProjectiles.size(); i++) {
             Projectile p = activeProjectiles.get(i);
             if (!p.hasLandingWarning || p.totalFlightSec <= 0.0) {
@@ -806,14 +808,14 @@ public final class ProjectileManager {
             }
             double progress = Math.max(0.0, Math.min(1.0, p.age / p.totalFlightSec));
             double wr = p.warningRadius;
+            double wry = wr * 0.36;
             g.setFill(COLOR_HOSTILE_FILL);
-            g.fillOval(p.landX - wr, p.landY - wr * 0.36, wr * 2.0, wr * 0.72);
-            g.setStroke(COLOR_HOSTILE_RED);
-            g.setLineWidth(1.8);
-            g.strokeOval(p.landX - wr, p.landY - wr * 0.36, wr * 2.0, wr * 0.72);
+            g.fillOval(p.landX - wr, p.landY - wry, wr * 2.0, wry * 2.0);
+            strokeBullseyeEllipse(g, p.landX, p.landY, wr, wry, 9.0, 6.0, 3.0);
             double shrink = wr * (1.0 - progress);
-            g.setLineWidth(1.5);
-            g.strokeOval(p.landX - shrink, p.landY - shrink * 0.36, shrink * 2.0, shrink * 0.72);
+            if (shrink > 2.0) {
+                strokeBullseyeEllipse(g, p.landX, p.landY, shrink, shrink * 0.36, 4.5, 2.8, 1.4);
+            }
         }
 
         // 4. 所有弹幕实体（圆弹 / 尖菱光针 / 贴地锯齿岩刺波 / 友方剑气与金反弹弹）
@@ -843,20 +845,34 @@ public final class ProjectileManager {
                 g.setFill(COLOR_CORE_WHITE);
                 g.fillOval(p.x - r * 0.45, p.y - r * 0.45, r * 0.9, r * 0.9);
             } else {
-                // 统一敌方警示红 #E5324B 圆弹（清晰区别于尖弹与友方）
+                // 三层高对比同心靶心圆弹：外墨环 #0E2029 (r+5) → 奶白隔离环 #FFF6E8 (r+3) → 亮红弹芯 #E5324B (r)
                 double r = p.radius;
-                g.setFill(COLOR_HOSTILE_GLOW);
-                g.fillOval(p.x - r * 1.65, p.y - r * 1.65, r * 3.3, r * 3.3);
+                double inkR = r + 5.0;
+                double creamR = r + 3.0;
+                g.setFill(COLOR_BULLSEYE_INK);
+                g.fillOval(p.x - inkR, p.y - inkR, inkR * 2.0, inkR * 2.0);
+                g.setFill(COLOR_BULLSEYE_CREAM);
+                g.fillOval(p.x - creamR, p.y - creamR, creamR * 2.0, creamR * 2.0);
                 g.setFill(COLOR_HOSTILE_RED);
                 g.fillOval(p.x - r, p.y - r, r * 2.0, r * 2.0);
-                g.setStroke(COLOR_CORE_WHITE);
-                g.setLineWidth(1.4);
-                g.strokeOval(p.x - r, p.y - r, r * 2.0, r * 2.0);
                 g.setFill(COLOR_HOSTILE_LINE_CORE);
-                g.fillOval(p.x - r * 0.42, p.y - r * 0.42, r * 0.84, r * 0.84);
+                g.fillOval(p.x - r * 0.36, p.y - r * 0.44, r * 0.62, r * 0.62);
             }
         }
         g.restore();
+    }
+
+    private static void strokeBullseyeEllipse(GraphicsContext g, double cx, double cy, double rx, double ry,
+                                              double inkW, double creamW, double redW) {
+        g.setStroke(COLOR_BULLSEYE_INK);
+        g.setLineWidth(inkW);
+        g.strokeOval(cx - rx, cy - ry, rx * 2.0, ry * 2.0);
+        g.setStroke(COLOR_BULLSEYE_CREAM);
+        g.setLineWidth(creamW);
+        g.strokeOval(cx - rx, cy - ry, rx * 2.0, ry * 2.0);
+        g.setStroke(COLOR_HOSTILE_RED);
+        g.setLineWidth(redW);
+        g.strokeOval(cx - rx, cy - ry, rx * 2.0, ry * 2.0);
     }
 
     private void renderSharpNeedle(GraphicsContext g, Projectile p) {
@@ -867,7 +883,7 @@ public final class ProjectileManager {
         double py = nx;
         double tip = 14.0;
         double tail = 12.0;
-        double halfW = 4.2;
+        double halfW = 4.5;
 
         diamondX[0] = p.x + nx * tip;
         diamondY[0] = p.y + ny * tip;
@@ -878,11 +894,14 @@ public final class ProjectileManager {
         diamondX[3] = p.x - px * halfW;
         diamondY[3] = p.y - py * halfW;
 
+        g.setStroke(COLOR_BULLSEYE_INK);
+        g.setLineWidth(6.5);
+        g.strokePolygon(diamondX, diamondY, 4);
+        g.setStroke(COLOR_BULLSEYE_CREAM);
+        g.setLineWidth(3.8);
+        g.strokePolygon(diamondX, diamondY, 4);
         g.setFill(COLOR_HOSTILE_RED);
         g.fillPolygon(diamondX, diamondY, 4);
-        g.setStroke(COLOR_HOSTILE_LINE_CORE);
-        g.setLineWidth(1.4);
-        g.strokePolygon(diamondX, diamondY, 4);
     }
 
     private void renderSawtoothGroundWave(GraphicsContext g, Projectile p) {
@@ -896,11 +915,14 @@ public final class ProjectileManager {
             spikeY[1] = baseY - h;
             spikeX[2] = cx + 10.0;
             spikeY[2] = baseY;
+            g.setStroke(COLOR_BULLSEYE_INK);
+            g.setLineWidth(6.5);
+            g.strokePolygon(spikeX, spikeY, 3);
+            g.setStroke(COLOR_BULLSEYE_CREAM);
+            g.setLineWidth(3.6);
+            g.strokePolygon(spikeX, spikeY, 3);
             g.setFill(k == 0 ? COLOR_HOSTILE_RED : COLOR_WAVE_SPIKE_DARK);
             g.fillPolygon(spikeX, spikeY, 3);
-            g.setStroke(COLOR_HOSTILE_LINE_CORE);
-            g.setLineWidth(1.3);
-            g.strokePolygon(spikeX, spikeY, 3);
         }
     }
 

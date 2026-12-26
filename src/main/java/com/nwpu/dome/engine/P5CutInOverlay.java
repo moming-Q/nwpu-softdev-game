@@ -62,7 +62,7 @@ public final class P5CutInOverlay {
     private static final double SHAKE_AMPLITUDE_PX = 2.0;
 
     /** 拓荒者 07 Cut-in 立绘资源逻辑键名。 */
-    private static final String CUTIN_SPRITE_KEY = "sprites/pioneer_07_cutin.png";
+    private static final String CUTIN_SPRITE_KEY = AssetManager.SPRITE_CAPTAIN_CUTIN;
 
     /**
      * 大招 Cut-in 主题风格，按释放瞬间的灰纹值自动选择。
@@ -178,7 +178,7 @@ public final class P5CutInOverlay {
             -155, 220, 212, -160
     };
     private static final double[] VISOR_FLARE_Y = {
-            -24, -18, -13, -19
+            -64, -58, -53, -59
     };
 
     static {
@@ -501,13 +501,13 @@ public final class P5CutInOverlay {
         g.rotate(-BANNER_SLANT_DEG * 0.45);
 
         if (portrait != null) {
-            double targetH = 290.0;
+            double targetH = 296.0;
             double aspect = portrait.getHeight() > 0.0 ? (portrait.getWidth() / portrait.getHeight()) : 1.0;
-            double targetW = Math.min(340.0, targetH * aspect);
-            g.drawImage(portrait, -targetW * 0.5, -targetH * 0.52, targetW, targetH);
-            // 叠加一道横贯目部的荧光青高光锋芒，强化 P5 切镜冲击
+            double targetW = targetH * aspect;
+            g.drawImage(portrait, -targetW * 0.5, -targetH * 0.49, targetW, targetH);
+            // 叠加一道贴合眼罩位置的柔和荧光青高光锋芒，强化 P5 切镜冲击
             g.setFill(COLOR_VISOR_CYAN);
-            g.setGlobalAlpha(0.55);
+            g.setGlobalAlpha(0.36);
             g.fillPolygon(VISOR_FLARE_X, VISOR_FLARE_Y, 4);
             g.setGlobalAlpha(1.0);
         } else {

@@ -433,7 +433,7 @@ public final class TideThroatBossController {
         }
 
         double centerX = boss.getX();
-        double topY = boss.getY() - BOSS_RADIUS - 34.0;
+        double topY = Math.min(boss.getY() - BOSS_RADIUS - 34.0, 226.0);
 
         g.save();
         if (charging) {

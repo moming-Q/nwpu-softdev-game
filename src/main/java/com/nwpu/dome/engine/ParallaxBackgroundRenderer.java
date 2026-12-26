@@ -140,6 +140,8 @@ public final class ParallaxBackgroundRenderer {
 
     private static final Color LANE_DIVIDER_GLOW = Color.web("#5eead4", 0.22);
     private static final Color LANE_DIVIDER_CORE = Color.web("#5eead4", 0.72);
+    private static final Color LANE_SOFT_INK = Color.rgb(14, 32, 41, 0.34);
+    private static final Color LANE_SOFT_CYAN = Color.rgb(94, 234, 212, 0.16);
     private static final Color LANE_CRACK_COLOR = Color.rgb(128, 174, 188, 0.20);
     private static final Color LANE_RIPPLE_COLOR = Color.rgb(190, 212, 220, 0.12);
 
@@ -228,12 +230,12 @@ public final class ParallaxBackgroundRenderer {
 
         if (fullLevelBg.isPresent()) {
             drawCoverImage(g, fullLevelBg.get(), W, H);
-            // 保留轻薄地面发光参考线，确保下层落脚点在任意背景图上均清晰可读
-            g.setStroke(LANE_DIVIDER_GLOW);
-            g.setLineWidth(5.0);
-            g.strokeLine(0.0, LANE_Y, W, LANE_Y);
-            g.setStroke(LANE_DIVIDER_CORE);
-            g.setLineWidth(1.4);
+            // 极轻柔地面参考线（暗墨压边 + 低透明冷青微光，避免亮荧光条割裂手绘地面）
+            g.setStroke(LANE_SOFT_INK);
+            g.setLineWidth(3.0);
+            g.strokeLine(0.0, LANE_Y + 1.0, W, LANE_Y + 1.0);
+            g.setStroke(LANE_SOFT_CYAN);
+            g.setLineWidth(1.0);
             g.strokeLine(0.0, LANE_Y, W, LANE_Y);
         } else {
             renderFarLayer(g, ashMark, bossPhase, elapsedSeconds);

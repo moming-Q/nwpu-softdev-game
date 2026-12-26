@@ -45,21 +45,33 @@ public final class AssetManager {
     public static final String ICON_CARD_GALE_KNOCKBACK = "icons/card_gale_knockback.png";
 
     /** 三关独立整图背景与通用远景回退逻辑键名（避免修改冻结的 com.nwpu.dome.api.AssetKeys）。 */
+    public static final String BG_MENU_COVER = "bg/menu_cover.jpg";
     public static final String BG_LEVEL_1_ASH_WELL = "bg/level_1_ash_well.png";
     public static final String BG_LEVEL_2_GLASS_HIGHWAY = "bg/level_2_glass_highway.png";
     public static final String BG_LEVEL_3_TIDE_ABYSS = "bg/level_3_tide_abyss.png";
     public static final String BG_ASH_PLAIN_FAR = "bg/ash_plain_far.png";
 
-    /** 图标与单关整图背景预加载清单（仅缓存原图，不生成无谓的受击闪白帧）。 */
+    /** Cut-in 半身立绘与多帧动作精灵表逻辑键名（避免修改冻结的 com.nwpu.dome.api.AssetKeys）。 */
+    public static final String SPRITE_CAPTAIN_CUTIN = "sprites/pioneer_07_cutin.png";
+    public static final String SHEET_VANGUARD_RUN = "sprites/pioneer_vanguard_run_sheet.png";
+    public static final String SHEET_VANGUARD_ATTACK = "sprites/pioneer_vanguard_attack_sheet.png";
+    public static final String SHEET_BOSS_TIDE_THROAT = "sprites/boss_tide_throat_3frame_sheet.png";
+
+    /** 图标、背景、Cut-in 立绘与动作表预加载清单（仅缓存原图，不生成无谓的受击闪白帧）。 */
     private static final List<String> KNOWN_UI_AND_BG_KEYS = List.of(
             ICON_CARD_PURIFY_HEAT,
             ICON_CARD_SPORE_SLOW,
             ICON_CARD_SONIC_STUN,
             ICON_CARD_GALE_KNOCKBACK,
+            BG_MENU_COVER,
             BG_LEVEL_1_ASH_WELL,
             BG_LEVEL_2_GLASS_HIGHWAY,
             BG_LEVEL_3_TIDE_ABYSS,
-            BG_ASH_PLAIN_FAR
+            BG_ASH_PLAIN_FAR,
+            SPRITE_CAPTAIN_CUTIN,
+            SHEET_VANGUARD_RUN,
+            SHEET_VANGUARD_ATTACK,
+            SHEET_BOSS_TIDE_THROAT
     );
 
     /** 全部已知场景分层、角色、设施与落灰原怪物/Boss 逻辑贴图键名（共 11 项）。 */
@@ -79,8 +91,10 @@ public final class AssetManager {
 
     private final Map<String, Image> imageCache = new HashMap<>();
     private final Map<String, Image> hitFlashCache = new HashMap<>();
+    private final Map<String, Image> cyanSilhouetteCache = new HashMap<>();
     private final Map<String, Image[]> spriteSheetCache = new HashMap<>();
     private final Map<String, Image[]> spriteSheetHitFlashCache = new HashMap<>();
+    private final Map<String, Image[]> spriteSheetCyanSilhouetteCache = new HashMap<>();
 
     public Optional<Image> getImage(String assetKey) {
         if (assetKey == null || assetKey.isBlank()) {
@@ -297,7 +311,62 @@ public final class AssetManager {
         return frames;
     }
 
+    /**
+     * 获取某贴图的预生成“冷青残影剪影帧”（{@code #5EEAD4}，供冲刺残影零 setEffect 绘制）。
+     */
+    public Optional<Image> getCyanSilhouetteImage(String assetKey) {
+        if (assetKey == null || assetKey.isBlank()) {
+            return Optional.empty();
+        }
+        if (cyanSilhouetteCache.containsKey(assetKey)) {
+            return Optional.ofNullable(cyanSilhouetteCache.get(assetKey));
+        }
+        Optional<Image> baseOpt = getImage(assetKey);
+        if (baseOpt.isEmpty()) {
+            cyanSilhouetteCache.put(assetKey, null);
+            return Optional.empty();
+        }
+        Image cyan = buildTintedSilhouette(baseOpt.get(), 0.369, 0.918, 0.831, 0.88);
+        cyanSilhouetteCache.put(assetKey, cyan);
+        return Optional.of(cyan);
+    }
+
+    /**
+     * 获取水平精灵表每一帧对应的预烘焙“冷青残影剪影帧”数组（供冲刺/攻击残影零 setEffect 绘制）。
+     */
+    public Optional<Image[]> getSpriteSheetCyanSilhouetteFrames(String assetKey, int frameCount) {
+        if (assetKey == null || assetKey.isBlank() || frameCount <= 0) {
+            return Optional.empty();
+        }
+        String cacheKey = assetKey + "#" + frameCount;
+        if (spriteSheetCyanSilhouetteCache.containsKey(cacheKey)) {
+            return Optional.ofNullable(spriteSheetCyanSilhouetteCache.get(cacheKey));
+        }
+        Optional<Image[]> framesOpt = getSpriteSheetFrames(assetKey, frameCount);
+        if (framesOpt.isEmpty()) {
+            spriteSheetCyanSilhouetteCache.put(cacheKey, null);
+            return Optional.empty();
+        }
+        try {
+            Image[] srcFrames = framesOpt.get();
+            Image[] cyanFrames = new Image[srcFrames.length];
+            for (int i = 0; i < srcFrames.length; i++) {
+                cyanFrames[i] = buildTintedSilhouette(srcFrames[i], 0.369, 0.918, 0.831, 0.88);
+            }
+            spriteSheetCyanSilhouetteCache.put(cacheKey, cyanFrames);
+            return Optional.of(cyanFrames);
+        } catch (Throwable t) {
+            LOGGER.log(Level.FINE, "预生成精灵表冷青残影帧失败: " + cacheKey, t);
+            spriteSheetCyanSilhouetteCache.put(cacheKey, null);
+            return Optional.empty();
+        }
+    }
+
     private static Image buildWhiteSilhouette(Image source) {
+        return buildTintedSilhouette(source, 1.0, 1.0, 1.0, 1.0);
+    }
+
+    private static Image buildTintedSilhouette(Image source, double r, double g, double b, double alphaScale) {
         int w = (int) source.getWidth();
         int h = (int) source.getHeight();
         if (w <= 0 || h <= 0) {
@@ -313,7 +382,7 @@ public final class AssetManager {
             for (int x = 0; x < w; x++) {
                 Color c = reader.getColor(x, y);
                 if (c.getOpacity() > 0.05) {
-                    writer.setColor(x, y, Color.color(1.0, 1.0, 1.0, c.getOpacity()));
+                    writer.setColor(x, y, Color.color(r, g, b, c.getOpacity() * alphaScale));
                 } else {
                     writer.setColor(x, y, Color.TRANSPARENT);
                 }
@@ -325,7 +394,9 @@ public final class AssetManager {
     public void clear() {
         imageCache.clear();
         hitFlashCache.clear();
+        cyanSilhouetteCache.clear();
         spriteSheetCache.clear();
         spriteSheetHitFlashCache.clear();
+        spriteSheetCyanSilhouetteCache.clear();
     }
 }

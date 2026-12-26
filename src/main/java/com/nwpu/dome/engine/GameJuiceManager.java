@@ -1,11 +1,13 @@
 package com.nwpu.dome.engine;
 
+import com.nwpu.dome.api.AssetKeys;
 import com.nwpu.dome.api.Element;
 import com.nwpu.dome.api.EnemyView;
 import com.nwpu.dome.api.EventBus;
 import com.nwpu.dome.api.GameEvent;
 import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.effect.BlendMode;
+import javafx.scene.image.Image;
 import javafx.scene.paint.Color;
 import javafx.scene.shape.ArcType;
 import javafx.scene.text.Font;
@@ -17,6 +19,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Random;
 
 /**
@@ -122,6 +125,8 @@ public final class GameJuiceManager {
     private static final Color COLOR_GALE_GOLD_ACCENT = Color.rgb(255, 228, 140, 0.82);
 
     // 四元素差异化刀光预缓存色板（零每帧 Color.web / Color.color，纯 SRC_OVER）
+    private static final Color COLOR_SLASH_INK_SMOKE = Color.rgb(14, 32, 41, 0.86);
+    private static final Color COLOR_SLASH_INK_HAZE = Color.rgb(14, 32, 41, 0.46);
     private static final Color COLOR_SLASH_HEAT_OUTER = Color.rgb(242, 166, 90, 0.36);
     private static final Color COLOR_SLASH_HEAT_MAIN = Color.rgb(242, 166, 90, 0.88);
     private static final Color COLOR_SLASH_HEAT_CORE = Color.rgb(255, 245, 214, 0.96);
@@ -164,6 +169,7 @@ public final class GameJuiceManager {
     private final double[] slashPolyY = new double[(SLASH_ARC_SEGMENTS + 1) * 2];
 
     private final Random visualRandom;
+    private AssetManager assetManager;
 
     // 1. 分层顿帧与 Trauma² 震屏状态
     private double hitstopRemaining = 0.0;
@@ -242,6 +248,11 @@ public final class GameJuiceManager {
             handSlotLift[i] = 0.0;
             handSlotScale[i] = 1.0;
         }
+    }
+
+    /** 注入资源管理器以启用真实浪客剪影冲刺残影（缺图时自动回退矢量剪影）。 */
+    public void setAssetManager(AssetManager assetManager) {
+        this.assetManager = assetManager;
     }
 
     // ==================== 1. 分层顿帧（Hitstop） ====================
@@ -552,9 +563,9 @@ public final class GameJuiceManager {
         } else {
             slash.color = COLOR_DEFAULT_STEEL;
         }
-        slash.radius = (clampedStep == 3 ? 66.0 * 1.35 : 64.0);
+        slash.radius = (clampedStep == 3 ? 92.0 * 1.32 : 86.0);
         slash.age = 0.0;
-        slash.life = (clampedStep == 3) ? 0.24 : 0.18;
+        slash.life = (clampedStep == 3) ? 0.25 : 0.19;
         activeSlashes.add(slash);
     }
 
@@ -1190,23 +1201,47 @@ public final class GameJuiceManager {
     }
 
     private void renderAfterimages(GraphicsContext g) {
+        Image realGhost = null;
+        if (assetManager != null) {
+            Optional<Image[]> runCyan = assetManager.getSpriteSheetCyanSilhouetteFrames(
+                    AssetManager.SHEET_VANGUARD_RUN, 4);
+            if (runCyan.isPresent() && runCyan.get().length > 0) {
+                realGhost = runCyan.get()[0];
+            } else {
+                realGhost = assetManager.getCyanSilhouetteImage(AssetKeys.CHAR_LOWER_VANGUARD).orElse(null);
+            }
+        }
         for (int i = 0; i < activeAfterimages.size(); i++) {
             DashAfterimage ghost = activeAfterimages.get(i);
             double t = clamp01(ghost.age / ghost.life);
-            double alpha = (1.0 - t) * 0.55;
+            double alpha = (1.0 - t) * 0.56;
             g.save();
             g.translate(ghost.x, ghost.y);
             g.scale(ghost.facing, 1.0);
             g.setGlobalAlpha(alpha);
 
-            g.setFill(COLOR_AFTERIMAGE_FILL);
-            g.fillRoundRect(-16.0, -34.0, 32.0, 54.0, 12.0, 12.0);
-            g.fillOval(-12.0, -52.0, 24.0, 24.0);
-            g.setFill(COLOR_AFTERIMAGE_VISOR);
-            g.fillRect(0.0, -44.0, 11.0, 5.0);
+            if (realGhost != null) {
+                g.drawImage(realGhost, -60.0, -98.0, 120.0, 120.0);
+                // 2 道高速冲刺风线（深岩青墨衬底 + 冷青锋线）
+                g.setStroke(COLOR_SLASH_INK_SMOKE);
+                g.setLineWidth(4.0);
+                g.strokeLine(-56.0, -24.0, -10.0, -24.0);
+                g.strokeLine(-48.0, -6.0, 4.0, -6.0);
+                g.setStroke(COLOR_CYAN_ACCENT);
+                g.setLineWidth(1.8);
+                g.strokeLine(-54.0, -24.0, -12.0, -24.0);
+                g.strokeLine(-46.0, -6.0, 2.0, -6.0);
+            } else {
+                g.setFill(COLOR_AFTERIMAGE_FILL);
+                g.fillRoundRect(-16.0, -34.0, 32.0, 54.0, 12.0, 12.0);
+                g.fillOval(-12.0, -52.0, 24.0, 24.0);
+                g.setFill(COLOR_AFTERIMAGE_VISOR);
+                g.fillRect(0.0, -44.0, 11.0, 5.0);
+            }
 
             g.restore();
         }
+        g.setGlobalAlpha(1.0);
     }
 
     private void renderShockwaves(GraphicsContext g) {
@@ -1566,78 +1601,112 @@ public final class GameJuiceManager {
         g.setGlobalAlpha(1.0);
     }
 
-    private void renderUnenchantedSlash(GraphicsContext g, double r, double startAngle, double extent,
-                                        Color color, int comboStep, double t, double alpha) {
-        // 外层元素光弧
-        g.setGlobalAlpha(alpha * 0.58);
-        g.setStroke(color);
-        g.setLineWidth((comboStep == 3 ? 22.0 : 15.0) * (1.0 - t * 0.55));
-        g.strokeArc(-r, -r * 0.76, r * 2.0, r * 1.52, startAngle, extent, ArcType.OPEN);
-
-        // 内层锐利刀锋弧
-        g.setGlobalAlpha(alpha);
-        g.setStroke(COLOR_PURE_WHITE);
-        g.setLineWidth((comboStep == 3 ? 7.5 : 5.0) * (1.0 - t * 0.50));
-        double innerR = r * 0.96;
-        g.strokeArc(-innerR, -innerR * 0.74, innerR * 2.0, innerR * 1.48, startAngle + 6.0, extent - 12.0, ArcType.OPEN);
-    }
-
-    /** 高热刀光：宽锯齿火焰外缘 + 外晕 + 白热窄芯（参考 DomeVfx.drawSlashA，纯 SRC_OVER）。 */
-    private void renderHeatSlash(GraphicsContext g, double r, double headRad, double sweepRad, double alpha) {
-        int n = buildSlashCrescent(r, 0.78, headRad, sweepRad, 0.44, true);
+    private void renderInkCrescentBacking(GraphicsContext g, double r, double yAspect,
+                                          double headRad, double sweepRad, double thickRatio,
+                                          boolean sawtoothOuter, double alpha) {
+        int inkN = buildSlashCrescent(r * 1.07, yAspect, headRad + 0.03, sweepRad * 1.04,
+                Math.min(0.58, thickRatio + 0.09), sawtoothOuter);
         g.save();
         g.scale(1.08, 1.08);
         g.setGlobalAlpha(alpha * 0.48);
+        g.setFill(COLOR_SLASH_INK_HAZE);
+        g.fillPolygon(slashPolyX, slashPolyY, inkN);
+        g.restore();
+
+        g.setGlobalAlpha(alpha * 0.90);
+        g.setFill(COLOR_SLASH_INK_SMOKE);
+        g.fillPolygon(slashPolyX, slashPolyY, inkN);
+    }
+
+    private void renderUnenchantedSlash(GraphicsContext g, double r, double startAngle, double extent,
+                                        Color color, int comboStep, double t, double alpha) {
+        double headRad = Math.toRadians(startAngle + extent);
+        double sweepRad = Math.toRadians(extent);
+        double thick = (comboStep == 3) ? 0.34 : 0.28;
+        // 1. 深岩青墨烟外缘
+        renderInkCrescentBacking(g, r, 0.78, headRad, sweepRad, thick, false, alpha);
+        // 2. 中层钢青/极性主弧
+        int n = buildSlashCrescent(r, 0.78, headRad, sweepRad, thick, false);
+        g.setGlobalAlpha(alpha * 0.92);
+        g.setFill(color);
+        g.fillPolygon(slashPolyX, slashPolyY, n);
+        // 3. 内芯纯白锋刃高光
+        int coreN = buildSlashCrescent(r * 0.93, 0.76, headRad - 0.06, sweepRad * 0.86, 0.12, false);
+        g.setGlobalAlpha(alpha);
+        g.setFill(COLOR_PURE_WHITE);
+        g.fillPolygon(slashPolyX, slashPolyY, coreN);
+    }
+
+    /** 高热刀光：深岩青墨烟边 + 宽锯齿火焰外缘 + 白热窄芯（纯 SRC_OVER）。 */
+    private void renderHeatSlash(GraphicsContext g, double r, double headRad, double sweepRad, double alpha) {
+        renderInkCrescentBacking(g, r, 0.78, headRad, sweepRad, 0.44, true, alpha);
+
+        int n = buildSlashCrescent(r, 0.78, headRad, sweepRad, 0.44, true);
+        g.save();
+        g.scale(1.06, 1.06);
+        g.setGlobalAlpha(alpha * 0.42);
         g.setFill(COLOR_SLASH_HEAT_OUTER);
         g.fillPolygon(slashPolyX, slashPolyY, n);
         g.restore();
 
-        g.setGlobalAlpha(alpha * 0.92);
+        g.setGlobalAlpha(alpha * 0.94);
         g.setFill(COLOR_SLASH_HEAT_MAIN);
         g.fillPolygon(slashPolyX, slashPolyY, n);
 
-        int coreN = buildSlashCrescent(r * 0.90, 0.76, headRad - 0.08, sweepRad * 0.84, 0.14, false);
+        int coreN = buildSlashCrescent(r * 0.91, 0.76, headRad - 0.08, sweepRad * 0.84, 0.14, false);
         g.setGlobalAlpha(alpha);
         g.setFill(COLOR_SLASH_HEAT_CORE);
         g.fillPolygon(slashPolyX, slashPolyY, coreN);
     }
 
-    /** 孢子刀光：有机厚月牙 + 后缘垂滴孢子尾迹。 */
+    /** 孢子刀光：深岩青墨烟边 + 有机厚月牙 + 纯白刃脊 + 后缘垂滴孢子尾迹。 */
     private void renderSporeSlash(GraphicsContext g, double r, double headRad, double sweepRad, double t, double alpha) {
+        renderInkCrescentBacking(g, r, 0.78, headRad, sweepRad, 0.35, false, alpha);
+
         int n = buildSlashCrescent(r, 0.78, headRad, sweepRad, 0.35, false);
         g.save();
-        g.scale(1.07, 1.07);
-        g.setGlobalAlpha(alpha * 0.46);
+        g.scale(1.05, 1.05);
+        g.setGlobalAlpha(alpha * 0.42);
         g.setFill(COLOR_SLASH_SPORE_OUTER);
         g.fillPolygon(slashPolyX, slashPolyY, n);
         g.restore();
 
-        g.setGlobalAlpha(alpha * 0.90);
+        g.setGlobalAlpha(alpha * 0.92);
         g.setFill(COLOR_SLASH_SPORE_MAIN);
         g.fillPolygon(slashPolyX, slashPolyY, n);
 
-        // 4 颗沿后缘向下垂落的孢子水滴尾迹
-        g.setFill(COLOR_SLASH_SPORE_DROP);
+        int coreN = buildSlashCrescent(r * 0.92, 0.76, headRad - 0.06, sweepRad * 0.82, 0.11, false);
+        g.setGlobalAlpha(alpha * 0.96);
+        g.setFill(COLOR_PURE_WHITE);
+        g.fillPolygon(slashPolyX, slashPolyY, coreN);
+
+        // 4 颗带墨边衬底的后缘垂落孢子水滴
         for (int d = 0; d < 4; d++) {
             double u = 0.18 + d * 0.21;
             double a = headRad - sweepRad * (1.0 - u);
             double dropR = r * (0.94 + (d % 2) * 0.06);
             double dx = Math.cos(a) * dropR - 4.0 * t;
-            double dy = Math.sin(a) * dropR * 0.78 + (10.0 + d * 5.0) * t;
-            double rx = (4.6 - d * 0.5) * (1.0 - t * 0.35);
+            double dy = Math.sin(a) * dropR * 0.78 + (12.0 + d * 6.0) * t;
+            double rx = (5.0 - d * 0.5) * (1.0 - t * 0.35);
             double ry = rx * (1.35 + t * 0.85);
-            g.setGlobalAlpha(alpha * (0.86 - d * 0.10));
+            g.setGlobalAlpha(alpha * 0.72);
+            g.setFill(COLOR_SLASH_INK_SMOKE);
+            g.fillOval(dx - rx - 1.5, dy - ry * 0.4 - 1.5, (rx + 1.5) * 2.0, (ry + 1.5) * 2.0);
+            g.setGlobalAlpha(alpha * (0.90 - d * 0.10));
+            g.setFill(COLOR_SLASH_SPORE_DROP);
             g.fillOval(dx - rx, dy - ry * 0.4, rx * 2.0, ry * 2.0);
         }
     }
 
-    /** 声波刀光：锐利窄月牙 + 3 道向外扩散的同心谐振弧环。 */
+    /** 声波刀光：深岩青墨烟边 + 锐利月牙 + 纯白刃芯 + 3 道墨边托底同心谐振弧环。 */
     private void renderSonicSlash(GraphicsContext g, double r, double startAngle, double extent,
                                   double headRad, double sweepRad, double t, double alpha) {
-        int n = buildSlashCrescent(r * 0.96, 0.80, headRad, sweepRad, 0.22, false);
+        renderInkCrescentBacking(g, r * 0.96, 0.80, headRad, sweepRad, 0.24, false, alpha);
+
+        int n = buildSlashCrescent(r * 0.96, 0.80, headRad, sweepRad, 0.24, false);
         g.save();
-        g.scale(1.06, 1.06);
-        g.setGlobalAlpha(alpha * 0.44);
+        g.scale(1.05, 1.05);
+        g.setGlobalAlpha(alpha * 0.40);
         g.setFill(COLOR_SLASH_SONIC_OUTER);
         g.fillPolygon(slashPolyX, slashPolyY, n);
         g.restore();
@@ -1646,23 +1715,35 @@ public final class GameJuiceManager {
         g.setFill(COLOR_SLASH_SONIC_MAIN);
         g.fillPolygon(slashPolyX, slashPolyY, n);
 
-        // 附加 3 道同心弧环（线宽递减、向外扩散）
+        int coreN = buildSlashCrescent(r * 0.92, 0.78, headRad - 0.05, sweepRad * 0.85, 0.10, false);
+        g.setGlobalAlpha(alpha);
+        g.setFill(COLOR_PURE_WHITE);
+        g.fillPolygon(slashPolyX, slashPolyY, coreN);
+
+        // 附加 3 道带深墨衬边的同心弧环（线宽递减、向外扩散）
         for (int k = 1; k <= 3; k++) {
             double rr = r * (0.58 + 0.24 * k + 0.12 * t);
-            double ringAlpha = alpha * (0.88 - k * 0.20);
-            g.setGlobalAlpha(Math.max(0.0, ringAlpha));
+            double ringAlpha = Math.max(0.0, alpha * (0.88 - k * 0.20));
+            double lw = Math.max(1.2, 3.8 - k * 0.7);
+            g.setGlobalAlpha(ringAlpha * 0.70);
+            g.setStroke(COLOR_SLASH_INK_SMOKE);
+            g.setLineWidth(lw + 2.6);
+            g.strokeArc(-rr, -rr * 0.80, rr * 2.0, rr * 1.60, startAngle + k * 4.0, extent - k * 8.0, ArcType.OPEN);
+            g.setGlobalAlpha(ringAlpha);
             g.setStroke(k == 1 ? COLOR_SLASH_SONIC_RING : COLOR_SLASH_SONIC_MAIN);
-            g.setLineWidth(Math.max(1.2, 3.6 - k * 0.7));
+            g.setLineWidth(lw);
             g.strokeArc(-rr, -rr * 0.80, rr * 2.0, rr * 1.60, startAngle + k * 4.0, extent - k * 8.0, ArcType.OPEN);
         }
     }
 
-    /** 气浪刀光：细长高速双弧 + 水平风刃切线。 */
+    /** 气浪刀光：深岩青墨烟边 + 细长高速双弧 + 纯白刃芯 + 水平风刃切线。 */
     private void renderGaleSlash(GraphicsContext g, double r, double headRad, double sweepRad, double t, double alpha) {
-        int n1 = buildSlashCrescent(r * 1.12, 0.68, headRad, sweepRad * 0.94, 0.19, false);
+        renderInkCrescentBacking(g, r * 1.12, 0.68, headRad, sweepRad * 0.94, 0.21, false, alpha);
+
+        int n1 = buildSlashCrescent(r * 1.12, 0.68, headRad, sweepRad * 0.94, 0.21, false);
         g.save();
-        g.scale(1.06, 1.06);
-        g.setGlobalAlpha(alpha * 0.42);
+        g.scale(1.05, 1.05);
+        g.setGlobalAlpha(alpha * 0.40);
         g.setFill(COLOR_SLASH_GALE_OUTER);
         g.fillPolygon(slashPolyX, slashPolyY, n1);
         g.restore();
@@ -1671,23 +1752,36 @@ public final class GameJuiceManager {
         g.setFill(COLOR_SLASH_GALE_MAIN);
         g.fillPolygon(slashPolyX, slashPolyY, n1);
 
+        int coreN = buildSlashCrescent(r * 1.05, 0.66, headRad - 0.05, sweepRad * 0.82, 0.09, false);
+        g.setGlobalAlpha(alpha);
+        g.setFill(COLOR_PURE_WHITE);
+        g.fillPolygon(slashPolyX, slashPolyY, coreN);
+
         // 偏移副弧形成高速双弧残像
-        int n2 = buildSlashCrescent(r * 0.86, 0.66, headRad - 0.06, sweepRad * 0.86, 0.15, false);
+        int n2 = buildSlashCrescent(r * 0.86, 0.66, headRad - 0.06, sweepRad * 0.86, 0.16, false);
         g.save();
-        g.translate(-10.0 - 6.0 * t, 0.0);
-        g.setGlobalAlpha(alpha * 0.76);
+        g.translate(-12.0 - 6.0 * t, 0.0);
+        g.setGlobalAlpha(alpha * 0.72);
+        g.setFill(COLOR_SLASH_INK_SMOKE);
+        g.fillPolygon(slashPolyX, slashPolyY, n2);
+        g.translate(1.5, 0.0);
+        g.setGlobalAlpha(alpha * 0.80);
         g.setFill(COLOR_SLASH_GALE_STREAK);
         g.fillPolygon(slashPolyX, slashPolyY, n2);
         g.restore();
 
         // 4 条高速水平风刃切线
-        g.setStroke(COLOR_SLASH_GALE_STREAK);
         for (int s = 0; s < 4; s++) {
             double yOff = (s - 1.5) * (r * 0.24);
             double xStart = r * (0.25 + 0.35 * t) - s * 8.0;
             double len = r * (0.58 - s * 0.06);
-            g.setGlobalAlpha(alpha * (0.78 - s * 0.12));
-            g.setLineWidth(s == 0 ? 2.4 : 1.7);
+            g.setGlobalAlpha(alpha * 0.65);
+            g.setStroke(COLOR_SLASH_INK_SMOKE);
+            g.setLineWidth(s == 0 ? 4.4 : 3.4);
+            g.strokeLine(xStart, yOff, xStart - len, yOff);
+            g.setGlobalAlpha(alpha * (0.86 - s * 0.12));
+            g.setStroke(COLOR_SLASH_GALE_STREAK);
+            g.setLineWidth(s == 0 ? 2.2 : 1.5);
             g.strokeLine(xStart, yOff, xStart - len, yOff);
         }
     }

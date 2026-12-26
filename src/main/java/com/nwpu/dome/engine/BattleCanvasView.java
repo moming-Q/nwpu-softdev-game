@@ -41,9 +41,17 @@ public final class BattleCanvasView extends Pane {
     public static final double LOGICAL_HEIGHT = 720.0;
 
     private static final double BEACON_X = 78.0;
-    private static final double BEACON_Y = 410.0;
     private static final double CAPTAIN_X = 212.0;
-    private static final double CAPTAIN_Y = 410.0;
+
+    /** 纯视觉：按关卡微调左侧高台甲板脚底 Y，使 07 与信标塔双脚精准踩在三关铁架甲板上（零物理/碰撞改动）。 */
+    public static double resolvePlatformFootY(int levelId) {
+        return switch (levelId) {
+            case 1 -> 390.0;
+            case 2 -> 415.0;
+            case 3 -> 435.0;
+            default -> 410.0;
+        };
+    }
 
     // ===== 与 UpperStrategySystem 严格对齐的手牌槽与分支弹窗坐标 =====
     private static final int MAX_HAND_SLOTS = 6;
@@ -169,8 +177,16 @@ public final class BattleCanvasView extends Pane {
     private boolean rightDragging = false;
     private double cachedScale = 1.0;
 
-    // 附魔 < 2.0s 低余量蜂鸣提醒与 0.9s 紧凑换波/精英/Boss 横幅状态
+    // 附魔 < 2.0s 低余量蜂鸣提醒、纯视觉阿锈动作状态切帧与 0.9s 紧凑换波/精英/Boss 横幅状态
     private boolean enchantLowWarnPlayed = false;
+    private double prevLowerVisualX = Double.NaN;
+    private double prevLowerVisualY = Double.NaN;
+    private double lowerRunAnimHold = 0.0;
+    private double lowerAttackAnimRemaining = 0.0;
+    private double lowerAttackAnimElapsed = 0.0;
+    private double lowerLandingSquashRemaining = 0.0;
+    private double lowerAttackPopRemaining = 0.0;
+    private double lowerVisualVy = 0.0;
     private String activeBannerTitle = "";
     private double activeBannerElapsed = 0.0;
     private static final double BANNER_DURATION_SECONDS = 0.9;
@@ -224,6 +240,7 @@ public final class BattleCanvasView extends Pane {
         this.combatSystem = findCombatSystem(session.getSystems());
         this.cutInOverlay = new P5CutInOverlay(this.assetManager);
         this.juiceManager = new GameJuiceManager(session.getVisualRandom());
+        this.juiceManager.setAssetManager(this.assetManager);
         if (session.getEventBus() != null) {
             this.juiceManager.bindToEventBus(session.getEventBus());
             if (this.combatSystem != null) {
@@ -250,7 +267,8 @@ public final class BattleCanvasView extends Pane {
                 enchantLowWarnPlayed = false;
                 PlayerView lower = session.getWorld().lower();
                 if (lower != null && lower.active()) {
-                    juiceManager.spawnResonanceBeam(CAPTAIN_X, CAPTAIN_Y - 26.0, lower.x(), lower.y() - 12.0, ACCENT_GOLD);
+                    double capFootY = resolvePlatformFootY(session.getLevelId());
+                    juiceManager.spawnResonanceBeam(CAPTAIN_X, capFootY - 52.0, lower.x(), lower.y() - 12.0, ACCENT_GOLD);
                 }
             });
         }
@@ -1007,19 +1025,61 @@ public final class BattleCanvasView extends Pane {
                         }
                         updateAshOverloadWarning(scaledDt);
                         session.advance(rawDt);
+                        boolean triggeredSlash = false;
                         if (combatSystem != null) {
                             int slashesBefore = juiceManager.getActiveSlashCount();
                             combatSystem.drainVisualCues(juiceManager);
-                            if (juiceManager.getActiveSlashCount() > slashesBefore && audioEngine != null) {
-                                audioEngine.playSfx(AssetKeys.SFX_MELEE_SLASH);
+                            if (juiceManager.getActiveSlashCount() > slashesBefore) {
+                                triggeredSlash = true;
+                                if (audioEngine != null) {
+                                    audioEngine.playSfx(AssetKeys.SFX_MELEE_SLASH);
+                                }
                             }
                             for (String cue : combatSystem.drainBannerCues()) {
                                 showCompactBanner(cue);
                             }
                         } else if (targetBridge != null) {
+                            int slashesBefore = juiceManager.getActiveSlashCount();
                             targetBridge.drainVisualCues(juiceManager, audioEngine);
+                            triggeredSlash = juiceManager.getActiveSlashCount() > slashesBefore;
+                        }
+                        if (triggeredSlash) {
+                            lowerAttackAnimRemaining = 0.30;
+                            lowerAttackAnimElapsed = 0.0;
+                            lowerAttackPopRemaining = 0.09;
+                        } else if (lowerAttackAnimRemaining > 0.0) {
+                            lowerAttackAnimRemaining = Math.max(0.0, lowerAttackAnimRemaining - scaledDt);
+                            lowerAttackAnimElapsed += scaledDt;
+                        }
+                        if (lowerAttackPopRemaining > 0.0) {
+                            lowerAttackPopRemaining = Math.max(0.0, lowerAttackPopRemaining - scaledDt);
+                        }
+                        if (lowerLandingSquashRemaining > 0.0) {
+                            lowerLandingSquashRemaining = Math.max(0.0, lowerLandingSquashRemaining - scaledDt);
                         }
                         PlayerView lowerSnap = session.getWorld().lower();
+                        if (lowerSnap != null && lowerSnap.active() && !lowerSnap.downed()) {
+                            if (!Double.isNaN(prevLowerVisualX) && Math.abs(lowerSnap.x() - prevLowerVisualX) > 0.35) {
+                                lowerRunAnimHold = 0.12;
+                            } else if (lowerRunAnimHold > 0.0) {
+                                lowerRunAnimHold = Math.max(0.0, lowerRunAnimHold - scaledDt);
+                            }
+                            if (!Double.isNaN(prevLowerVisualY)) {
+                                lowerVisualVy = (scaledDt > 1e-4) ? ((lowerSnap.y() - prevLowerVisualY) / scaledDt) : 0.0;
+                                if (prevLowerVisualY < 504.0 && lowerSnap.y() >= 507.5) {
+                                    lowerLandingSquashRemaining = 0.13;
+                                }
+                            } else {
+                                lowerVisualVy = 0.0;
+                            }
+                            prevLowerVisualX = lowerSnap.x();
+                            prevLowerVisualY = lowerSnap.y();
+                        } else {
+                            lowerRunAnimHold = 0.0;
+                            lowerVisualVy = 0.0;
+                            prevLowerVisualX = Double.NaN;
+                            prevLowerVisualY = Double.NaN;
+                        }
                         if (lowerSnap != null && lowerSnap.active() && lowerSnap.enchant() != null) {
                             double rem = lowerSnap.enchantRemainingSeconds();
                             if (rem < 2.0 && rem > 0.0 && !enchantLowWarnPlayed) {
@@ -1130,19 +1190,48 @@ public final class BattleCanvasView extends Pane {
         // Layer 0: 固定单屏前哨阵地背景与柔和飘尘
         parallaxRenderer.render(g, world, elapsedSeconds);
 
-        // Layer 1: 前哨信标（含 10s 防流弹蓝盾）、拓荒者 07 高台剪影、阿锈与敌人剪影/贴图（受击闪白 + 弹性挤压拉伸）
+        // Layer 1: 前哨信标（含 10s 防流弹蓝盾）、拓荒者 07 高台剪影（按关贴脚）、阿锈状态机切帧与敌人/Boss 蓄力表
+        double platformFootY = resolvePlatformFootY(session.getLevelId());
         boolean beaconShieldReady = combatSystem != null && combatSystem.hasBeaconProjectileShield();
         double beaconShieldCd = combatSystem != null ? combatSystem.getBeaconProjectileShieldCooldown() : 0.0;
-        spriteRenderer.renderBeaconTower(g, BEACON_X, BEACON_Y,
+        spriteRenderer.renderBeaconTower(g, BEACON_X, platformFootY,
                 world.beaconHp(), world.beaconMaxHp(), world.isBeaconInvincible(), beaconShieldReady, elapsedSeconds);
-        spriteRenderer.renderUpperCaptain(g, CAPTAIN_X, CAPTAIN_Y, elapsedSeconds);
-        spriteRenderer.renderLowerVanguard(g, world.lower(), elapsedSeconds);
+        spriteRenderer.renderUpperCaptain(g, CAPTAIN_X, platformFootY, elapsedSeconds);
+        SpriteRenderer.VanguardAnimState vanguardAnim = lowerAttackAnimRemaining > 0.0
+                ? SpriteRenderer.VanguardAnimState.ATTACK
+                : (lowerRunAnimHold > 0.0 ? SpriteRenderer.VanguardAnimState.RUN : SpriteRenderer.VanguardAnimState.IDLE);
+        double tiltDeg = 0.0;
+        double lowerScaleX = 1.0;
+        double lowerScaleY = 1.0;
+        PlayerView lv = world.lower();
+        if (lv != null && lv.active() && !lv.downed()) {
+            if (lv.y() < 504.0) {
+                tiltDeg = lowerVisualVy < -10.0 ? -4.0 : 5.0;
+            } else if (vanguardAnim == SpriteRenderer.VanguardAnimState.ATTACK) {
+                tiltDeg = lowerAttackPopRemaining > 0.0 ? 5.5 : 1.5;
+            } else if (vanguardAnim == SpriteRenderer.VanguardAnimState.RUN) {
+                tiltDeg = 4.5;
+            }
+            if (lowerLandingSquashRemaining > 0.0) {
+                double sq = lowerLandingSquashRemaining / 0.13;
+                lowerScaleX = 1.0 + 0.14 * sq;
+                lowerScaleY = 1.0 - 0.13 * sq;
+            } else if (lowerAttackPopRemaining > 0.0) {
+                double pk = lowerAttackPopRemaining / 0.09;
+                lowerScaleX = 1.0 + 0.08 * pk;
+                lowerScaleY = 1.0 - 0.05 * pk;
+            }
+        }
+        spriteRenderer.renderLowerVanguard(g, lv, vanguardAnim, lowerAttackAnimElapsed,
+                tiltDeg, lowerScaleX, lowerScaleY, elapsedSeconds);
         boolean enemyFlash = targetBridge != null && targetBridge.getLastHitFlashRemaining() > 0.0;
+        boolean bossCharging = combatSystem != null && combatSystem.isBossCharging();
+        double bossChargeProgress = combatSystem != null ? combatSystem.getBossChargeProgress() : 0.0;
         for (EnemyView enemy : world.enemies()) {
             boolean flash = enemyFlash || juiceManager.isEnemyHitFlashing(enemy.id());
             double sx = juiceManager.getEnemyScaleX(enemy.id());
             double sy = juiceManager.getEnemyScaleY(enemy.id());
-            spriteRenderer.renderEnemy(g, enemy, flash, sx, sy, elapsedSeconds);
+            spriteRenderer.renderEnemy(g, enemy, flash, sx, sy, bossCharging, bossChargeProgress, elapsedSeconds);
         }
 
         // Layer 2: 各业务子系统叠加层（跳过旧版 UpperStrategySystem 黑盒手牌框，改由商业级金属手牌托盘绘制，零双层重影）

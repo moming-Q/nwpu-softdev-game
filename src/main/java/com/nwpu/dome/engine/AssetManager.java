@@ -44,6 +44,13 @@ public final class AssetManager {
     public static final String ICON_CARD_SONIC_STUN = "icons/card_sonic_stun.png";
     public static final String ICON_CARD_GALE_KNOCKBACK = "icons/card_gale_knockback.png";
 
+    /** 四元素塔罗卡面与雕花金框热插拔逻辑键名。 */
+    public static final String CARD_ART_HEAT = "cards/card_heat.png";
+    public static final String CARD_ART_SPORE = "cards/card_spore.png";
+    public static final String CARD_ART_SONIC = "cards/card_sonic.png";
+    public static final String CARD_ART_GALE = "cards/card_gale.png";
+    public static final String CARD_FRAME_ORNATE = "cards/card_frame_ornate.png";
+
     /** 三关独立整图背景与通用远景回退逻辑键名（避免修改冻结的 com.nwpu.dome.api.AssetKeys）。 */
     public static final String BG_MENU_COVER = "bg/menu_cover.jpg";
     public static final String BG_LEVEL_1_ASH_WELL = "bg/level_1_ash_well.png";
@@ -95,6 +102,12 @@ public final class AssetManager {
     private final Map<String, Image[]> spriteSheetCache = new HashMap<>();
     private final Map<String, Image[]> spriteSheetHitFlashCache = new HashMap<>();
     private final Map<String, Image[]> spriteSheetCyanSilhouetteCache = new HashMap<>();
+    private final Map<String, Image[]> autoFlipbookCache = new HashMap<>();
+    private Image softGlowOrb;
+    private Image painterlyCloudPuff;
+    private Image crescentSlashTex;
+    private Image cometStreakTex;
+    private boolean proceduralTexturesBuilt;
 
     public Optional<Image> getImage(String assetKey) {
         if (assetKey == null || assetKey.isBlank()) {
@@ -248,7 +261,240 @@ public final class AssetManager {
      *
      * @return 本次预加载完成后成功载入的非空贴图数量
      */
+    /**
+     * 按元素获取极繁塔罗卡面全幅立绘（热插拔槽位 {@code assets/cards/card_*.png}）。
+     * 缺图时返回 {@link Optional#empty()}，渲染层自动回退至程序雕花拱框 + 图标。
+     */
+    public Optional<Image> getCardArtImage(Element element) {
+        if (element == null) {
+            return Optional.empty();
+        }
+        String key = switch (element) {
+            case PURIFY_HEAT -> CARD_ART_HEAT;
+            case SPORE_SLOW -> CARD_ART_SPORE;
+            case SONIC_STUN -> CARD_ART_SONIC;
+            case GALE_KNOCKBACK -> CARD_ART_GALE;
+        };
+        return getImage(key);
+    }
+
+    /**
+     * 自动按正方形横排规则（{@code frameCount = max(1, round(width / height))}）切片并缓存 VFX 序列帧。
+     * 缺图或失败时安全返回 {@link Optional#empty()}。
+     */
+    public Optional<Image[]> getAutoFlipbookFrames(String assetKey) {
+        if (assetKey == null || assetKey.isBlank()) {
+            return Optional.empty();
+        }
+        if (autoFlipbookCache.containsKey(assetKey)) {
+            return Optional.ofNullable(autoFlipbookCache.get(assetKey));
+        }
+        Optional<Image> sheetOpt = getImage(assetKey);
+        if (sheetOpt.isEmpty()) {
+            autoFlipbookCache.put(assetKey, null);
+            return Optional.empty();
+        }
+        try {
+            Image sheet = sheetOpt.get();
+            int w = (int) sheet.getWidth();
+            int h = (int) sheet.getHeight();
+            if (w <= 0 || h <= 0) {
+                autoFlipbookCache.put(assetKey, null);
+                return Optional.empty();
+            }
+            int frameCount = Math.max(1, (int) Math.round((double) w / h));
+            if (frameCount <= 0 || (w / frameCount) <= 0) {
+                frameCount = 1;
+            }
+            Image[] frames = sliceHorizontalSheet(sheet, frameCount);
+            autoFlipbookCache.put(assetKey, frames);
+            return Optional.ofNullable(frames);
+        } catch (Throwable t) {
+            LOGGER.log(Level.FINE, "自动切分 VFX 序列帧失败: " + assetKey, t);
+            autoFlipbookCache.put(assetKey, null);
+            return Optional.empty();
+        }
+    }
+
+    /** 确保 4 张数学软衰减程序纹理已烘焙（无头安全，仅执行一次）。 */
+    public void ensureProceduralVfxTextures() {
+        if (proceduralTexturesBuilt) {
+            return;
+        }
+        proceduralTexturesBuilt = true;
+        try {
+            this.softGlowOrb = bakeSoftGlowOrb(96);
+            this.painterlyCloudPuff = bakePainterlyCloudPuff(128);
+            this.crescentSlashTex = bakeCrescentSlashTex(128);
+            this.cometStreakTex = bakeCometStreakTex(128, 48);
+        } catch (Throwable t) {
+            LOGGER.log(Level.FINE, "预烘焙程序化软光 VFX 纹理失败", t);
+        }
+    }
+
+    /** 96×96 径向高斯软衰减光斑纹理（供 BlendMode.ADD 软发光辉光核）。 */
+    public Image getSoftGlowOrb() {
+        ensureProceduralVfxTextures();
+        return softGlowOrb;
+    }
+
+    /** 128×128 多层偏心低频有机烟雾/毒云笔触纹理。 */
+    public Image getPainterlyCloudPuff() {
+        ensureProceduralVfxTextures();
+        return painterlyCloudPuff;
+    }
+
+    /** 128×128 羽化弯月剑气贴图（头部锋锐朝右，尾部自然渐隐）。 */
+    public Image getCrescentSlashTex() {
+        ensureProceduralVfxTextures();
+        return crescentSlashTex;
+    }
+
+    /** 128×48 水平彗星拖尾笔触贴图（右端圆润亮核，左端渐隐拉丝尾焰）。 */
+    public Image getCometStreakTex() {
+        ensureProceduralVfxTextures();
+        return cometStreakTex;
+    }
+
+    private static Image bakeSoftGlowOrb(int size) {
+        WritableImage img = new WritableImage(size, size);
+        PixelWriter w = img.getPixelWriter();
+        double half = size * 0.5;
+        for (int y = 0; y < size; y++) {
+            double dy = (y + 0.5 - half) / half;
+            for (int x = 0; x < size; x++) {
+                double dx = (x + 0.5 - half) / half;
+                double r2 = dx * dx + dy * dy;
+                if (r2 >= 1.0) {
+                    w.setColor(x, y, Color.TRANSPARENT);
+                    continue;
+                }
+                double edge = 1.0 - r2;
+                double glow = Math.exp(-r2 * 4.4) * edge * edge;
+                double core = Math.exp(-r2 * 18.0);
+                double alpha = Math.min(1.0, glow * 0.92 + core * 0.75);
+                w.setColor(x, y, Color.color(1.0, 1.0, 1.0, alpha));
+            }
+        }
+        return img;
+    }
+
+    private static Image bakePainterlyCloudPuff(int size) {
+        WritableImage img = new WritableImage(size, size);
+        PixelWriter w = img.getPixelWriter();
+        double half = size * 0.5;
+        // 6 团偏心高斯云瓣 + 低频三角噪波打造柔和有机云团笔触
+        double[] bx = {0.0, -0.26, 0.28, -0.14, 0.16, 0.02};
+        double[] by = {0.0, 0.08, 0.04, -0.22, -0.18, 0.24};
+        double[] br = {0.52, 0.36, 0.34, 0.32, 0.30, 0.30};
+        for (int y = 0; y < size; y++) {
+            double ny = (y + 0.5 - half) / half;
+            for (int x = 0; x < size; x++) {
+                double nx = (x + 0.5 - half) / half;
+                double radial2 = nx * nx + ny * ny;
+                if (radial2 >= 1.0) {
+                    w.setColor(x, y, Color.TRANSPARENT);
+                    continue;
+                }
+                double density = 0.0;
+                for (int i = 0; i < bx.length; i++) {
+                    double dx = nx - bx[i];
+                    double dy = ny - by[i];
+                    double d2 = (dx * dx + dy * dy) / (br[i] * br[i]);
+                    density += Math.exp(-d2 * 2.1);
+                }
+                double wave = 0.86 + 0.14 * Math.sin(nx * 9.3 + ny * 6.7) * Math.cos(nx * 5.1 - ny * 8.4);
+                double edgeFade = Math.max(0.0, 1.0 - radial2);
+                double alpha = Math.min(1.0, density * 0.34 * wave * edgeFade);
+                if (alpha < 0.01) {
+                    w.setColor(x, y, Color.TRANSPARENT);
+                } else {
+                    double shade = Math.min(1.0, 0.72 + density * 0.16);
+                    w.setColor(x, y, Color.color(shade, shade, shade, alpha));
+                }
+            }
+        }
+        return img;
+    }
+
+    private static Image bakeCrescentSlashTex(int size) {
+        WritableImage img = new WritableImage(size, size);
+        PixelWriter w = img.getPixelWriter();
+        double half = size * 0.5;
+        for (int y = 0; y < size; y++) {
+            double ny = (y + 0.5 - half) / half;
+            for (int x = 0; x < size; x++) {
+                double nx = (x + 0.5 - half) / half;
+                // 弧中心略偏左，使月牙尖端锋利朝右 (+X)
+                double rOuter = Math.hypot(nx + 0.14, ny * 0.92);
+                double rInner = Math.hypot(nx + 0.42, ny * 0.86);
+                if (nx < -0.50 || rOuter > 0.98) {
+                    w.setColor(x, y, Color.TRANSPARENT);
+                    continue;
+                }
+                double outerMask = smoothstep(0.98, 0.82, rOuter);
+                double innerMask = smoothstep(0.56, 0.76, rInner);
+                double forwardBias = smoothstep(-0.48, 0.35, nx);
+                double alpha = outerMask * innerMask * (0.28 + 0.72 * forwardBias);
+                if (alpha < 0.01) {
+                    w.setColor(x, y, Color.TRANSPARENT);
+                } else {
+                    // 刃脊最亮，尾部自然羽化
+                    double ridge = smoothstep(0.92, 0.78, rOuter) * smoothstep(0.64, 0.78, rInner);
+                    double bright = Math.min(1.0, 0.72 + 0.28 * ridge);
+                    w.setColor(x, y, Color.color(bright, bright, bright, Math.min(1.0, alpha * 1.15)));
+                }
+            }
+        }
+        return img;
+    }
+
+    private static Image bakeCometStreakTex(int width, int height) {
+        WritableImage img = new WritableImage(width, height);
+        PixelWriter w = img.getPixelWriter();
+        double halfH = height * 0.5;
+        for (int y = 0; y < height; y++) {
+            double ny = (y + 0.5 - halfH) / halfH;
+            for (int x = 0; x < width; x++) {
+                double u = (x + 0.5) / width; // 0 = 尾端, 1 = 头部 (+X)
+                double headX = 0.82;
+                double halfThick;
+                double longFade;
+                if (u >= headX) {
+                    double t = (u - headX) / (1.0 - headX);
+                    halfThick = Math.sqrt(Math.max(0.0, 1.0 - t * t)) * 0.92;
+                    longFade = 1.0 - t * 0.15;
+                } else {
+                    double t = u / headX;
+                    halfThick = (0.14 + 0.78 * Math.pow(t, 0.65));
+                    longFade = Math.pow(t, 1.65);
+                }
+                if (halfThick < 0.01 || Math.abs(ny) >= halfThick) {
+                    w.setColor(x, y, Color.TRANSPARENT);
+                    continue;
+                }
+                double nyNorm = ny / halfThick;
+                double cross = Math.exp(-nyNorm * nyNorm * 3.1) * (1.0 - nyNorm * nyNorm);
+                double headBoost = Math.exp(-((u - 0.80) * (u - 0.80)) * 28.0 - ny * ny * 5.0);
+                double alpha = Math.min(1.0, cross * longFade * 0.95 + headBoost * 0.75);
+                if (alpha < 0.01) {
+                    w.setColor(x, y, Color.TRANSPARENT);
+                } else {
+                    double v = Math.min(1.0, 0.70 + headBoost * 0.35 + longFade * 0.15);
+                    w.setColor(x, y, Color.color(v, v, v, alpha));
+                }
+            }
+        }
+        return img;
+    }
+
+    private static double smoothstep(double edge0, double edge1, double x) {
+        double t = Math.max(0.0, Math.min(1.0, (x - edge0) / (edge1 - edge0)));
+        return t * t * (3.0 - 2.0 * t);
+    }
+
     public int preloadAllKnownSprites() {
+        ensureProceduralVfxTextures();
         int loaded = 0;
         for (String key : KNOWN_SPRITE_KEYS) {
             Optional<Image> imageOpt = getImage(key);
@@ -398,5 +644,6 @@ public final class AssetManager {
         spriteSheetCache.clear();
         spriteSheetHitFlashCache.clear();
         spriteSheetCyanSilhouetteCache.clear();
+        autoFlipbookCache.clear();
     }
 }

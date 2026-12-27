@@ -11,8 +11,8 @@ import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 
 /**
- * 主菜单：全屏动态废土封面 + 左侧沉浸式主视觉排版 + 权限感知功能入口。
- * 严格保留原有 RBAC 显隐与禁用逻辑。
+ * 主菜单（v0.5 独立游戏典籍风）：裸露 2K 封面 + 左下无框衬线大标题 + 竖排细金线文字菜单。
+ * 移除厚重顶部栏，严格保留全部 RBAC 显隐与禁用逻辑。
  */
 public final class MainMenuPane extends BorderPane {
 
@@ -25,44 +25,41 @@ public final class MainMenuPane extends BorderPane {
                         Runnable onLogout) {
         getStyleClass().add("m4-root");
 
-        this.backdrop = new CoverBackdropCanvas(false);
+        this.backdrop = new CoverBackdropCanvas(CoverBackdropCanvas.ScrimMode.COVER_EXPOSED);
         this.backdrop.setManaged(false);
         getChildren().add(0, backdrop);
 
-        setTop(UiSupport.topBar("总控台", session, "退出登录", onLogout));
+        // 右上角轻盈透明身份铭牌（替代厚重 topBar，让 2K 封面 100% 呼吸）
+        Region spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+        Label identity = new Label(session.username() + "  ·  " + session.roleName());
+        identity.getStyleClass().add("m4-muted");
+        Button logout = new Button("退出登录");
+        logout.getStyleClass().add("m4-ghost-link");
+        logout.setOnAction(event -> {
+            if (onLogout != null) {
+                onLogout.run();
+            }
+        });
+        HBox cornerBar = new HBox(12, spacer, identity, logout);
+        cornerBar.setAlignment(Pos.CENTER_RIGHT);
+        cornerBar.setPadding(new Insets(22, 32, 0, 32));
+        setTop(cornerBar);
 
-        Label kicker = new Label("CHAPTER 01  //  THE ASHEN PLAIN");
-        kicker.getStyleClass().add("m4-kicker");
+        // 左下角无框衬线标题 + 细金线 + 无框竖排典籍文字菜单
+        Label kicker = new Label("CHAPTER I  ·  THE ASHEN PLAIN");
+        kicker.getStyleClass().add("m4-serif-subtitle");
 
-        Label title = new Label("地穹之上");
+        Label title = new Label("地 穹 之 上");
         title.getStyleClass().add("m4-hero-display");
 
-        Label titleEn = new Label("ABOVE THE DOME");
-        titleEn.getStyleClass().add("m4-hero-en");
+        Region goldRule = new Region();
+        goldRule.getStyleClass().add("m4-gold-rule");
+        goldRule.setMaxWidth(260);
 
-        Label subtitle = new Label("双层非对称动作策略卡牌 · 先保上层，再叠下层。\n灰纹正在落灰原上升，旧日信标仍在等待最后一次校准。");
-        subtitle.getStyleClass().add("m4-hero-lead");
-        subtitle.setWrapText(true);
-        subtitle.setMaxWidth(560);
-
-        // 拓荒者身份状态卡
-        Region dot = new Region();
-        dot.getStyleClass().add("m4-status-dot");
-        Label welcome = new Label("欢迎，拓荒者 " + session.username());
-        welcome.getStyleClass().add("m4-section-title");
-        Label roleChip = new Label(session.roleName());
-        roleChip.getStyleClass().add("m4-kicker-amber");
-        Label stateText = UiSupport.muted("信标链路在线 · 随时可部署");
-        HBox identityRow = new HBox(10, dot, welcome, roleChip);
-        identityRow.setAlignment(Pos.CENTER_LEFT);
-        VBox identityCard = new VBox(5, identityRow, stateText);
-        identityCard.getStyleClass().add("m4-identity-bar");
-        identityCard.setMaxWidth(440);
-
-        // 主/次功能入口按钮组（严格保留原有 RBAC 显隐与禁用逻辑）
-        Button start = UiSupport.primaryButton("开始远征  ▸");
-        start.setPrefWidth(290);
-        start.setPrefHeight(44);
+        Button start = new Button("▸  踏 入 落 灰 原");
+        start.getStyleClass().add("m4-menu-link");
+        start.setPrefWidth(260);
         start.setDisable(!session.canPlay());
         start.setOnAction(event -> {
             if (onStart != null) {
@@ -70,9 +67,9 @@ public final class MainMenuPane extends BorderPane {
             }
         });
 
-        Button stats = UiSupport.secondaryButton("战绩与统计看板");
-        stats.setPrefWidth(290);
-        stats.setPrefHeight(40);
+        Button stats = new Button("战 绩 编 年 史");
+        stats.getStyleClass().add("m4-menu-link");
+        stats.setPrefWidth(260);
         stats.setDisable(!session.hasPermission(Permission.STATS_SELF) && !session.hasPermission(Permission.STATS_ALL));
         stats.setOnAction(event -> {
             if (onStats != null) {
@@ -80,9 +77,9 @@ public final class MainMenuPane extends BorderPane {
             }
         });
 
-        Button admin = UiSupport.secondaryButton("数值配置与操作日志");
-        admin.setPrefWidth(290);
-        admin.setPrefHeight(40);
+        Button admin = new Button("档 案 调 校 台");
+        admin.getStyleClass().add("m4-menu-link");
+        admin.setPrefWidth(260);
         admin.setVisible(session.hasPermission(Permission.CONFIG_MANAGE));
         admin.setManaged(admin.isVisible());
         admin.setOnAction(event -> {
@@ -91,24 +88,16 @@ public final class MainMenuPane extends BorderPane {
             }
         });
 
-        VBox actions = new VBox(11, start, stats, admin);
-        actions.setAlignment(Pos.CENTER_LEFT);
+        VBox menuStack = new VBox(6, start, stats, admin);
+        menuStack.setAlignment(Pos.CENTER_LEFT);
+        menuStack.setPadding(new Insets(8, 0, 4, 0));
 
-        Label roleNote = UiSupport.muted("当前身份：" + session.roleName() + " · 按角色权限自动裁切可见功能模块");
+        Label footnote = UiSupport.muted("信标链路在线 · 按角色权限自动裁切可见模块");
 
-        VBox heroPanel = new VBox(14, kicker, title, titleEn, subtitle, identityCard, actions, roleNote);
-        heroPanel.getStyleClass().add("m4-glass-card");
-        heroPanel.setAlignment(Pos.CENTER_LEFT);
-        heroPanel.setMaxWidth(620);
-        heroPanel.setPadding(new Insets(30, 34, 28, 34));
-
-        Region rightSpacer = new Region();
-        HBox.setHgrow(rightSpacer, Priority.ALWAYS);
-
-        HBox centerRow = new HBox(heroPanel, rightSpacer);
-        centerRow.setAlignment(Pos.CENTER_LEFT);
-        centerRow.setPadding(new Insets(36, 56, 40, 56));
-        setCenter(centerRow);
+        VBox bottomLeft = new VBox(10, kicker, title, goldRule, menuStack, footnote);
+        bottomLeft.setAlignment(Pos.BOTTOM_LEFT);
+        bottomLeft.setPadding(new Insets(0, 0, 56, 68));
+        setLeft(bottomLeft);
     }
 
     @Override

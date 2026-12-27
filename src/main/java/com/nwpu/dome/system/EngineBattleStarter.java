@@ -123,6 +123,7 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
         strategySystem.grantStarterCards(2);
         CombatArenaSystem combatSystem = new CombatArenaSystem(
                 eventBus, configRepository, levelId, gameplayMode, seed);
+        combatSystem.setAssetManager(assetManager);
         combatSystem.setAutoAssistEnabled(false);
         combatSystem.enableEnhancedCombatMode();
         combatSystem.setBlueDustGrantHandler(strategySystem::grantBonusBlueDust);

@@ -40,29 +40,35 @@ public final class BattleCanvasView extends Pane {
     public static final double LOGICAL_WIDTH = 1280.0;
     public static final double LOGICAL_HEIGHT = 720.0;
 
-    private static final double BEACON_X = 78.0;
-    private static final double CAPTAIN_X = 212.0;
+    /** 三关前哨平台逐关像素锚点（信标底座 X/Y 与 07 靴底 X/Y，纯视觉零碰撞改动）。 */
+    public record PlatformAnchor(double beaconX, double beaconY, double captainX, double captainY) {
+    }
 
-    /** 纯视觉：按关卡背景 PNG 实测甲板表面精确像素 Y（1-1=368 / 1-2=402 / 1-3=402，零物理/碰撞改动）。 */
-    public static double resolvePlatformFootY(int levelId) {
+    /** 逐关精准对齐背景甲板：1-3 将信标右移至 x=112 脱离左侧墙柱，07 踩实桥面。 */
+    public static PlatformAnchor resolvePlatformAnchor(int levelId) {
         return switch (levelId) {
-            case 1 -> 368.0;
-            case 2 -> 402.0;
-            case 3 -> 402.0;
-            default -> 390.0;
+            case 1 -> new PlatformAnchor(78.0, 370.0, 212.0, 370.0);
+            case 2 -> new PlatformAnchor(72.0, 400.0, 212.0, 400.0);
+            case 3 -> new PlatformAnchor(112.0, 412.0, 228.0, 414.0);
+            default -> new PlatformAnchor(78.0, 390.0, 212.0, 390.0);
         };
     }
 
-    // ===== 与 UpperStrategySystem 严格对齐的手牌槽与分支弹窗坐标 =====
-    private static final int MAX_HAND_SLOTS = 6;
-    private static final double CARD_START_X = 344.0;
-    private static final double CARD_Y = 584.0;
-    private static final double CARD_WIDTH = 88.0;
-    private static final double CARD_HEIGHT = 112.0;
-    private static final double CARD_GAP = 10.0;
+    /** 兼容旧版调用：返回该关 07 靴底基准 Y（等于 {@link #resolvePlatformAnchor(int)} 的 {@code captainY}）。 */
+    public static double resolvePlatformFootY(int levelId) {
+        return resolvePlatformAnchor(levelId).captainY();
+    }
+
+    // ===== 严格复用 TacticalHudRenderer 公共命中区常量（零双端漂移） =====
+    private static final int MAX_HAND_SLOTS = TacticalHudRenderer.MAX_HAND_SLOTS;
+    private static final double CARD_START_X = TacticalHudRenderer.CARD_START_X;
+    private static final double CARD_Y = TacticalHudRenderer.CARD_Y;
+    private static final double CARD_WIDTH = TacticalHudRenderer.CARD_WIDTH;
+    private static final double CARD_HEIGHT = TacticalHudRenderer.CARD_HEIGHT;
+    private static final double CARD_GAP = TacticalHudRenderer.CARD_GAP;
     private static final double BATTLEFIELD_DROP_MAX_Y = 548.0;
 
-    // 3 级二选一分支可点击弹窗坐标（覆盖 UpperStrategySystem 分支提示框）
+    // 3 级二选一分支可点击弹窗坐标
     private static final double BRANCH_MODAL_X = 380.0;
     private static final double BRANCH_MODAL_Y = 280.0;
     private static final double BRANCH_MODAL_W = 520.0;
@@ -73,27 +79,27 @@ public final class BattleCanvasView extends Pane {
     private static final double BRANCH_OPT0_Y = 344.0;
     private static final double BRANCH_OPT1_Y = 404.0;
 
-    // 左下战术操作栏按钮坐标
-    private static final double DRAW_BTN_X = 18.0;
-    private static final double DRAW_BTN_Y = 556.0;
-    private static final double DRAW_BTN_W = 140.0;
-    private static final double DRAW_BTN_H = 72.0;
+    // 左下战术操作栏按钮坐标（与 TacticalHudRenderer 100% 同步）
+    private static final double DRAW_BTN_X = TacticalHudRenderer.DRAW_BTN_X;
+    private static final double DRAW_BTN_Y = TacticalHudRenderer.DRAW_BTN_Y;
+    private static final double DRAW_BTN_W = TacticalHudRenderer.DRAW_BTN_W;
+    private static final double DRAW_BTN_H = TacticalHudRenderer.DRAW_BTN_H;
 
-    private static final double SUPP_BTN_X = 168.0;
-    private static final double SUPP_BTN_Y = 556.0;
-    private static final double SUPP_BTN_W = 140.0;
-    private static final double SUPP_BTN_H = 72.0;
+    private static final double SUPP_BTN_X = TacticalHudRenderer.SUPP_BTN_X;
+    private static final double SUPP_BTN_Y = TacticalHudRenderer.SUPP_BTN_Y;
+    private static final double SUPP_BTN_W = TacticalHudRenderer.SUPP_BTN_W;
+    private static final double SUPP_BTN_H = TacticalHudRenderer.SUPP_BTN_H;
 
-    private static final double ULT_BTN_X = 18.0;
-    private static final double ULT_BTN_Y = 636.0;
-    private static final double ULT_BTN_W = 290.0;
-    private static final double ULT_BTN_H = 68.0;
+    private static final double ULT_BTN_X = TacticalHudRenderer.ULT_BTN_X;
+    private static final double ULT_BTN_Y = TacticalHudRenderer.ULT_BTN_Y;
+    private static final double ULT_BTN_W = TacticalHudRenderer.ULT_BTN_W;
+    private static final double ULT_BTN_H = TacticalHudRenderer.ULT_BTN_H;
 
     // 右下 Boss 固定声波按钮坐标
-    private static final double SONIC_BTN_X = 968.0;
-    private static final double SONIC_BTN_Y = 556.0;
-    private static final double SONIC_BTN_W = 288.0;
-    private static final double SONIC_BTN_H = 72.0;
+    private static final double SONIC_BTN_X = TacticalHudRenderer.SONIC_BTN_X;
+    private static final double SONIC_BTN_Y = TacticalHudRenderer.SONIC_BTN_Y;
+    private static final double SONIC_BTN_W = TacticalHudRenderer.SONIC_BTN_W;
+    private static final double SONIC_BTN_H = TacticalHudRenderer.SONIC_BTN_H;
 
     // 预缓存全部颜色与字体常量（零每帧分配）
     private static final Color PANEL_BG = Color.rgb(12, 20, 28, 0.90);
@@ -182,6 +188,8 @@ public final class BattleCanvasView extends Pane {
     private double prevLowerVisualX = Double.NaN;
     private double prevLowerVisualY = Double.NaN;
     private double lowerRunAnimHold = 0.0;
+    private double lowerRunPhase = 0.0;
+    private int lastBossBlastCount = 0;
     private double lowerAttackAnimRemaining = 0.0;
     private double lowerAttackAnimElapsed = 0.0;
     private double lowerLandingSquashRemaining = 0.0;
@@ -238,6 +246,9 @@ public final class BattleCanvasView extends Pane {
         this.audioEngine = audioEngine;
         this.targetBridge = findTargetBridge(session.getSystems());
         this.combatSystem = findCombatSystem(session.getSystems());
+        if (this.combatSystem != null) {
+            this.combatSystem.setAssetManager(this.assetManager);
+        }
         this.cutInOverlay = new P5CutInOverlay(this.assetManager);
         this.juiceManager = new GameJuiceManager(session.getVisualRandom());
         this.juiceManager.setAssetManager(this.assetManager);
@@ -267,8 +278,9 @@ public final class BattleCanvasView extends Pane {
                 enchantLowWarnPlayed = false;
                 PlayerView lower = session.getWorld().lower();
                 if (lower != null && lower.active()) {
-                    double capFootY = resolvePlatformFootY(session.getLevelId());
-                    juiceManager.spawnResonanceBeam(CAPTAIN_X, capFootY - 52.0, lower.x(), lower.y() - 12.0, ACCENT_GOLD);
+                    PlatformAnchor anchor = resolvePlatformAnchor(session.getLevelId());
+                    juiceManager.spawnResonanceBeam(anchor.captainX(), anchor.captainY() - 52.0,
+                            lower.x(), lower.y() - 12.0, ACCENT_GOLD);
                 }
             });
         }
@@ -370,6 +382,11 @@ public final class BattleCanvasView extends Pane {
                         : 1;
                 juiceManager.spawnHitSparks(enemy.x(), enemy.y(), slashDir, color, 10);
                 juiceManager.spawnHitCrossFlash(enemy.x(), enemy.y(), 42.0, color, dupBreak);
+            } else {
+                // 信标自动炮 (UpperAutoTurret) 射出可见青白结晶能量射线
+                PlatformAnchor anchor = resolvePlatformAnchor(session.getLevelId());
+                juiceManager.spawnTurretLaser(anchor.beaconX(), anchor.beaconY() - 88.0,
+                        enemy.x(), enemy.y(), e.element());
             }
         });
         bus.subscribe(GameEvent.AreaEffectRequest.class, e -> {
@@ -1038,6 +1055,13 @@ public final class BattleCanvasView extends Pane {
                             for (String cue : combatSystem.drainBannerCues()) {
                                 showCompactBanner(cue);
                             }
+                            int blasts = combatSystem.getBossCompletedBlastCount();
+                            if (blasts > lastBossBlastCount) {
+                                lastBossBlastCount = blasts;
+                                juiceManager.addTrauma(0.95);
+                                juiceManager.spawnShockwave(420.0, 520.0, 320.0, ACCENT_DANGER);
+                                juiceManager.spawnShockwave(240.0, 490.0, 220.0, ACCENT_GOLD);
+                            }
                         } else if (targetBridge != null) {
                             int slashesBefore = juiceManager.getActiveSlashCount();
                             targetBridge.drainVisualCues(juiceManager, audioEngine);
@@ -1059,10 +1083,17 @@ public final class BattleCanvasView extends Pane {
                         }
                         PlayerView lowerSnap = session.getWorld().lower();
                         if (lowerSnap != null && lowerSnap.active() && !lowerSnap.downed()) {
-                            if (!Double.isNaN(prevLowerVisualX) && Math.abs(lowerSnap.x() - prevLowerVisualX) > 0.35) {
-                                lowerRunAnimHold = 0.12;
+                            double dxMove = Double.isNaN(prevLowerVisualX) ? 0.0 : Math.abs(lowerSnap.x() - prevLowerVisualX);
+                            if (dxMove > 0.35) {
+                                lowerRunAnimHold = 0.035;
+                                lowerRunPhase += Math.max(11.5 * scaledDt, dxMove / 26.0);
                             } else if (lowerRunAnimHold > 0.0) {
                                 lowerRunAnimHold = Math.max(0.0, lowerRunAnimHold - scaledDt);
+                                if (lowerRunAnimHold <= 0.0) {
+                                    lowerRunPhase = 0.0;
+                                }
+                            } else {
+                                lowerRunPhase = 0.0;
                             }
                             if (!Double.isNaN(prevLowerVisualY)) {
                                 lowerVisualVy = (scaledDt > 1e-4) ? ((lowerSnap.y() - prevLowerVisualY) / scaledDt) : 0.0;
@@ -1076,6 +1107,7 @@ public final class BattleCanvasView extends Pane {
                             prevLowerVisualY = lowerSnap.y();
                         } else {
                             lowerRunAnimHold = 0.0;
+                            lowerRunPhase = 0.0;
                             lowerVisualVy = 0.0;
                             prevLowerVisualX = Double.NaN;
                             prevLowerVisualY = Double.NaN;
@@ -1190,13 +1222,13 @@ public final class BattleCanvasView extends Pane {
         // Layer 0: 固定单屏前哨阵地背景与柔和飘尘
         parallaxRenderer.render(g, world, elapsedSeconds);
 
-        // Layer 1: 前哨信标（含 10s 防流弹蓝盾）、拓荒者 07 高台剪影（按关贴脚）、阿锈状态机切帧与敌人/Boss 蓄力表
-        double platformFootY = resolvePlatformFootY(session.getLevelId());
+        // Layer 1: 逐关像素对齐前哨信标与 07（1-3 信标移出左墙柱）+ 位移积分阿锈 + 416px Boss 蓄力表
+        PlatformAnchor anchor = resolvePlatformAnchor(session.getLevelId());
         boolean beaconShieldReady = combatSystem != null && combatSystem.hasBeaconProjectileShield();
         double beaconShieldCd = combatSystem != null ? combatSystem.getBeaconProjectileShieldCooldown() : 0.0;
-        spriteRenderer.renderBeaconTower(g, BEACON_X, platformFootY,
+        spriteRenderer.renderBeaconTower(g, anchor.beaconX(), anchor.beaconY(),
                 world.beaconHp(), world.beaconMaxHp(), world.isBeaconInvincible(), beaconShieldReady, elapsedSeconds);
-        spriteRenderer.renderUpperCaptain(g, CAPTAIN_X, platformFootY, elapsedSeconds);
+        spriteRenderer.renderUpperCaptain(g, anchor.captainX(), anchor.captainY(), elapsedSeconds);
         SpriteRenderer.VanguardAnimState vanguardAnim = lowerAttackAnimRemaining > 0.0
                 ? SpriteRenderer.VanguardAnimState.ATTACK
                 : (lowerRunAnimHold > 0.0 ? SpriteRenderer.VanguardAnimState.RUN : SpriteRenderer.VanguardAnimState.IDLE);
@@ -1209,9 +1241,8 @@ public final class BattleCanvasView extends Pane {
                 tiltDeg = lowerVisualVy < -10.0 ? -4.0 : 5.0;
             } else if (vanguardAnim == SpriteRenderer.VanguardAnimState.ATTACK) {
                 tiltDeg = lowerAttackPopRemaining > 0.0 ? 5.5 : 1.5;
-            } else if (vanguardAnim == SpriteRenderer.VanguardAnimState.RUN) {
-                tiltDeg = 4.5;
             }
+            // RUN 态取消额外 +4.5° 前倾，交给重切 4 相位锁轴精灵表自然呈现
             if (lowerLandingSquashRemaining > 0.0) {
                 double sq = lowerLandingSquashRemaining / 0.13;
                 lowerScaleX = 1.0 + 0.14 * sq;
@@ -1222,7 +1253,7 @@ public final class BattleCanvasView extends Pane {
                 lowerScaleY = 1.0 - 0.05 * pk;
             }
         }
-        spriteRenderer.renderLowerVanguard(g, lv, vanguardAnim, lowerAttackAnimElapsed,
+        spriteRenderer.renderLowerVanguard(g, lv, vanguardAnim, lowerAttackAnimElapsed, lowerRunPhase,
                 tiltDeg, lowerScaleX, lowerScaleY, elapsedSeconds);
         boolean enemyFlash = targetBridge != null && targetBridge.getLastHitFlashRemaining() > 0.0;
         boolean bossCharging = combatSystem != null && combatSystem.isBossCharging();
@@ -1314,9 +1345,20 @@ public final class BattleCanvasView extends Pane {
                 g, world, session.isReplaying(), hud.isVisible(),
                 juiceManager.getBlueDustHudScale(), beaconShieldReady, beaconShieldCd, elapsedSeconds
         );
+        EnemyView activeBoss = null;
+        for (EnemyView enemy : world.enemies()) {
+            if (enemy != null && enemy.boss() && enemy.hp() > 0) {
+                activeBoss = enemy;
+                break;
+            }
+        }
+        if (activeBoss != null) {
+            tacticalHudRenderer.renderBossSoulBar(g, activeBoss, bossCharging, bossChargeProgress, elapsedSeconds);
+        }
         if (!activeBannerTitle.isEmpty()) {
             tacticalHudRenderer.renderWaveAlertBanner(g, activeBannerTitle,
-                    Math.min(1.0, activeBannerElapsed / BANNER_DURATION_SECONDS));
+                    Math.min(1.0, activeBannerElapsed / BANNER_DURATION_SECONDS),
+                    activeBoss != null ? 96.0 : 76.0);
         }
         if (combatSystem != null) {
             tacticalHudRenderer.renderAcquiredAugmentsBar(g, combatSystem.getAcquiredAugments());

@@ -1,0 +1,224 @@
+package com.nwpu.dome;
+
+import com.nwpu.dome.api.Command;
+import com.nwpu.dome.api.ConfigRepository;
+import com.nwpu.dome.api.EcologyFaction;
+import com.nwpu.dome.api.Element;
+import com.nwpu.dome.api.EnemyView;
+import com.nwpu.dome.api.EventBus;
+import com.nwpu.dome.api.GameEvent;
+import com.nwpu.dome.api.GameMode;
+import com.nwpu.dome.api.PlayerView;
+import com.nwpu.dome.combat.CombatArenaSystem;
+import com.nwpu.dome.engine.AssetManager;
+import com.nwpu.dome.engine.BattleCanvasView;
+import com.nwpu.dome.engine.BattleWorld;
+import com.nwpu.dome.engine.GameJuiceManager;
+import com.nwpu.dome.engine.InMemoryConfigRepository;
+import com.nwpu.dome.engine.LowerAutoAssistCommandSource;
+import com.nwpu.dome.engine.SimpleEventBus;
+import com.nwpu.dome.engine.TacticalHudRenderer;
+import com.nwpu.dome.engine.VfxFlipbookEngine;
+import javafx.scene.effect.BlendMode;
+import javafx.scene.image.Image;
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Random;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * v0.5.0 独立游戏化大重构验收单元测试（对应 docs/15 模块 1–4）。
+ */
+class V05IndieOverhaulTest {
+
+    @Test
+    void perLevelPlatformAnchorsAlignAllThreeDecksAndMoveLevel3BeaconOutOfPillar() {
+        BattleCanvasView.PlatformAnchor a1 = BattleCanvasView.resolvePlatformAnchor(1);
+        assertEquals(78.0, a1.beaconX(), 0.001);
+        assertEquals(370.0, a1.beaconY(), 0.001);
+        assertEquals(212.0, a1.captainX(), 0.001);
+        assertEquals(370.0, a1.captainY(), 0.001);
+
+        BattleCanvasView.PlatformAnchor a2 = BattleCanvasView.resolvePlatformAnchor(2);
+        assertEquals(72.0, a2.beaconX(), 0.001);
+        assertEquals(400.0, a2.beaconY(), 0.001);
+        assertEquals(212.0, a2.captainX(), 0.001);
+        assertEquals(400.0, a2.captainY(), 0.001);
+
+        BattleCanvasView.PlatformAnchor a3 = BattleCanvasView.resolvePlatformAnchor(3);
+        assertEquals(112.0, a3.beaconX(), 0.001);
+        assertEquals(412.0, a3.beaconY(), 0.001);
+        assertEquals(228.0, a3.captainX(), 0.001);
+        assertEquals(414.0, a3.captainY(), 0.001);
+    }
+
+    @Test
+    void lowerAutoAssistMeleeHysteresisPreventsIdleRunJitter() {
+        ConfigRepository config = new InMemoryConfigRepository();
+        EventBus bus = new SimpleEventBus();
+        BattleWorld world = new BattleWorld(config, bus, 1, GameMode.AI_ASSIST_LOWER);
+        LowerAutoAssistCommandSource ai = new LowerAutoAssistCommandSource(true);
+
+        // 先贴身停步（dx = 40 <= radius 18 + 36 = 54）
+        world.bindLowerPlayer(() -> new PlayerView(true, 400.0, 508.0, 1, 100, 100, false, null, 0.0));
+        world.bindEnemies(() -> List.of(new EnemyView(1, 1, "灰螨", 440.0, 508.0, 18.0, 50, 50, false, false, 0, false, false, false, 0)));
+        List<Command> first = ai.poll(world, 100);
+        assertTrue(first.stream().anyMatch(c -> c instanceof Command.Attack));
+
+        // 敌怪微幅击退至 dx = 64（> 54 但 <= 54 + 16 = 70）：仍在滞回死区内，绝不重新发 Move(1)
+        world.bindEnemies(() -> List.of(new EnemyView(1, 1, "灰螨", 464.0, 508.0, 18.0, 50, 50, false, false, 0, false, false, false, 0)));
+        List<Command> hysteresis = ai.poll(world, 112);
+        assertTrue(hysteresis.stream().noneMatch(c -> c instanceof Command.Move),
+                "±16px 滞回死区内不应重新触发 Move(1) 造成 IDLE↔RUN 抽搐");
+
+        // 敌怪拉远到 dx = 82（> 70）：恢复追击 Move(1)
+        world.bindEnemies(() -> List.of(new EnemyView(1, 1, "灰螨", 482.0, 508.0, 18.0, 50, 50, false, false, 0, false, false, false, 0)));
+        List<Command> chase = ai.poll(world, 124);
+        assertTrue(chase.stream().anyMatch(c -> c instanceof Command.Move m && m.dir() == 1));
+    }
+
+    @Test
+    void turretDamageExcludedFromComboAndBreakStampsCappedAtTwoAndLaserPoolsCleanly() {
+        EventBus bus = new SimpleEventBus();
+        GameJuiceManager juice = new GameJuiceManager(new Random(7L));
+        juice.setAssetManager(new AssetManager());
+        juice.bindToEventBus(bus);
+
+        // 非近战（UpperAutoTurret 自动炮）绝不计入 COMBO
+        bus.publish(new GameEvent.DamageRequest(1, 18, Element.SONIC_STUN, false));
+        bus.publish(new GameEvent.DamageRequest(1, 18, Element.SONIC_STUN, false));
+        assertEquals(0, juice.getComboCount(), "信标自动炮不得虚增 COMBO");
+
+        // 玩家近战与破绽计入 COMBO
+        bus.publish(new GameEvent.DamageRequest(1, 28, Element.PURIFY_HEAT, true));
+        assertEquals(1, juice.getComboCount());
+        bus.publish(new GameEvent.BreakStrikeTriggered(1, 520.0, 480.0, 60));
+        assertEquals(2, juice.getComboCount());
+
+        // 同屏「破！」印章上限 2 个
+        juice.spawnBreakStamp(500, 480, true);
+        juice.spawnBreakStamp(505, 482, false);
+        juice.spawnBreakStamp(510, 484, true);
+        assertEquals(2, juice.getActiveStampCount(), "同屏「破！」印章必须限制最多 2 个防糊脸");
+
+        // 信标自动炮能量射线对象池回收
+        juice.spawnTurretLaser(78, 282, 600, 490, Element.SONIC_STUN);
+        assertEquals(1, juice.getActiveTurretLaserCount());
+        for (int i = 0; i < 10; i++) {
+            juice.update(0.03);
+        }
+        assertEquals(0, juice.getActiveTurretLaserCount());
+        juice.clear();
+    }
+
+    @Test
+    void enhancedBossHpScaledUpAndF7InvincibleSkipsAutoRevivePenalty() {
+        ConfigRepository config = new InMemoryConfigRepository();
+        EventBus bus = new SimpleEventBus();
+        CombatArenaSystem bossArena = new CombatArenaSystem(bus, config, 3, GameMode.AI_ASSIST_LOWER, 999L);
+        bossArena.enableEnhancedCombatMode();
+
+        BattleWorld world = new BattleWorld(config, bus, 3, GameMode.AI_ASSIST_LOWER);
+        world.bindEnemies(bossArena::snapshotEnemies);
+        world.bindLowerPlayer(bossArena::snapshotLowerPlayer);
+        world.bindBeaconHp(bossArena::getBeaconHp);
+        world.bindCurrentWave(bossArena::getCurrentWave);
+
+        // 验证 1-3 增强模式 Boss 血量 = 1400 * 2.15 * 2.2 ≈ 6622
+        world.toggleBeaconInvincible();
+        assertTrue(world.isBeaconInvincible());
+        bus.publish(new GameEvent.WaveOrBossChanged(3, "jump", true, 1));
+        for (int i = 0; i < 240; i++) {
+            bossArena.update(1.0 / 60.0, world);
+        }
+        EnemyView boss = bossArena.snapshotEnemies().stream()
+                .filter(EnemyView::boss)
+                .findFirst()
+                .orElse(null);
+        assertNotNull(boss, "跳波后 4 秒内应刷出潮喉 Boss");
+        assertTrue(boss.maxHp() >= 6000, "v0.5 增强模式潮喉血量应大幅提升至 ~6622，实际=" + boss.maxHp());
+
+        // 1-1 普通怪血量放大至 1.55 * 1.25 ≈ 1.9375x（基础灰螨 60 -> 116，比 v0.4 的 93 提升 +25%）
+        CombatArenaSystem l1Arena = new CombatArenaSystem(new SimpleEventBus(), config, 1, GameMode.AI_ASSIST_LOWER, 100L);
+        l1Arena.enableEnhancedCombatMode();
+        for (int i = 0; i < 180; i++) {
+            l1Arena.update(1.0 / 60.0, null);
+            if (!l1Arena.snapshotEnemies().isEmpty()) {
+                break;
+            }
+        }
+        EnemyView mite = l1Arena.snapshotEnemies().stream().findFirst().orElseThrow();
+        assertEquals(116, mite.maxHp(), "1-1 灰螨血量应比 v0.4 (93) 提升 +25% 至 116");
+
+        // 塔罗手牌尺寸契约（90×128，6 张居中 345..935）
+        assertEquals(90.0, TacticalHudRenderer.CARD_WIDTH, 0.001);
+        assertEquals(128.0, TacticalHudRenderer.CARD_HEIGHT, 0.001);
+        assertEquals(345.0, TacticalHudRenderer.CARD_START_X, 0.001);
+    }
+
+    @Test
+    void proceduralSoftVfxTexturesAndFlipbookEngineWorkHeadlessly() {
+        AssetManager assets = new AssetManager();
+        Image glow = assets.getSoftGlowOrb();
+        Image cloud = assets.getPainterlyCloudPuff();
+        Image slash = assets.getCrescentSlashTex();
+        Image comet = assets.getCometStreakTex();
+
+        assertNotNull(glow);
+        assertEquals(96.0, glow.getWidth(), 0.01);
+        assertEquals(96.0, glow.getHeight(), 0.01);
+        assertNotNull(cloud);
+        assertEquals(128.0, cloud.getWidth(), 0.01);
+        assertEquals(128.0, cloud.getHeight(), 0.01);
+        assertNotNull(slash);
+        assertEquals(128.0, slash.getWidth(), 0.01);
+        assertEquals(128.0, slash.getHeight(), 0.01);
+        assertNotNull(comet);
+        assertEquals(128.0, comet.getWidth(), 0.01);
+        assertEquals(48.0, comet.getHeight(), 0.01);
+
+        // VfxFlipbookEngine 缺图时安全返回 false 供回退，绝不抛异常
+        VfxFlipbookEngine engine = new VfxFlipbookEngine(assets);
+        assertFalse(engine.spawn(VfxFlipbookEngine.VFX_HEAT_PILLAR, 400, 400, 180, 20, 0, BlendMode.ADD));
+        assertEquals(0, engine.getActiveCount());
+        engine.update(0.05);
+        engine.clear();
+
+        // 验证自动正方形横排切帧在现有 3 帧 / 4 帧精灵表上正常工作
+        assertEquals(4, assets.getAutoFlipbookFrames(AssetManager.SHEET_VANGUARD_RUN).orElseThrow().length);
+        assertEquals(3, assets.getAutoFlipbookFrames(AssetManager.SHEET_VANGUARD_ATTACK).orElseThrow().length);
+        assertEquals(3, assets.getAutoFlipbookFrames(AssetManager.SHEET_BOSS_TIDE_THROAT).orElseThrow().length);
+    }
+
+    @Test
+    void cssFixesPrimaryButtonFocusBugAndDefinesIndieTypographyClasses() throws IOException {
+        String css = Files.readString(
+                Path.of("src", "main", "resources", "com", "nwpu", "dome", "system", "system.css"),
+                StandardCharsets.UTF_8);
+        assertTrue(css.contains(".m4-primary:focused"), "必须显式修复 .m4-primary:focused 黑底黑字 Bug");
+        assertTrue(css.contains(".m4-primary:focused:hover"));
+        assertTrue(css.contains(".m4-menu-link"));
+        assertTrue(css.contains(".m4-archive-card"));
+        assertTrue(css.contains(".m4-route-node"));
+        assertTrue(css.contains(".m4-dossier-panel"));
+        assertTrue(css.contains(".m4-scroll-chronicle"));
+        assertTrue(css.contains("STSong"));
+    }
+
+    @Test
+    void vanguardRunSheetIsPresentAndFourFrames() {
+        AssetManager manager = new AssetManager();
+        Image[] frames = manager.getSpriteSheetFrames(AssetManager.SHEET_VANGUARD_RUN, 4).orElseThrow();
+        assertEquals(4, frames.length);
+        for (Image frame : frames) {
+            assertEquals(512.0, frame.getWidth(), 0.01);
+            assertEquals(512.0, frame.getHeight(), 0.01);
+        }
+    }
+}

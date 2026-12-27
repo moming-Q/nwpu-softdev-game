@@ -142,6 +142,8 @@ public final class CombatArenaSystem implements GameSystem {
     private final List<String> pendingBannerCues = new ArrayList<>();
 
     private boolean enhancedCombatMode;
+    private WorldView lastWorld;
+    private boolean lastBeaconInvincible;
     private int lastAshMark = 50;
     private int totalProjectilesNeutralized;
     private double bossFanCooldown = 3.2;
@@ -246,7 +248,10 @@ public final class CombatArenaSystem implements GameSystem {
         });
         this.lowerPlayerController.setBlueDustRewardHandler(amount -> blueDustGrantHandler.accept(amount));
         this.lowerPlayerController.setRevivePenaltyHandler(penalty -> {
-            beaconManager.applyDamage(penalty, null);
+            // F7 无敌开启时自动复苏跳过信标 -15 HP 扣血
+            if (!lastBeaconInvincible) {
+                beaconManager.applyDamage(penalty, lastWorld);
+            }
             enemyWindupTimers.clear();
         });
 
@@ -488,11 +493,17 @@ public final class CombatArenaSystem implements GameSystem {
             return;
         }
         if (enhancedCombatMode) {
-            double hpScale = switch (levelId) {
-                case 2 -> 1.85;
-                case 3 -> 2.15;
-                default -> 1.55;
-            };
+            double hpScale;
+            if (enemy.isBoss()) {
+                // v0.5: 1-3 Boss 血量提至 2.2x（相对 v0.4 的 2.15x 基线 = 4.73x 基础血量，告别 29 秒融化）
+                hpScale = 2.15 * 2.2;
+            } else {
+                hpScale = switch (levelId) {
+                    case 2 -> 1.85 * 1.25;
+                    case 3 -> 2.15;
+                    default -> 1.55 * 1.25;
+                };
+            }
             int scaledHp = Math.max(enemy.getMaxHp() + 1, (int) Math.round(enemy.getMaxHp() * hpScale));
             enemy.applyRuntimeOverrides(null, scaledHp, enemy.getDamage(),
                     enemy.getBlueDustReward(), enemy.getScoreReward());
@@ -513,13 +524,13 @@ public final class CombatArenaSystem implements GameSystem {
             elite = enemyCombatSystem.spawnEnemy(
                     WaveSpawner.GRAY_MITE_ID, 1185.0, WaveSpawner.GROUND_MITE_Y, WaveSpawner.RADIUS_MITE + 10.0);
             elite.applyRuntimeOverrides("【精英】裂甲母螨",
-                    (int) Math.round(elite.getMaxHp() * 2.7), 12, 16, 480);
+                    (int) Math.round(elite.getMaxHp() * 3.38), 12, 16, 480);
             enemyFireCooldowns.put(elite.getId(), 2.8);
         } else if (levelId == 2) {
             elite = enemyCombatSystem.spawnEnemy(
                     WaveSpawner.RUST_HOUND_ID, 1190.0, WaveSpawner.GROUND_HOUND_Y, WaveSpawner.RADIUS_HOUND + 8.0);
             elite.applyRuntimeOverrides("【精英】熔核重锈犬",
-                    (int) Math.round(elite.getMaxHp() * 2.5), 18, 22, 680);
+                    (int) Math.round(elite.getMaxHp() * 3.12), 18, 22, 680);
             rustHoundArmorBehavior.register(elite);
             enemyFireCooldowns.put(elite.getId(), 2.6);
         } else {
@@ -560,6 +571,8 @@ public final class CombatArenaSystem implements GameSystem {
         }
 
         elapsedSeconds += dt;
+        this.lastWorld = world;
+        this.lastBeaconInvincible = world instanceof com.nwpu.dome.engine.BattleWorld bw && bw.isBeaconInvincible();
         if (world != null) {
             this.lastAshMark = world.ashMark();
         }
@@ -694,7 +707,7 @@ public final class CombatArenaSystem implements GameSystem {
                 if (bossFanCooldown <= 0.0) {
                     projectileManager.spawnBossBoulderVolley(boss.getX() - 28.0, boss.getY() - 10.0,
                             targetX, WaveSpawner.GROUND_MITE_Y + 4.0, phase >= 3 ? 14 : 11, earlyWarnBonus);
-                    bossFanCooldown = phase >= 3 ? 3.5 : (phase == 2 ? 4.3 : 5.0);
+                    bossFanCooldown = phase >= 3 ? 2.9 : (phase == 2 ? 3.6 : 4.2);
                 }
                 bossGroundWaveCooldown -= dt;
                 if (bossGroundWaveCooldown <= 0.0) {
@@ -702,14 +715,14 @@ public final class CombatArenaSystem implements GameSystem {
                     if (phase >= 3) {
                         projectileManager.spawnBossGroundWave(boss.getX() - 78.0, 355.0, 14);
                     }
-                    bossGroundWaveCooldown = phase >= 3 ? 5.6 : 6.2;
+                    bossGroundWaveCooldown = phase >= 3 ? 4.8 : 5.2;
                 }
                 if (phase >= 2) {
                     bossMeteorCooldown -= dt;
                     if (bossMeteorCooldown <= 0.0) {
                         projectileManager.spawnMeteorStrike(targetX, WaveSpawner.GROUND_MITE_Y + 6.0,
                                 66.0, 20, 1.0 + earlyWarnBonus);
-                        bossMeteorCooldown = phase >= 3 ? 4.4 : 5.5;
+                        bossMeteorCooldown = phase >= 3 ? 3.8 : 4.6;
                     }
                 }
             }
@@ -1059,13 +1072,42 @@ public final class CombatArenaSystem implements GameSystem {
         // 0. 三关环境差异化区域（1-1 上升气流 / 1-2 玻璃滑面及倒影 / 1-3 沙潮预警）
         hazardZone.render(g, lowerPlayerController.snapshot(), elapsedSeconds);
 
-        // 1. 信标受击警示弧与防流弹蓝盾挡弹涟漪
-        if (beaconManager.getHitWarningRemaining() > 0.0) {
-            double alpha = Math.min(1.0, beaconManager.getHitWarningRemaining() / BeaconManager.HIT_WARNING_DURATION);
-            g.setGlobalAlpha(alpha * 0.72);
-            g.setStroke(COLOR_BEACON_ALERT);
-            g.setLineWidth(4.0);
-            g.strokeOval(BEACON_X - 54.0, BEACON_Y - 94.0, 108.0, 108.0);
+        // 1. 信标受击警示弧与前哨防线屏障 x=240 受击裂纹 + 攻城火花（直观交代怪物在啃防线而非尸体）
+        boolean enemyAtGate = false;
+        for (EnemyEntity e : enemyCombatSystem.getAliveEnemiesSorted()) {
+            if (e.getX() <= DEFENSE_LINE_X + 8.0) {
+                enemyAtGate = true;
+                break;
+            }
+        }
+        if (beaconManager.getHitWarningRemaining() > 0.0 || enemyAtGate) {
+            double warnStrength = beaconManager.getHitWarningRemaining() > 0.0
+                    ? Math.min(1.0, beaconManager.getHitWarningRemaining() / BeaconManager.HIT_WARNING_DURATION)
+                    : 0.42;
+            double pulse = 0.72 + 0.28 * Math.sin(elapsedSeconds * 14.0);
+            g.save();
+            g.setGlobalBlendMode(javafx.scene.effect.BlendMode.ADD);
+            g.setGlobalAlpha(warnStrength * 0.55 * pulse);
+            g.setStroke(COLOR_WINDUP_RED);
+            g.setLineWidth(6.0);
+            g.strokeLine(DEFENSE_LINE_X, 392.0, DEFENSE_LINE_X, 534.0);
+            g.setGlobalAlpha(warnStrength * 0.90);
+            g.setStroke(COLOR_WARN_TEXT);
+            g.setLineWidth(2.0);
+            g.strokeLine(DEFENSE_LINE_X - 2.0, 396.0, DEFENSE_LINE_X + 5.0, 424.0);
+            g.strokeLine(DEFENSE_LINE_X + 5.0, 424.0, DEFENSE_LINE_X - 4.0, 456.0);
+            g.strokeLine(DEFENSE_LINE_X - 4.0, 456.0, DEFENSE_LINE_X + 6.0, 488.0);
+            g.strokeLine(DEFENSE_LINE_X + 6.0, 488.0, DEFENSE_LINE_X - 2.0, 526.0);
+            if (beaconManager.getHitWarningRemaining() > 0.0) {
+                for (int sp = 0; sp < 4; sp++) {
+                    double sy = 426.0 + sp * 26.0 + Math.sin(elapsedSeconds * 20.0 + sp * 2.1) * 6.0;
+                    double sx = DEFENSE_LINE_X + 8.0 + (1.0 - warnStrength) * 28.0 + (sp % 2) * 8.0;
+                    g.setFill(sp % 2 == 0 ? COLOR_WINDUP_RED : COLOR_WARN_TEXT);
+                    g.fillOval(sx - 3.0, sy - 3.0, 6.0, 6.0);
+                }
+            }
+            g.setGlobalBlendMode(javafx.scene.effect.BlendMode.SRC_OVER);
+            g.restore();
         }
         if (beaconManager.getShieldRippleRemaining() > 0.0) {
             double p = 1.0 - beaconManager.getShieldRippleRemaining() / BeaconManager.SHIELD_RIPPLE_DURATION;
@@ -1400,6 +1442,16 @@ public final class CombatArenaSystem implements GameSystem {
     /** 只读查询 Boss《潮喉》当前蓄力进度（0.0..1.0，供渲染层单调推进抬剑帧）。 */
     public double getBossChargeProgress() {
         return bossController.getChargeProgress();
+    }
+
+    /** 只读查询 Boss《潮喉》已完成蓄力重砸次数（供渲染层触发高权重震屏与尘浪）。 */
+    public int getBossCompletedBlastCount() {
+        return bossController.getCompletedBlastCount();
+    }
+
+    /** 注入资源管理器至弹幕渲染管线（启用软光彗尾与羽化剑气贴图）。 */
+    public void setAssetManager(com.nwpu.dome.engine.AssetManager assetManager) {
+        projectileManager.setAssetManager(assetManager);
     }
 
     // ===== 同包测试与组件只读访问 =====

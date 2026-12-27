@@ -6,15 +6,13 @@ import javafx.geometry.Pos;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.layout.BorderPane;
-import javafx.scene.layout.ColumnConstraints;
-import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 
 /**
- * 战后结算与结局展示：动态背景 + 胜负仪式感顶部横幅 + 玻璃拟态 KPI 网格。
+ * 战后结算（v0.5 独立游戏典籍风）：暗黑漆印结案卷轴 + 细暗铜金手账数据行。
  * 文字由 MatchResult.endingBranch 决定，不重新计算灰纹阈值。
  */
 public final class ResultPane extends BorderPane {
@@ -30,71 +28,60 @@ public final class ResultPane extends BorderPane {
                       Runnable onMenu) {
         getStyleClass().add("m4-root");
 
-        this.backdrop = new CoverBackdropCanvas(true);
+        this.backdrop = new CoverBackdropCanvas(CoverBackdropCanvas.ScrimMode.CONTENT_DIM);
         this.backdrop.setManaged(false);
         getChildren().add(0, backdrop);
 
-        setTop(UiSupport.topBar("战后结算", session, "返回主菜单", onMenu));
-
         boolean win = result.victory();
 
-        // 顶部胜/负仪式感状态横幅
-        Label kicker = new Label(win ? "SIGNAL RESTORED" : "SIGNAL LOST");
-        kicker.getStyleClass().add(win ? "m4-kicker" : "m4-hazard-boss");
-        Label resultTitle = new Label(win ? "归途记录完成" : "信标熄灭");
-        resultTitle.getStyleClass().add("m4-page-title");
+        Label kicker = new Label(win ? "CHRONICLE SEALED  ·  SIGNAL RESTORED" : "CHRONICLE SEALED  ·  SIGNAL LOST");
+        kicker.getStyleClass().add("m4-serif-subtitle");
 
-        Label endingBadge = new Label(win
-                ? UiSupport.endingName(result.endingBranch())
-                : "落灰失守");
-        endingBadge.getStyleClass().addAll("m4-ending-title",
-                win ? "m4-ending-win" : "m4-ending-loss");
-
-        Region bannerSpacer = new Region();
-        HBox.setHgrow(bannerSpacer, Priority.ALWAYS);
-        HBox bannerTop = new HBox(12, kicker, bannerSpacer, endingBadge);
-        bannerTop.setAlignment(Pos.CENTER_LEFT);
+        Label sealBadge = new Label(win ? UiSupport.endingName(result.endingBranch()) : "落 灰 失 守");
+        sealBadge.getStyleClass().add(win ? "m4-seal-win" : "m4-seal-loss");
 
         Label endingText = new Label(UiSupport.endingDescription(result.endingBranch()));
         endingText.getStyleClass().add("m4-hero-lead");
         endingText.setWrapText(true);
-        endingText.setMaxWidth(780);
+        endingText.setMaxWidth(620);
+        endingText.setAlignment(Pos.CENTER);
 
-        VBox banner = new VBox(8, bannerTop, resultTitle, endingText);
-        banner.getStyleClass().add(win ? "m4-result-banner-win" : "m4-result-banner-loss");
+        Region goldRuleTop = new Region();
+        goldRuleTop.getStyleClass().add("m4-gold-rule");
 
-        // 玻璃拟态 KPI 数据网格
-        GridPane stats = new GridPane();
-        stats.setHgap(14);
-        stats.setVgap(14);
-        for (int i = 0; i < 3; i++) {
-            ColumnConstraints col = new ColumnConstraints();
-            col.setPercentWidth(33.33);
-            stats.getColumnConstraints().add(col);
-        }
-        stats.add(stat("最终得分", Integer.toString(result.finalScore())), 0, 0);
-        stats.add(stat("战斗时长", UiSupport.formatDuration(result.durationSeconds())), 1, 0);
-        stats.add(stat("剩余信标", Integer.toString(result.remainingBeaconHp())), 2, 0);
-        stats.add(stat("最终灰纹", result.finalAshMark() + " / 100"), 0, 1);
-        stats.add(stat("卡牌记录", (result.cardStats() == null ? 0 : result.cardStats().size()) + " 种"), 1, 1);
-        stats.add(stat("敌人记录", (result.enemyStats() == null ? 0 : result.enemyStats().size()) + " 种"), 2, 1);
+        // 双列暗铜金细线手账数据（替代 6 格 SaaS KPI 看板）
+        VBox leftLedger = new VBox(2,
+                ledgerRow("最终得分", Integer.toString(result.finalScore())),
+                ledgerRow("剩余信标", String.valueOf(result.remainingBeaconHp())),
+                ledgerRow("卡牌记录", (result.cardStats() == null ? 0 : result.cardStats().size()) + " 种"));
+        HBox.setHgrow(leftLedger, Priority.ALWAYS);
 
-        // 保存状态提示条
+        VBox rightLedger = new VBox(2,
+                ledgerRow("战斗时长", UiSupport.formatDuration(result.durationSeconds())),
+                ledgerRow("最终灰纹", result.finalAshMark() + " / 100"),
+                ledgerRow("敌人记录", (result.enemyStats() == null ? 0 : result.enemyStats().size()) + " 种"));
+        HBox.setHgrow(rightLedger, Priority.ALWAYS);
+
+        HBox ledger = new HBox(34, leftLedger, rightLedger);
+        ledger.setMaxWidth(Double.MAX_VALUE);
+
         Label saveState = new Label(saved
-                ? "战绩、卡牌/敌人明细、回放已单事务写入 SQLite，回放文件已保存至本机。"
+                ? "战绩明细与确定性回放已单事务归档至 SQLite。"
                 : "战绩保存失败，本局尚未计入数据库，可点击下方按钮重试。");
         saveState.getStyleClass().add(saved ? "m4-muted" : "m4-error");
         saveState.setWrapText(true);
-        VBox saveStrip = new VBox(4, saveState);
-        saveStrip.getStyleClass().add("m4-identity-bar");
+
+        VBox saveBox = new VBox(4, saveState);
+        saveBox.setAlignment(Pos.CENTER);
         if (saveError != null && !saveError.isBlank()) {
             Label error = UiSupport.errorLabel();
             error.setText(saveError);
-            saveStrip.getChildren().add(error);
+            saveBox.getChildren().add(error);
         }
 
-        Button again = UiSupport.primaryButton("再战一局  ▸");
+        Button again = UiSupport.primaryButton("再 战 一 局  ▸");
         again.setPrefHeight(42);
+        again.setPrefWidth(176);
         again.setOnAction(event -> {
             if (onAgain != null) {
                 onAgain.run();
@@ -109,24 +96,26 @@ public final class ResultPane extends BorderPane {
                 onRetry.run();
             }
         });
-        Button menu = UiSupport.secondaryButton("返回主菜单");
+        Button menu = UiSupport.secondaryButton("返 回 营 地");
         menu.setPrefHeight(42);
+        menu.setPrefWidth(148);
         menu.setOnAction(event -> {
             if (onMenu != null) {
                 onMenu.run();
             }
         });
-        HBox actions = new HBox(12, again, retry, menu);
-        actions.setAlignment(Pos.CENTER_LEFT);
+        HBox actions = new HBox(14, again, retry, menu);
+        actions.setAlignment(Pos.CENTER);
 
-        VBox card = new VBox(18, banner, stats, saveStrip, actions);
-        card.getStyleClass().add("m4-glass-card-strong");
-        card.setMaxWidth(860);
-        card.setPadding(new Insets(26));
+        VBox scroll = new VBox(18, kicker, sealBadge, endingText, goldRuleTop, ledger, saveBox, actions);
+        scroll.getStyleClass().add("m4-scroll-chronicle");
+        scroll.setAlignment(Pos.CENTER);
+        scroll.setMaxWidth(720);
+        scroll.setMaxHeight(Region.USE_PREF_SIZE);
 
-        VBox wrapper = new VBox(card);
+        VBox wrapper = new VBox(scroll);
         wrapper.setAlignment(Pos.CENTER);
-        wrapper.setPadding(new Insets(28, 40, 32, 40));
+        wrapper.setPadding(new Insets(36));
         setCenter(wrapper);
     }
 
@@ -136,14 +125,16 @@ public final class ResultPane extends BorderPane {
         backdrop.resizeRelocate(0, 0, getWidth(), getHeight());
     }
 
-    private static VBox stat(String label, String value) {
-        Label caption = new Label(label);
-        caption.getStyleClass().add("m4-kpi-label");
-        Label number = new Label(value);
-        number.getStyleClass().add("m4-kpi-value");
-        VBox box = new VBox(4, caption, number);
-        box.getStyleClass().add("m4-kpi-card");
-        box.setMaxWidth(Double.MAX_VALUE);
-        return box;
+    private static HBox ledgerRow(String caption, String value) {
+        Label k = new Label(caption);
+        k.getStyleClass().add("m4-muted");
+        Region spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+        Label v = new Label(value);
+        v.getStyleClass().add("m4-section-title");
+        HBox row = new HBox(12, k, spacer, v);
+        row.setAlignment(Pos.CENTER_LEFT);
+        row.getStyleClass().add("m4-ledger-row");
+        return row;
     }
 }

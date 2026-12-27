@@ -42,6 +42,7 @@ public final class LowerAutoAssistCommandSource implements CommandSource {
     private static final double AIR_JUMP_MAX_DX = 150.0;
     private static final double MELEE_ENGAGE_PAD = 105.0;
     private static final double STAND_ATTACK_PAD = 36.0;
+    private static final double STAND_HYSTERESIS_PAD = 16.0;
     private static final double PARRY_DETECT_RADIUS = 105.0;
     private static final double WAVE_JUMP_LOOKAHEAD_X = 135.0;
 
@@ -182,7 +183,7 @@ public final class LowerAutoAssistCommandSource implements CommandSource {
             return List.copyOf(cmds);
         }
 
-        // 5. 近战走砍
+        // 5. 近战走砍（含 ±16px 滞回死区，防止原地 IDLE ↔ RUN 抽搐）
         if (absDx <= target.radius() + MELEE_ENGAGE_PAD) {
             if (lower.facing() != dir) {
                 lastAiMoveDir = dir;
@@ -192,6 +193,8 @@ public final class LowerAutoAssistCommandSource implements CommandSource {
                     lastAiMoveDir = 0;
                     cmds.add(new Command.Move(0));
                 }
+            } else if (lastAiMoveDir == 0 && absDx <= target.radius() + STAND_ATTACK_PAD + STAND_HYSTERESIS_PAD) {
+                // 已处于站桩挥砍且目标仍在滞回死区内：保持停步继续挥砍
             } else {
                 lastAiMoveDir = dir;
                 cmds.add(new Command.Move(dir));

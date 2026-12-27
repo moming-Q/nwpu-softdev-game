@@ -422,60 +422,25 @@ public final class TideThroatBossController {
     }
 
     /**
-     * 纯 Canvas 绘制 Boss 头顶蓄力喷吐进度条与打断提示（零 {@code setEffect}、零 {@code BlendMode.ADD}）。
+     * 仅绘制“打断成功！破防易伤”悬浮反馈（蓄力预警已升级至顶部魂系 Boss 大血条正下方，避免横穿 416px 巨物胸口）。
      */
     public void render(GraphicsContext g) {
-        if (g == null || !isBossAlive()) {
-            return;
-        }
-        if (!charging && interruptFeedbackRemaining <= 0.0) {
+        if (g == null || !isBossAlive() || interruptFeedbackRemaining <= 0.0) {
             return;
         }
 
         double centerX = boss.getX();
-        double topY = Math.min(boss.getY() - BOSS_RADIUS - 34.0, 226.0);
+        double textY = 148.0;
 
         g.save();
-        if (charging) {
-            double progress = getChargeProgress();
-            double barX = centerX - CHARGE_BAR_WIDTH * 0.5;
-            double barY = topY;
-
-            g.setFill(COLOR_BAR_BG);
-            g.fillRoundRect(barX, barY, CHARGE_BAR_WIDTH, CHARGE_BAR_HEIGHT, 4.0, 4.0);
-
-            g.setFill(progress > 0.65 ? COLOR_BAR_FILL_URGENT : COLOR_BAR_FILL_START);
-            g.fillRoundRect(
-                    barX + 1.0,
-                    barY + 1.0,
-                    Math.max(0.0, (CHARGE_BAR_WIDTH - 2.0) * progress),
-                    CHARGE_BAR_HEIGHT - 2.0,
-                    3.0,
-                    3.0
-            );
-
-            g.setStroke(COLOR_BAR_BORDER);
-            g.setLineWidth(1.2);
-            g.strokeRoundRect(barX, barY, CHARGE_BAR_WIDTH, CHARGE_BAR_HEIGHT, 4.0, 4.0);
-
-            g.setFont(FONT_BOSS_WARN);
-            g.setTextAlign(TextAlignment.CENTER);
-            g.setFill(COLOR_TEXT_SHADOW);
-            g.fillText(CHARGE_WARNING_TEXT, centerX + 1.0, barY - 6.0);
-            g.setFill(COLOR_TEXT_GOLD);
-            g.fillText(CHARGE_WARNING_TEXT, centerX, barY - 7.0);
-        }
-
-        if (interruptFeedbackRemaining > 0.0) {
-            double alpha = Math.min(1.0, interruptFeedbackRemaining / 0.6);
-            g.setGlobalAlpha(alpha);
-            g.setFont(FONT_INTERRUPT);
-            g.setTextAlign(TextAlignment.CENTER);
-            g.setFill(COLOR_TEXT_SHADOW);
-            g.fillText(INTERRUPT_BANNER_TEXT, centerX + 1.0, topY - 25.0);
-            g.setFill(COLOR_INTERRUPT_CYAN);
-            g.fillText(INTERRUPT_BANNER_TEXT, centerX, topY - 26.0);
-        }
+        double alpha = Math.min(1.0, interruptFeedbackRemaining / 0.6);
+        g.setGlobalAlpha(alpha);
+        g.setFont(FONT_INTERRUPT);
+        g.setTextAlign(TextAlignment.CENTER);
+        g.setFill(COLOR_TEXT_SHADOW);
+        g.fillText(INTERRUPT_BANNER_TEXT, centerX + 1.0, textY + 1.0);
+        g.setFill(COLOR_INTERRUPT_CYAN);
+        g.fillText(INTERRUPT_BANNER_TEXT, centerX, textY);
         g.restore();
     }
 

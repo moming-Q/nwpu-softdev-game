@@ -3,10 +3,12 @@ package com.nwpu.dome.engine;
 import com.nwpu.dome.api.CardView;
 import com.nwpu.dome.api.EcologyFaction;
 import com.nwpu.dome.api.Element;
+import com.nwpu.dome.api.EnemyView;
 import com.nwpu.dome.api.GameMode;
 import com.nwpu.dome.combat.LowerPlayerController;
 import com.nwpu.dome.combat.TacticalAugmentSystem;
 import javafx.scene.canvas.GraphicsContext;
+import javafx.scene.effect.BlendMode;
 import javafx.scene.image.Image;
 import javafx.scene.paint.Color;
 import javafx.scene.paint.CycleMethod;
@@ -21,235 +23,172 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * 商业级战术 HUD 渲染器（悬浮顶栏胶囊、金属质感手牌托盘、左右战术操作坞、拖拽幽灵卡与慢放暗角）。
- *
- * <p><b>职责：</b>
+ * 《地穹之上》v0.5 独立游戏化战术 HUD 渲染器：
  * <ul>
- *     <li>顶部四枚悬浮岩青磨砂胶囊：关卡/波次/模式、蓝尘 + 分层信标完整度条、灰纹四段温度条、得分与微弱 {@code [F3]} 徽标；</li>
- *     <li>底部金属质感手牌托盘（严格对齐 {@code CARD_START_X=344, CARD_Y=584, CARD_WIDTH=88, CARD_HEIGHT=112, CARD_GAP=10} 命中区），
- *         内置等级勋章、贴图优先 / 矢量兜底元素徽记、零截断双行自适应卡名、派系底边光条及可合成金色呼吸光环；</li>
- *     <li>左右磨砂岩青战术操作坞与带完整卡名的拖拽预览幽灵卡；</li>
- *     <li>左键拖牌触发 0.2x 战术慢放时的四角冷青渐变暗角与顶部轻巧指示胶囊。</li>
+ *     <li>暗黑曜石 {@code #0A0E12} + 暗铜金线 {@code #C8A96E} + 旧羊皮骨白 {@code #ECE6D8} + 衬线典籍排版；</li>
+ *     <li>顶部去 4 盒对称青框化：左上器物化信标血槽 + 6px 炼金灰纹管 + 蓝尘菱晶（对齐 355,36）；右上无框衬线波次与积分；</li>
+ *     <li>顶中魂系巨幅 Boss 血条（「沙渊霸主 · 潮 喉」+ 70%/35% 刻痕 + 护盾细条 + 蓄力警告条）；</li>
+ *     <li>彻底移除切脚全宽调试横条，改为左下紧凑暗金菱形技能徽章；</li>
+ *     <li>底部 90×128 极繁塔罗竖卡（支持自动热插拔 {@code assets/cards/card_*.png} 与 {@code card_frame_ornate.png}，
+ *         轻微扇形起伏、悬停抬升微倾、罗马数字阶徽与雕花金拱框）。</li>
  * </ul>
- * </p>
- *
- * <p><b>性能铁律：</b>全部 {@link Color}、{@link Font}、{@link LinearGradient} 与虚线数组均静态预缓存；
- * 热路径严禁调用 {@code GraphicsContext.setEffect(...)}，零每帧临时集合分配，构造期不依赖 JavaFX 窗口线程。</p>
  */
 public final class TacticalHudRenderer {
 
     public static final double LOGICAL_WIDTH = 1280.0;
     public static final double LOGICAL_HEIGHT = 720.0;
 
-    // ===== 严格对齐 BattleCanvasView 鼠标命中区的坐标常量 =====
+    // ===== 严格对齐 BattleCanvasView 鼠标命中区的公共坐标常量 =====
     public static final int MAX_HAND_SLOTS = 6;
-    public static final double TRAY_X = 326.0;
-    public static final double TRAY_Y = 556.0;
-    public static final double TRAY_W = 628.0;
-    public static final double TRAY_H = 152.0;
-
-    public static final double CARD_START_X = 344.0;
-    public static final double CARD_Y = 584.0;
-    public static final double CARD_WIDTH = 88.0;
-    public static final double CARD_HEIGHT = 112.0;
+    public static final double CARD_START_X = 345.0;
+    public static final double CARD_Y = 576.0;
+    public static final double CARD_WIDTH = 90.0;
+    public static final double CARD_HEIGHT = 128.0;
     public static final double CARD_GAP = 10.0;
 
-    /** 顶栏右上可点击 [H] 指南按钮命中区域。 */
+    public static final double DRAW_BTN_X = 18.0;
+    public static final double DRAW_BTN_Y = 584.0;
+    public static final double DRAW_BTN_W = 146.0;
+    public static final double DRAW_BTN_H = 56.0;
+
+    public static final double SUPP_BTN_X = 172.0;
+    public static final double SUPP_BTN_Y = 584.0;
+    public static final double SUPP_BTN_W = 146.0;
+    public static final double SUPP_BTN_H = 56.0;
+
+    public static final double ULT_BTN_X = 18.0;
+    public static final double ULT_BTN_Y = 648.0;
+    public static final double ULT_BTN_W = 300.0;
+    public static final double ULT_BTN_H = 56.0;
+
+    public static final double SONIC_BTN_X = 962.0;
+    public static final double SONIC_BTN_Y = 584.0;
+    public static final double SONIC_BTN_W = 300.0;
+    public static final double SONIC_BTN_H = 56.0;
+
+    public static final double ASH_CARD_X = 962.0;
+    public static final double ASH_CARD_Y = 648.0;
+    public static final double ASH_CARD_W = 300.0;
+    public static final double ASH_CARD_H = 56.0;
+
+    /** 右上可点击 [H] 指南徽标命中区域。 */
     public static final double GUIDE_BTN_X = 1146.0;
-    public static final double GUIDE_BTN_Y = 26.0;
+    public static final double GUIDE_BTN_Y = 38.0;
     public static final double GUIDE_BTN_W = 62.0;
     public static final double GUIDE_BTN_H = 20.0;
-
-    private static final double DRAW_BTN_X = 18.0;
-    private static final double DRAW_BTN_Y = 556.0;
-    private static final double DRAW_BTN_W = 140.0;
-    private static final double DRAW_BTN_H = 72.0;
-
-    private static final double SUPP_BTN_X = 168.0;
-    private static final double SUPP_BTN_Y = 556.0;
-    private static final double SUPP_BTN_W = 140.0;
-    private static final double SUPP_BTN_H = 72.0;
-
-    private static final double ULT_BTN_X = 18.0;
-    private static final double ULT_BTN_Y = 636.0;
-    private static final double ULT_BTN_W = 290.0;
-    private static final double ULT_BTN_H = 68.0;
-
-    private static final double SONIC_BTN_X = 968.0;
-    private static final double SONIC_BTN_Y = 556.0;
-    private static final double SONIC_BTN_W = 288.0;
-    private static final double SONIC_BTN_H = 72.0;
-
-    private static final double ASH_CARD_X = 968.0;
-    private static final double ASH_CARD_Y = 636.0;
-    private static final double ASH_CARD_W = 288.0;
-    private static final double ASH_CARD_H = 68.0;
 
     // 蓝尘徽标中心对齐 GameJuiceManager.HUD_DUST_TARGET_X/Y (355, 36)
     private static final double DUST_CENTER_X = 355.0;
     private static final double DUST_CENTER_Y = 36.0;
 
-    // 预缓存图标逻辑键名（零每帧字符串拼接）
-    private static final String ICON_PURIFY_HEAT = "icons/card_purify_heat.png";
-    private static final String ICON_SPORE_SLOW = "icons/card_spore_slow.png";
-    private static final String ICON_SONIC_STUN = "icons/card_sonic_stun.png";
-    private static final String ICON_GALE_KNOCKBACK = "icons/card_gale_knockback.png";
+    // ===== 暗黑曜石典籍色板（零每帧分配） =====
+    private static final Color OBSIDIAN_BG = Color.rgb(10, 14, 18, 0.88);
+    private static final Color OBSIDIAN_DEEP = Color.rgb(7, 10, 14, 0.94);
+    private static final Color OBSIDIAN_HOVER = Color.rgb(24, 28, 32, 0.94);
+    private static final Color OBSIDIAN_DISABLED = Color.rgb(10, 13, 17, 0.68);
+    private static final Color GOLD_BRASS = Color.web("#C8A96E");
+    private static final Color GOLD_BRIGHT = Color.web("#E2C285");
+    private static final Color GOLD_DIM = Color.rgb(200, 169, 110, 0.32);
+    private static final Color GOLD_FAINT = Color.rgb(200, 169, 110, 0.16);
+    private static final Color BONE_TEXT = Color.web("#ECE6D8");
+    private static final Color STONE_MUTED = Color.web("#929BA3");
+    private static final Color STONE_DIM = Color.rgb(146, 155, 163, 0.48);
 
-    // 预缓存色彩常量
-    private static final Color CAPSULE_BG = Color.rgb(14, 32, 41, 0.82);
-    private static final Color CAPSULE_BG_HOVER = Color.rgb(22, 48, 60, 0.92);
-    private static final Color CAPSULE_BG_DISABLED = Color.rgb(12, 22, 28, 0.72);
-    private static final Color CAPSULE_RIM = Color.rgb(102, 224, 208, 0.34);
-    private static final Color CAPSULE_RIM_SUBTLE = Color.rgb(155, 176, 193, 0.24);
-    private static final Color CAPSULE_SHEEN = Color.rgb(255, 255, 255, 0.08);
-    private static final Color DIVIDER_LINE = Color.rgb(155, 176, 193, 0.22);
+    private static final Color ACCENT_TEAL = Color.web("#52D6B8");
+    private static final Color ACCENT_AMBER = Color.web("#E89B4C");
+    private static final Color ACCENT_SKY = Color.web("#86CBE8");
+    private static final Color ACCENT_HP = Color.web("#3DD69C");
+    private static final Color ACCENT_CRIMSON = Color.web("#E5324B");
+    private static final Color ACCENT_CRIMSON_DARK = Color.web("#7B1726");
+    private static final Color ACCENT_CRITICAL = Color.web("#F08A4B");
 
-    private static final Color TEXT_MAIN = Color.web("#EDF2F4");
-    private static final Color TEXT_SOFT = Color.web("#C9D6DF");
-    private static final Color TEXT_MUTED = Color.web("#93A8B8");
-    private static final Color TEXT_DIM = Color.rgb(147, 168, 184, 0.50);
+    private static final Color TEXT_STROKE_INK = Color.rgb(6, 9, 12, 0.96);
+    private static final Color TRACK_BG = Color.rgb(6, 9, 13, 0.82);
+    private static final Color BADGE_BG = Color.rgb(10, 14, 18, 0.82);
+    private static final Color KEYCAP_BG = Color.rgb(8, 11, 15, 0.90);
+    private static final Color COOLDOWN_OVERLAY = Color.rgb(6, 8, 12, 0.66);
+    private static final Color FREEZE_SCRIM = Color.rgb(6, 12, 18, 0.42);
+    private static final Color CURSOR_RING_BG = Color.rgb(10, 14, 18, 0.78);
+    private static final Color PURE_WHITE_SOFT = Color.rgb(255, 250, 240, 0.22);
+    private static final Color EMBER_WHITE = Color.rgb(255, 248, 224, 0.96);
 
-    private static final Color ACCENT_TEAL = Color.web("#66E0D0");
-    private static final Color ACCENT_AMBER = Color.web("#F3B05A");
-    private static final Color ACCENT_SKY = Color.web("#7DD3FC");
-    private static final Color ACCENT_GOLD = Color.web("#FFD166");
-    private static final Color ACCENT_HP = Color.web("#2EE59D");
-    private static final Color ACCENT_DANGER = Color.web("#EF6461");
-    private static final Color ACCENT_CRITICAL = Color.web("#FB923C");
+    private static final Color WASH_HEAT = Color.rgb(232, 155, 76, 0.22);
+    private static final Color WASH_SPORE = Color.rgb(82, 214, 184, 0.20);
+    private static final Color WASH_SONIC = Color.rgb(134, 203, 232, 0.20);
+    private static final Color WASH_GALE = Color.rgb(226, 194, 133, 0.22);
+    private static final Color MOSS_CORNER_GREEN = Color.rgb(34, 128, 86, 0.30);
+    private static final Color MOSS_CORNER_RIM = Color.rgb(82, 214, 148, 0.50);
 
-    private static final Color FACTION_CHALK = Color.web("#F3B05A");
-    private static final Color FACTION_MOSS = Color.web("#66E0D0");
-    private static final Color FACTION_NEUTRAL = Color.web("#7DD3FC");
-
-    private static final Color LEVEL_L1_BG = Color.rgb(108, 72, 42, 0.88);
-    private static final Color LEVEL_L1_RIM = Color.web("#C68B59");
-    private static final Color LEVEL_L2_BG = Color.rgb(56, 68, 84, 0.90);
-    private static final Color LEVEL_L2_RIM = Color.web("#CBD5E1");
-    private static final Color LEVEL_L3_BG = Color.rgb(98, 72, 18, 0.94);
-    private static final Color LEVEL_L3_RIM = Color.web("#FFD166");
-
-    private static final Color TRACK_BG = Color.rgb(6, 14, 20, 0.72);
-    private static final Color SLOT_EMPTY_BG = Color.rgb(10, 22, 29, 0.62);
-    private static final Color SLOT_EMPTY_RIM = Color.rgb(125, 160, 178, 0.22);
-    private static final Color SLOT_DRAG_RIM = Color.rgb(102, 224, 208, 0.55);
-    private static final Color CARD_INNER_RIM = Color.rgb(255, 255, 255, 0.12);
-    private static final Color COOLDOWN_OVERLAY = Color.rgb(6, 12, 18, 0.62);
-    private static final Color MERGE_TAG_BG = Color.rgb(58, 40, 8, 0.92);
-    private static final Color BRANCH_TAG_BG = Color.rgb(64, 34, 8, 0.95);
-    private static final Color BADGE_PILL_BG = Color.rgb(8, 20, 27, 0.78);
-    private static final Color KEYCAP_BG = Color.rgb(6, 15, 21, 0.85);
-    private static final Color GHOST_CARD_BG = Color.rgb(14, 32, 41, 0.92);
-    private static final Color EMBER_WHITE = Color.rgb(255, 248, 220, 0.96);
-    private static final Color SPORE_CORE = Color.rgb(198, 255, 242, 0.95);
-    private static final Color SONIC_CORE = Color.rgb(228, 246, 255, 0.95);
-    private static final Color GALE_PALE = Color.rgb(218, 244, 255, 0.90);
-    private static final Color SLOW_PILL_BG = Color.rgb(10, 26, 35, 0.84);
-    private static final Color MERGE_HALO_STROKE = Color.rgb(255, 209, 102, 0.42);
-    private static final Color TRAY_TOP_HIGHLIGHT = Color.rgb(160, 238, 228, 0.45);
-    private static final Color TRAY_OUTER_RIM = Color.rgb(102, 224, 208, 0.30);
-    private static final Color ASH_TICK_COLOR = Color.rgb(237, 242, 244, 0.88);
-    private static final Color PIP_OFF_COLOR = Color.rgb(147, 168, 184, 0.24);
-    private static final Color HEAT_WASH = Color.rgb(243, 176, 90, 0.14);
-    private static final Color SPORE_WASH = Color.rgb(102, 224, 208, 0.14);
-    private static final Color SONIC_WASH = Color.rgb(125, 211, 252, 0.14);
-    private static final Color GALE_WASH = Color.rgb(255, 209, 102, 0.14);
-    private static final Color PURE_WHITE_SOFT = Color.rgb(255, 255, 255, 0.24);
-    private static final Color ASH_RIM_CRITICAL = Color.rgb(251, 146, 60, 0.58);
-    private static final Color ASH_RIM_OVERLOAD = Color.rgb(239, 68, 68, 0.92);
-    private static final Color SLOT_WATERMARK = Color.rgb(147, 168, 184, 0.18);
-    private static final Color SPORE_HEX_FILL = Color.rgb(34, 138, 128, 0.75);
-    private static final Color SLOW_FRAME_RIM = Color.rgb(102, 224, 208, 0.52);
-    private static final Color TEXT_STROKE_INK = Color.rgb(6, 12, 18, 0.94);
-    private static final Color CURSOR_RING_BG = Color.rgb(10, 22, 30, 0.80);
-    private static final Color FREEZE_SCRIM = Color.rgb(6, 18, 28, 0.38);
-    private static final Color MOSS_CORNER_GREEN = Color.rgb(34, 138, 92, 0.34);
-    private static final Color MOSS_CORNER_RIM = Color.rgb(74, 222, 128, 0.55);
-    private static final Color BANNER_BG = Color.rgb(16, 26, 36, 0.90);
-    private static final Color HOSTILE_RED_ACCENT = Color.web("#E5324B");
-
-    // 预缓存渐变（零每帧创建）
-    private static final LinearGradient TRAY_BASE_GRADIENT = new LinearGradient(
-            0.0, 0.0, 0.0, 1.0, true, CycleMethod.NO_CYCLE,
-            new Stop(0.0, Color.rgb(24, 42, 52, 0.92)),
-            new Stop(0.28, Color.rgb(14, 28, 37, 0.94)),
-            new Stop(1.0, Color.rgb(8, 18, 25, 0.96))
+    private static final LinearGradient TAROT_BG_GRADIENT = new LinearGradient(
+            0, 0, 0, 1, true, CycleMethod.NO_CYCLE,
+            new Stop(0.0, Color.rgb(26, 28, 32, 0.98)),
+            new Stop(0.55, Color.rgb(14, 17, 22, 0.98)),
+            new Stop(1.0, Color.rgb(9, 12, 16, 0.99))
     );
-    private static final LinearGradient CARD_FACE_GRADIENT = new LinearGradient(
-            0.0, 0.0, 0.0, 1.0, true, CycleMethod.NO_CYCLE,
-            new Stop(0.0, Color.rgb(29, 52, 64, 0.96)),
-            new Stop(0.55, Color.rgb(16, 33, 43, 0.96)),
-            new Stop(1.0, Color.rgb(11, 23, 31, 0.98))
+    private static final LinearGradient BOSS_BAR_GRADIENT = new LinearGradient(
+            0, 0, 1, 0, true, CycleMethod.NO_CYCLE,
+            new Stop(0.0, ACCENT_CRIMSON_DARK),
+            new Stop(0.55, ACCENT_CRIMSON),
+            new Stop(1.0, Color.web("#FF6B6B"))
     );
-    private static final LinearGradient VIGNETTE_TOP = new LinearGradient(
-            0.0, 0.0, 0.0, 1.0, true, CycleMethod.NO_CYCLE,
-            new Stop(0.0, Color.rgb(20, 118, 140, 0.30)),
-            new Stop(1.0, Color.rgb(20, 118, 140, 0.0))
+    private static final LinearGradient HAND_SCRIM_GRADIENT = new LinearGradient(
+            0, 0, 0, 1, true, CycleMethod.NO_CYCLE,
+            new Stop(0.0, Color.rgb(10, 14, 18, 0.0)),
+            new Stop(0.45, Color.rgb(10, 14, 18, 0.56)),
+            new Stop(1.0, Color.rgb(7, 10, 14, 0.88))
     );
-    private static final LinearGradient VIGNETTE_BOTTOM = new LinearGradient(
-            0.0, 0.0, 0.0, 1.0, true, CycleMethod.NO_CYCLE,
-            new Stop(0.0, Color.rgb(20, 118, 140, 0.0)),
-            new Stop(1.0, Color.rgb(20, 118, 140, 0.30))
-    );
-    private static final LinearGradient VIGNETTE_LEFT = new LinearGradient(
-            0.0, 0.0, 1.0, 0.0, true, CycleMethod.NO_CYCLE,
-            new Stop(0.0, Color.rgb(20, 118, 140, 0.32)),
-            new Stop(1.0, Color.rgb(20, 118, 140, 0.0))
-    );
-    private static final LinearGradient VIGNETTE_RIGHT = new LinearGradient(
-            0.0, 0.0, 1.0, 0.0, true, CycleMethod.NO_CYCLE,
-            new Stop(0.0, Color.rgb(20, 118, 140, 0.0)),
-            new Stop(1.0, Color.rgb(20, 118, 140, 0.32))
-    );
-
-    // 预缓存虚线数组
-    private static final double[] DRAG_SLOT_DASH = {5.0, 4.0};
-    private static final double[] MERGE_RING_DASH = {6.0, 4.0};
     private static final LinearGradient BATTLE_VIG_TOP = new LinearGradient(
-            0.0, 0.0, 0.0, 1.0, true, CycleMethod.NO_CYCLE,
-            new Stop(0.0, Color.rgb(5, 10, 16, 0.36)),
-            new Stop(1.0, Color.rgb(5, 10, 16, 0.0))
+            0, 0, 0, 1, true, CycleMethod.NO_CYCLE,
+            new Stop(0.0, Color.rgb(6, 9, 13, 0.42)),
+            new Stop(1.0, Color.rgb(6, 9, 13, 0.0))
     );
     private static final LinearGradient BATTLE_VIG_BOTTOM = new LinearGradient(
-            0.0, 0.0, 0.0, 1.0, true, CycleMethod.NO_CYCLE,
-            new Stop(0.0, Color.rgb(5, 10, 16, 0.0)),
-            new Stop(1.0, Color.rgb(5, 10, 16, 0.44))
+            0, 0, 0, 1, true, CycleMethod.NO_CYCLE,
+            new Stop(0.0, Color.rgb(6, 9, 13, 0.0)),
+            new Stop(1.0, Color.rgb(6, 9, 13, 0.50))
     );
     private static final LinearGradient BATTLE_VIG_LEFT = new LinearGradient(
-            0.0, 0.0, 1.0, 0.0, true, CycleMethod.NO_CYCLE,
-            new Stop(0.0, Color.rgb(5, 10, 16, 0.30)),
-            new Stop(1.0, Color.rgb(5, 10, 16, 0.0))
+            0, 0, 1, 0, true, CycleMethod.NO_CYCLE,
+            new Stop(0.0, Color.rgb(6, 9, 13, 0.34)),
+            new Stop(1.0, Color.rgb(6, 9, 13, 0.0))
     );
     private static final LinearGradient BATTLE_VIG_RIGHT = new LinearGradient(
-            0.0, 0.0, 1.0, 0.0, true, CycleMethod.NO_CYCLE,
-            new Stop(0.0, Color.rgb(5, 10, 16, 0.0)),
-            new Stop(1.0, Color.rgb(5, 10, 16, 0.30))
+            0, 0, 1, 0, true, CycleMethod.NO_CYCLE,
+            new Stop(0.0, Color.rgb(6, 9, 13, 0.0)),
+            new Stop(1.0, Color.rgb(6, 9, 13, 0.34))
+    );
+    private static final LinearGradient VIGNETTE_SLOW = new LinearGradient(
+            0, 0, 0, 1, true, CycleMethod.NO_CYCLE,
+            new Stop(0.0, Color.rgb(20, 96, 118, 0.28)),
+            new Stop(1.0, Color.rgb(20, 96, 118, 0.0))
+    );
+    private static final LinearGradient VIGNETTE_SLOW_BOT = new LinearGradient(
+            0, 0, 0, 1, true, CycleMethod.NO_CYCLE,
+            new Stop(0.0, Color.rgb(20, 96, 118, 0.0)),
+            new Stop(1.0, Color.rgb(20, 96, 118, 0.28))
     );
 
-    // 预缓存字体常量
-    private static final Font FONT_CAPSULE_TITLE = Font.font("Microsoft YaHei UI", FontWeight.BOLD, 13.5);
-    private static final Font FONT_CAPSULE_BODY = Font.font("Microsoft YaHei UI", FontWeight.BOLD, 12.5);
-    private static final Font FONT_CAPSULE_SMALL = Font.font("Microsoft YaHei UI", 10.5);
-    private static final Font FONT_SCORE_LABEL = Font.font("Consolas", FontWeight.BOLD, 10.0);
-    private static final Font FONT_SCORE_VALUE = Font.font("Consolas", FontWeight.BOLD, 20.0);
-    private static final Font FONT_DUST_VALUE = Font.font("Consolas", FontWeight.BOLD, 18.0);
-    private static final Font FONT_MICRO = Font.font("Microsoft YaHei UI", FontWeight.BOLD, 9.5);
-    private static final Font FONT_MICRO_BADGE = Font.font("Consolas", FontWeight.BOLD, 10.0);
-    private static final Font FONT_LEVEL_BADGE = Font.font("Consolas", FontWeight.BOLD, 10.5);
-    private static final Font FONT_CARD_NAME_11 = Font.font("Microsoft YaHei UI", FontWeight.BOLD, 11.0);
-    private static final Font FONT_CARD_NAME_10 = Font.font("Microsoft YaHei UI", FontWeight.BOLD, 10.0);
-    private static final Font FONT_CARD_NAME_95 = Font.font("Microsoft YaHei UI", FontWeight.BOLD, 9.5);
-    private static final Font FONT_BTN_TITLE = Font.font("Microsoft YaHei UI", FontWeight.BOLD, 13.5);
-    private static final Font FONT_KEYCAP = Font.font("Consolas", FontWeight.BOLD, 11.0);
-    private static final Font FONT_SLOW_PILL = Font.font("Consolas", FontWeight.BOLD, 12.0);
-    private static final Font FONT_SLOT_WATERMARK = Font.font("Consolas", FontWeight.BOLD, 20.0);
+    private static final double[] DRAG_SLOT_DASH = {5.0, 4.0};
+    private static final double[] MERGE_RING_DASH = {5.0, 4.0};
 
-    // 复用的单帧多边形顶点缓冲（零每帧数组分配）
-    private final double[] hexX = new double[6];
-    private final double[] hexY = new double[6];
-    private final double[] flameX = new double[6];
-    private final double[] flameY = new double[6];
-    private final double[] armorX = new double[8];
-    private final double[] armorY = new double[8];
+    // 预缓存衬线典籍与紧凑数据字体
+    private static final Font FONT_SERIF_BOSS = Font.font("STSong", FontWeight.BOLD, 16.0);
+    private static final Font FONT_SERIF_HUD = Font.font("STSong", FontWeight.BOLD, 14.0);
+    private static final Font FONT_SERIF_CARD = Font.font("STSong", FontWeight.BOLD, 11.5);
+    private static final Font FONT_SERIF_ROMAN = Font.font("Georgia", FontWeight.BOLD, 12.0);
+    private static final Font FONT_BODY = Font.font("Microsoft YaHei UI", FontWeight.BOLD, 12.0);
+    private static final Font FONT_SMALL = Font.font("Microsoft YaHei UI", 10.5);
+    private static final Font FONT_MICRO = Font.font("Microsoft YaHei UI", FontWeight.BOLD, 9.5);
+    private static final Font FONT_NUMERIC_LG = Font.font("Georgia", FontWeight.BOLD, 21.0);
+    private static final Font FONT_NUMERIC_MD = Font.font("Georgia", FontWeight.BOLD, 16.0);
+    private static final Font FONT_KEYCAP = Font.font("Consolas", FontWeight.BOLD, 10.5);
+    private static final Font FONT_CARD_NAME_10 = Font.font("STSong", FontWeight.BOLD, 10.5);
+    private static final Font FONT_CARD_NAME_95 = Font.font("STSong", FontWeight.BOLD, 9.5);
+    private static final Font FONT_BTN_TITLE = Font.font("STSong", FontWeight.BOLD, 13.5);
+    private static final Font FONT_WATERMARK = Font.font("Georgia", FontWeight.BOLD, 18.0);
+    private static final Font FONT_SLOW_PILL = Font.font("Georgia", FontWeight.BOLD, 12.0);
+
+    private static final String[] ROMAN_TIERS = {"I", "II", "III", "IV"};
 
     private final AssetManager assetManager;
     private final int ashResonanceThreshold;
@@ -269,13 +208,12 @@ public final class TacticalHudRenderer {
         this.ultimateDustCost = Math.max(0, ultimateDustCost);
     }
 
-    /** 运行期动态同步共鸣大招所需点数与蓝尘。 */
     public void setUltimateRequirements(int pointsRequired, int dustCost) {
         this.ultimatePointsRequired = Math.max(1, pointsRequired);
         this.ultimateDustCost = Math.max(0, dustCost);
     }
 
-    // ==================== 1. 顶部四枚悬浮岩青胶囊 ====================
+    // ==================== 1. 去 4 盒化顶部器物 HUD ====================
 
     public void renderTopFloatingHud(GraphicsContext g,
                                      BattleWorld world,
@@ -299,180 +237,199 @@ public final class TacticalHudRenderer {
         }
         g.save();
 
-        // 胶囊 1：关卡名 + 波次徽标 + 模式胶囊
-        drawCapsule(g, 16.0, 12.0, 266.0, 48.0, CAPSULE_BG, CAPSULE_RIM, 1.1);
-        g.setTextAlign(TextAlignment.LEFT);
-        g.setFont(FONT_CAPSULE_TITLE);
-        g.setFill(TEXT_MAIN);
-        g.fillText(world.getLevelName(), 28.0, 32.0);
-
-        String modeText = resolveModeLabel(world.mode(), isReplaying);
-        Color modeColor = isReplaying ? ACCENT_AMBER : (world.mode() == GameMode.UPPER_ONLY ? ACCENT_SKY : ACCENT_TEAL);
-        drawPillTag(g, 212.0, 18.0, 58.0, 18.0, BADGE_PILL_BG, modeColor, modeText, FONT_MICRO);
-
-        // 波次徽标
-        String waveText = "波次 " + world.currentWave() + "/" + world.totalWaves();
-        drawPillTag(g, 28.0, 39.0, 68.0, 16.0, BADGE_PILL_BG, ACCENT_SKY, waveText, FONT_MICRO);
-
-        g.setFont(FONT_CAPSULE_SMALL);
-        g.setFill(TEXT_MUTED);
-        g.fillText(compactChapterName(world.getChapterName()), 104.0, 51.0);
-
-        // 胶囊 2：蓝尘数值（中心对齐 355,36 承接磁吸飞球） + 分层信标完整度条
-        drawCapsule(g, 294.0, 12.0, 296.0, 48.0, CAPSULE_BG, CAPSULE_RIM, 1.1);
-
-        // 蓝尘区域
-        g.save();
-        g.translate(DUST_CENTER_X, DUST_CENTER_Y);
-        g.scale(dustScale, dustScale);
-        g.translate(-DUST_CENTER_X, -DUST_CENTER_Y);
-        Color dustColor = dustScale > 1.04 ? ACCENT_GOLD : ACCENT_SKY;
-        drawDiamondIcon(g, 318.0, DUST_CENTER_Y, 7.5, dustColor, EMBER_WHITE);
-        g.setTextAlign(TextAlignment.LEFT);
-        g.setFont(FONT_SCORE_LABEL);
-        g.setFill(TEXT_MUTED);
-        g.fillText("蓝尘", 332.0, 28.0);
-        g.setFont(FONT_DUST_VALUE);
-        drawOutlinedText(g, String.valueOf(world.blueDust()), 332.0, 49.0, dustColor, 3.0);
-        g.restore();
-
-        // 垂直分隔线
-        g.setStroke(DIVIDER_LINE);
-        g.setLineWidth(1.0);
-        g.strokeLine(414.0, 21.0, 414.0, 51.0);
-
-        // 信标完整度条
+        // ---- 左上紧凑器物组：信标血槽 + 6px 炼金灰纹管 + 右侧蓝尘菱晶(355,36) ----
         int hp = Math.max(0, world.beaconHp());
         int maxHp = Math.max(1, world.beaconMaxHp());
         double hpRatio = clamp01((double) hp / maxHp);
         boolean inv = world.isBeaconInvincible();
-        Color hpColor = inv ? ACCENT_GOLD
-                : (hpRatio > 0.55 ? ACCENT_HP : (hpRatio > 0.28 ? ACCENT_AMBER : ACCENT_DANGER));
+        Color hpCol = inv ? GOLD_BRIGHT
+                : (hpRatio > 0.55 ? ACCENT_HP : (hpRatio > 0.28 ? ACCENT_AMBER : ACCENT_CRIMSON));
 
+        // 蚀刻暗金金属底板（极简无SaaS圆角块）
+        g.setFill(OBSIDIAN_BG);
+        g.fillRect(16.0, 12.0, 274.0, 48.0);
+        g.setStroke(inv ? GOLD_BRIGHT : GOLD_DIM);
+        g.setLineWidth(inv ? 1.4 : 1.0);
+        g.strokeRect(16.0, 12.0, 274.0, 48.0);
+        drawCornerRivets(g, 16.0, 12.0, 274.0, 48.0, GOLD_BRASS);
+
+        // 第一行：信标标签 + 盾微标 + 数值
         g.setTextAlign(TextAlignment.LEFT);
-        g.setFont(FONT_CAPSULE_SMALL);
-        g.setFill(inv ? ACCENT_GOLD : TEXT_SOFT);
-        g.fillText(inv ? "信标 [无敌]" : "信标完整度", 424.0, 29.0);
-        g.setTextAlign(TextAlignment.RIGHT);
-        g.setFont(FONT_CAPSULE_BODY);
-        drawOutlinedText(g, hp + "/" + maxHp, 576.0, 29.0, hpColor, 2.4);
+        g.setFont(FONT_SERIF_HUD);
+        g.setFill(inv ? GOLD_BRIGHT : BONE_TEXT);
+        g.fillText(inv ? "信标 · 无敌" : "前哨信标", 26.0, 28.0);
 
-        // 信标 10s 自动恢复防流弹蓝盾微标（左移 6px 避免紧贴血量数字）
         if (beaconShieldReady) {
-            drawPillTag(g, 482.0, 15.0, 36.0, 15.0, BADGE_PILL_BG, ACCENT_TEAL, "盾✓", FONT_MICRO, ACCENT_TEAL);
+            drawCompactTag(g, 108.0, 16.0, 34.0, 14.0, BADGE_BG, ACCENT_TEAL, "盾✓", ACCENT_TEAL);
         } else if (beaconShieldCooldown > 0.05) {
-            drawPillTag(g, 482.0, 15.0, 38.0, 15.0, BADGE_PILL_BG, TEXT_MUTED,
-                    formatOneDecimal(beaconShieldCooldown, "", "s"), FONT_MICRO, CAPSULE_RIM_SUBTLE);
+            drawCompactTag(g, 108.0, 16.0, 36.0, 14.0, BADGE_BG, STONE_MUTED,
+                    formatOneDecimal(beaconShieldCooldown, "", "s"), GOLD_FAINT);
         }
 
-        double hpBarX = 424.0;
-        double hpBarY = 37.0;
-        double hpBarW = 152.0;
-        double hpBarH = 12.0;
+        g.setTextAlign(TextAlignment.RIGHT);
+        g.setFont(FONT_SMALL);
+        drawOutlinedText(g, hp + " / " + maxHp, 280.0, 28.0, hpCol, 2.2);
+
+        // 信标血槽
+        double barX = 26.0;
+        double barW = 254.0;
         g.setFill(TRACK_BG);
-        g.fillRoundRect(hpBarX, hpBarY, hpBarW, hpBarH, 6.0, 6.0);
-        double fillW = Math.max(hpRatio > 0.0 ? 8.0 : 0.0, hpBarW * hpRatio);
-        if (fillW > 0.0) {
-            g.setFill(hpColor);
-            g.fillRoundRect(hpBarX, hpBarY, fillW, hpBarH, 6.0, 6.0);
+        g.fillRect(barX, 34.0, barW, 8.0);
+        if (hpRatio > 0.0) {
+            g.setFill(hpCol);
+            g.fillRect(barX, 34.0, Math.max(4.0, barW * hpRatio), 8.0);
             g.setFill(PURE_WHITE_SOFT);
-            g.fillRoundRect(hpBarX + 2.0, hpBarY + 2.0, Math.max(0.0, fillW - 4.0), 3.5, 2.0, 2.0);
+            g.fillRect(barX, 34.5, Math.max(0.0, barW * hpRatio - 1.0), 2.2);
         }
-        g.setStroke(inv ? ACCENT_GOLD : CAPSULE_RIM_SUBTLE);
-        g.setLineWidth(inv ? 1.3 : 0.9);
-        g.strokeRoundRect(hpBarX, hpBarY, hpBarW, hpBarH, 6.0, 6.0);
+        g.setStroke(GOLD_DIM);
+        g.setLineWidth(0.8);
+        g.strokeRect(barX, 34.0, barW, 8.0);
 
-        // 胶囊 3：灰纹四段温度条（0-39 稳定 / 40-79 共鸣 / 80-99 临界 / 100 暴走）
+        // 紧贴其下：6px 炼金灰纹温度管（含 40/80 暗金刻痕）
         int ash = Math.max(0, Math.min(100, world.ashMark()));
-        Color ashColor = ash >= 100 ? ACCENT_DANGER
+        Color ashCol = ash >= 100 ? ACCENT_CRIMSON
                 : (ash >= ashCriticalThreshold ? ACCENT_CRITICAL
-                : (ash >= ashResonanceThreshold ? ACCENT_TEAL : ACCENT_AMBER));
-        String ashState = ash >= 100 ? "暴走"
-                : (ash >= ashCriticalThreshold ? "临界"
-                : (ash >= ashResonanceThreshold ? "共鸣" : "稳定"));
-        double ashRimAlpha = ash >= 100 ? (0.65 + 0.35 * Math.sin(elapsedSeconds * 8.0)) : 1.0;
-        Color ashRim = ash >= 100 ? ASH_RIM_OVERLOAD
-                : (ash >= ashCriticalThreshold ? ASH_RIM_CRITICAL : CAPSULE_RIM);
+                : (ash >= ashResonanceThreshold ? ACCENT_TEAL : GOLD_BRASS));
+        g.setFill(TRACK_BG);
+        g.fillRect(barX, 46.0, barW, 6.0);
+        if (ash > 0) {
+            g.setFill(ashCol);
+            g.fillRect(barX, 46.0, Math.max(3.0, barW * (ash / 100.0)), 6.0);
+        }
+        g.setStroke(GOLD_BRIGHT);
+        g.setLineWidth(1.2);
+        double t1 = barX + barW * (ashResonanceThreshold / 100.0);
+        double t2 = barX + barW * (ashCriticalThreshold / 100.0);
+        g.strokeLine(t1, 44.5, t1, 53.5);
+        g.strokeLine(t2, 44.5, t2, 53.5);
+        if (ash >= 100) {
+            double p = 0.55 + 0.45 * Math.sin(elapsedSeconds * 9.0);
+            g.setGlobalAlpha(p);
+            g.setStroke(ACCENT_CRIMSON);
+            g.setLineWidth(1.6);
+            g.strokeRect(barX - 1.0, 45.0, barW + 2.0, 8.0);
+            g.setGlobalAlpha(1.0);
+        }
 
-        drawCapsule(g, 602.0, 12.0, 398.0, 48.0, CAPSULE_BG, ashRim, ash >= ashCriticalThreshold ? 1.5 : 1.1, ashRimAlpha);
-
+        // 蓝尘菱晶数值（精确中心 355,36 承接飞球）
+        g.save();
+        g.translate(DUST_CENTER_X, DUST_CENTER_Y);
+        g.scale(dustScale, dustScale);
+        g.translate(-DUST_CENTER_X, -DUST_CENTER_Y);
+        Color dustCol = dustScale > 1.04 ? GOLD_BRIGHT : ACCENT_SKY;
+        drawTinyDiamond(g, 316.0, DUST_CENTER_Y, 8.0, dustCol);
+        drawTinyDiamond(g, 316.0, DUST_CENTER_Y, 4.0, EMBER_WHITE);
         g.setTextAlign(TextAlignment.LEFT);
-        g.setFont(FONT_CAPSULE_SMALL);
-        g.setFill(TEXT_SOFT);
-        g.fillText("灰纹温度", 616.0, 29.0);
-        g.setFont(FONT_CAPSULE_BODY);
-        drawOutlinedText(g, ash + "/100", 670.0, 29.0, ashColor, 2.4);
+        g.setFont(FONT_MICRO);
+        g.setFill(STONE_MUTED);
+        g.fillText("蓝尘", 330.0, 27.0);
+        g.setFont(FONT_NUMERIC_MD);
+        drawOutlinedText(g, String.valueOf(world.blueDust()), 330.0, 46.0, dustCol, 2.8);
+        g.restore();
 
-        drawPillTag(g, 932.0, 17.0, 54.0, 17.0, BADGE_PILL_BG, ashColor, ashState, FONT_MICRO);
+        // ---- 右上无框衬线波次 + 积分 + 低调 [H] / [F3] ----
+        g.setTextAlign(TextAlignment.RIGHT);
+        g.setFont(FONT_SERIF_HUD);
+        drawOutlinedText(g, world.getLevelName() + "  ·  第 " + world.currentWave() + "/" + world.totalWaves() + " 波",
+                1252.0, 26.0, BONE_TEXT, 2.6);
 
-        renderAshTemperatureBar(g, 616.0, 38.0, 370.0, 11.0, ash, ashColor);
+        g.setFont(FONT_NUMERIC_LG);
+        drawOutlinedText(g, String.valueOf(Math.max(0, world.getScore())), 1134.0, 53.0, GOLD_BRIGHT, 3.0);
+        g.setFont(FONT_MICRO);
+        g.setFill(STONE_MUTED);
+        g.fillText(resolveModeLabel(world.mode(), isReplaying) + "  ·  SCORE", 1072.0, 50.0);
 
-        // 胶囊 4：得分 + 微弱 [F3] 提示徽标
-        drawCapsule(g, 1012.0, 12.0, 252.0, 48.0, CAPSULE_BG, CAPSULE_RIM, 1.1);
-        g.setTextAlign(TextAlignment.LEFT);
-        g.setFont(FONT_SCORE_LABEL);
-        g.setFill(TEXT_MUTED);
-        g.fillText("SCORE", 1028.0, 27.0);
-        g.setFont(FONT_SCORE_VALUE);
-        drawOutlinedText(g, formatScore(world.getScore()), 1028.0, 49.0, TEXT_MAIN, 3.0);
-
-        drawPillTag(g, GUIDE_BTN_X, GUIDE_BTN_Y, GUIDE_BTN_W, GUIDE_BTN_H,
-                BADGE_PILL_BG, ACCENT_TEAL, "[H]指南", FONT_MICRO, CAPSULE_RIM);
-
-        Color f3Color = hudVisible ? ACCENT_TEAL : TEXT_DIM;
-        Color f3Border = hudVisible ? ACCENT_TEAL : CAPSULE_RIM_SUBTLE;
-        drawPillTag(g, 1216.0, 26.0, 34.0, 20.0, BADGE_PILL_BG, f3Color, "F3", FONT_MICRO_BADGE, f3Border);
+        drawCompactTag(g, GUIDE_BTN_X, GUIDE_BTN_Y, GUIDE_BTN_W, GUIDE_BTN_H,
+                BADGE_BG, GOLD_BRIGHT, "[H]指南", GOLD_DIM);
+        drawCompactTag(g, 1216.0, GUIDE_BTN_Y, 36.0, GUIDE_BTN_H,
+                BADGE_BG, hudVisible ? ACCENT_TEAL : STONE_DIM, "F3",
+                hudVisible ? ACCENT_TEAL : GOLD_FAINT);
 
         g.restore();
     }
 
-    private void renderAshTemperatureBar(GraphicsContext g,
-                                         double x, double y, double w, double h,
-                                         int ash, Color activeColor) {
-        g.setFill(TRACK_BG);
-        g.fillRoundRect(x, y, w, h, 5.5, 5.5);
+    // ==================== 1.5 魂系顶部巨幅 Boss 血条 ====================
 
-        // 四段底色微槽：0-40, 40-80, 80-99, 100
-        double seg1X = x + w * (ashResonanceThreshold / 100.0);
-        double seg2X = x + w * (ashCriticalThreshold / 100.0);
-        double seg3X = x + w * 0.96;
+    public void renderBossSoulBar(GraphicsContext g,
+                                  EnemyView boss,
+                                  boolean bossCharging,
+                                  double chargeProgress,
+                                  double elapsedSeconds) {
+        if (g == null || boss == null || boss.hp() <= 0) {
+            return;
+        }
+        double bw = 520.0;
+        double bh = 14.0;
+        double bx = (LOGICAL_WIDTH - bw) * 0.5;
+        double by = 34.0;
+        double ratio = clamp01((double) boss.hp() / Math.max(1, boss.maxHp()));
 
-        // 填充当前读数
-        double fillW = w * (ash / 100.0);
-        if (fillW > 0.0) {
-            g.setFill(activeColor);
-            g.fillRoundRect(x, y, Math.max(6.0, fillW), h, 5.5, 5.5);
+        g.save();
+        // 衬线霸主尊号
+        g.setTextAlign(TextAlignment.CENTER);
+        g.setFont(FONT_SERIF_BOSS);
+        drawOutlinedText(g, "沙 渊 霸 主  ·  潮  喉", LOGICAL_WIDTH * 0.5, by - 9.0, BONE_TEXT, 3.0);
+
+        // 双层暗铜金细框 + 深黑底槽
+        g.setFill(OBSIDIAN_DEEP);
+        g.fillRect(bx - 3.0, by - 3.0, bw + 6.0, bh + 6.0);
+        if (ratio > 0.0) {
+            g.setFill(BOSS_BAR_GRADIENT);
+            g.fillRect(bx, by, bw * ratio, bh);
             g.setFill(PURE_WHITE_SOFT);
-            g.fillRoundRect(x + 2.0, y + 1.5, Math.max(0.0, fillW - 4.0), 3.0, 1.5, 1.5);
+            g.fillRect(bx, by + 1.0, bw * ratio, 3.0);
+        }
+        // 70% 与 35% 阶段刻痕
+        g.setStroke(GOLD_BRIGHT);
+        g.setLineWidth(1.5);
+        double p2x = bx + bw * 0.70;
+        double p3x = bx + bw * 0.35;
+        g.strokeLine(p2x, by - 2.0, p2x, by + bh + 2.0);
+        g.strokeLine(p3x, by - 2.0, p3x, by + bh + 2.0);
+
+        g.setStroke(GOLD_BRASS);
+        g.setLineWidth(1.4);
+        g.strokeRect(bx - 1.0, by - 1.0, bw + 2.0, bh + 2.0);
+        g.setStroke(GOLD_DIM);
+        g.setLineWidth(0.9);
+        g.strokeRect(bx - 4.0, by - 4.0, bw + 8.0, bh + 8.0);
+        drawTinyDiamond(g, bx - 9.0, by + bh * 0.5, 4.5, GOLD_BRIGHT);
+        drawTinyDiamond(g, bx + bw + 9.0, by + bh * 0.5, 4.5, GOLD_BRIGHT);
+
+        // 三阶段冷青护盾细条
+        double nextY = by + bh + 6.0;
+        if (boss.shielded() && boss.shieldHp() > 0) {
+            double sr = clamp01((double) boss.shieldHp() / 260.0);
+            g.setFill(TRACK_BG);
+            g.fillRect(bx, nextY, bw, 5.0);
+            g.setFill(ACCENT_TEAL);
+            g.fillRect(bx, nextY, bw * sr, 5.0);
+            g.setStroke(GOLD_DIM);
+            g.setLineWidth(0.7);
+            g.strokeRect(bx, nextY, bw, 5.0);
+            nextY += 9.0;
         }
 
-        // 40 / 80 / 暴走段刻度线
-        g.setStroke(ASH_TICK_COLOR);
-        g.setLineWidth(1.4);
-        g.strokeLine(seg1X, y - 2.0, seg1X, y + h + 2.0);
-        g.strokeLine(seg2X, y - 2.0, seg2X, y + h + 2.0);
-        g.setLineWidth(1.0);
-        g.setStroke(CAPSULE_RIM_SUBTLE);
-        g.strokeLine(seg3X, y + 1.0, seg3X, y + h - 1.0);
-
-        // 指针头高亮
-        double markerX = x + fillW;
-        g.setFill(TEXT_MAIN);
-        g.fillRoundRect(markerX - 2.0, y - 2.5, 4.0, h + 5.0, 2.0, 2.0);
-
-        g.setStroke(CAPSULE_RIM_SUBTLE);
-        g.setLineWidth(0.9);
-        g.strokeRoundRect(x, y, w, h, 5.5, 5.5);
-
-        // 微型刻度数字 40 / 80
-        g.setTextAlign(TextAlignment.CENTER);
-        g.setFont(FONT_SCORE_LABEL);
-        g.setFill(TEXT_DIM);
-        g.fillText(String.valueOf(ashResonanceThreshold), seg1X, y - 7.0);
-        g.fillText(String.valueOf(ashCriticalThreshold), seg2X, y - 7.0);
+        // 蓄力重砸闪烁警告条
+        if (bossCharging) {
+            double pulse = 0.65 + 0.35 * Math.sin(elapsedSeconds * 16.0);
+            double cp = clamp01(chargeProgress);
+            g.setFill(OBSIDIAN_DEEP);
+            g.fillRect(bx + 70.0, nextY, bw - 140.0, 18.0);
+            g.setFill(ACCENT_CRIMSON);
+            g.setGlobalAlpha(0.78 + 0.22 * pulse);
+            g.fillRect(bx + 71.0, nextY + 1.0, (bw - 142.0) * cp, 16.0);
+            g.setGlobalAlpha(1.0);
+            g.setStroke(GOLD_BRIGHT);
+            g.setLineWidth(1.2);
+            g.strokeRect(bx + 70.0, nextY, bw - 140.0, 18.0);
+            g.setFont(FONT_MICRO);
+            drawOutlinedText(g, "⚠ 蓄力重砸 · 按 [T] 声波打断", LOGICAL_WIDTH * 0.5, nextY + 12.5, GOLD_BRIGHT, 2.2);
+        }
+        g.restore();
     }
 
-    // ==================== 2. 底部金属质感手牌托盘 ====================
+    // ==================== 2. 极繁 90×128 塔罗竖卡（支持自动热插拔） ====================
 
     public void renderHandTray(GraphicsContext g,
                                BattleWorld world,
@@ -496,86 +453,70 @@ public final class TacticalHudRenderer {
         List<CardView> hand = world.handCards();
         g.save();
 
-        // 托盘主体金属深青渐变斜切装甲底板
-        buildArmorPolygon(TRAY_X, TRAY_Y, TRAY_W, TRAY_H, 12.0);
-        g.setFill(TRAY_BASE_GRADIENT);
-        g.fillPolygon(armorX, armorY, 8);
-        g.setStroke(TRAY_OUTER_RIM);
-        g.setLineWidth(1.3);
-        g.strokePolygon(armorX, armorY, 8);
+        // 轻盈底部暗影渐变托底（彻底取消厚重金属方盒子）
+        g.setFill(HAND_SCRIM_GRADIENT);
+        g.fillRect(0.0, 560.0, LOGICAL_WIDTH, 160.0);
 
-        // 顶部金属高光分界细线
-        g.setStroke(TRAY_TOP_HIGHLIGHT);
-        g.setLineWidth(1.4);
-        g.strokeLine(TRAY_X + 18.0, TRAY_Y + 1.0, TRAY_X + TRAY_W - 18.0, TRAY_Y + 1.0);
-        g.setStroke(DIVIDER_LINE);
+        // 顶部细暗铜金饰线 + 轻量状态字
+        g.setStroke(GOLD_DIM);
         g.setLineWidth(1.0);
-        g.strokeLine(TRAY_X + 16.0, TRAY_Y + 24.0, TRAY_X + TRAY_W - 16.0, TRAY_Y + 24.0);
-
-        // 托盘顶部状态条：手牌计数 + 共鸣点数晶点 + 蓝尘/下一抽
+        g.strokeLine(345.0, 566.0, 935.0, 566.0);
         g.setTextAlign(TextAlignment.LEFT);
-        g.setFont(FONT_CAPSULE_SMALL);
-        g.setFill(TEXT_SOFT);
-        g.fillText("手牌 " + hand.size() + "/" + MAX_HAND_SLOTS + "·自动归类", TRAY_X + 14.0, TRAY_Y + 16.0);
+        g.setFont(FONT_SMALL);
+        g.setFill(STONE_MUTED);
+        g.fillText("牌序 " + hand.size() + "/" + MAX_HAND_SLOTS, 345.0, 561.0);
 
-        // 共鸣点数菱形晶点
+        // 共鸣晶点
         int pts = Math.max(0, world.ultimatePoints());
-        g.setFill(TEXT_MUTED);
-        g.fillText("共鸣", TRAY_X + 126.0, TRAY_Y + 16.0);
-        double pipStartX = TRAY_X + 158.0;
         int pipTotal = Math.min(8, ultimatePointsRequired);
+        double pipStartX = 432.0;
         for (int i = 0; i < pipTotal; i++) {
-            double px = pipStartX + i * 13.0;
-            boolean lit = i < pts;
-            drawTinyDiamond(g, px, TRAY_Y + 12.0, 4.2, lit ? ACCENT_GOLD : PIP_OFF_COLOR);
+            drawTinyDiamond(g, pipStartX + i * 12.0, 557.0, 3.8,
+                    i < pts ? GOLD_BRIGHT : STONE_DIM);
         }
         if (pts >= ultimatePointsRequired) {
-            g.setFill(ACCENT_GOLD);
+            g.setFill(GOLD_BRIGHT);
             g.setFont(FONT_MICRO);
-            g.fillText("就绪", pipStartX + pipTotal * 13.0 + 4.0, TRAY_Y + 16.0);
+            g.fillText("共鸣就绪", pipStartX + pipTotal * 12.0 + 4.0, 561.0);
         }
 
-        // 右侧蓝尘 / 下一抽提示
         g.setTextAlign(TextAlignment.RIGHT);
-        g.setFont(FONT_CAPSULE_SMALL);
+        g.setFont(FONT_SMALL);
         int dust = world.blueDust();
         int nextCost = world.nextDrawCost();
-        boolean affordDraw = dust >= nextCost && hand.size() < MAX_HAND_SLOTS;
-        g.setFill(affordDraw ? ACCENT_SKY : TEXT_MUTED);
-        g.fillText("蓝尘 " + dust + "  ·  下一抽 " + nextCost, TRAY_X + TRAY_W - 18.0, TRAY_Y + 16.0);
+        g.setFill(dust >= nextCost && hand.size() < MAX_HAND_SLOTS ? GOLD_BRIGHT : STONE_MUTED);
+        g.fillText("下抽 " + nextCost + " 尘  ·  [F] 合成", 935.0, 561.0);
 
-        // 第一遍：绘制空槽位与被拖出槽位的虚线占位框
+        // 第一遍：空槽虚线位与拖出占位
         for (int slot = 0; slot < MAX_HAND_SLOTS; slot++) {
             double x = CARD_START_X + slot * (CARD_WIDTH + CARD_GAP);
             CardView card = findCardBySlot(hand, slot);
             if (card == null) {
-                g.setFill(SLOT_EMPTY_BG);
-                g.fillRoundRect(x, CARD_Y, CARD_WIDTH, CARD_HEIGHT, 10.0, 10.0);
-                g.setStroke(SLOT_EMPTY_RIM);
+                g.setFill(Color.rgb(10, 14, 18, 0.42));
+                g.fillRoundRect(x, CARD_Y + 6.0, CARD_WIDTH, CARD_HEIGHT - 6.0, 6.0, 6.0);
+                g.setStroke(GOLD_FAINT);
                 g.setLineWidth(1.0);
-                g.strokeRoundRect(x, CARD_Y, CARD_WIDTH, CARD_HEIGHT, 10.0, 10.0);
-                drawSlotCornerTicks(g, x, CARD_Y, CARD_WIDTH, CARD_HEIGHT, SLOT_EMPTY_RIM);
+                g.strokeRoundRect(x, CARD_Y + 6.0, CARD_WIDTH, CARD_HEIGHT - 6.0, 6.0, 6.0);
                 g.setTextAlign(TextAlignment.CENTER);
-                g.setFont(FONT_SLOT_WATERMARK);
-                g.setFill(SLOT_WATERMARK);
-                g.fillText(String.valueOf(slot + 1), x + CARD_WIDTH * 0.5, CARD_Y + CARD_HEIGHT * 0.57);
+                g.setFont(FONT_WATERMARK);
+                g.setFill(Color.rgb(200, 169, 110, 0.16));
+                g.fillText(slot < ROMAN_TIERS.length ? ROMAN_TIERS[slot] : String.valueOf(slot + 1),
+                        x + CARD_WIDTH * 0.5, CARD_Y + CARD_HEIGHT * 0.56);
             } else if (slot == draggingSlotIndex) {
-                g.setFill(SLOT_EMPTY_BG);
-                g.fillRoundRect(x, CARD_Y, CARD_WIDTH, CARD_HEIGHT, 10.0, 10.0);
-                g.setStroke(SLOT_DRAG_RIM);
-                g.setLineWidth(1.4);
+                g.setStroke(GOLD_BRASS);
+                g.setLineWidth(1.3);
                 g.setLineDashes(DRAG_SLOT_DASH);
-                g.strokeRoundRect(x + 1.0, CARD_Y + 1.0, CARD_WIDTH - 2.0, CARD_HEIGHT - 2.0, 10.0, 10.0);
+                g.strokeRoundRect(x + 2.0, CARD_Y + 2.0, CARD_WIDTH - 4.0, CARD_HEIGHT - 4.0, 6.0, 6.0);
                 g.setLineDashes((double[]) null);
             }
         }
 
-        // 第二遍：绘制未悬停卡牌，最后绘制悬停抬升卡牌确保层级压在最上
+        // 第二遍：找出最上层悬停卡
         int topSlot = -1;
         double topLift = 0.0;
         for (int i = 0; i < hand.size(); i++) {
-            CardView card = hand.get(i);
-            int slot = card.slotIndex();
+            CardView c = hand.get(i);
+            int slot = c.slotIndex();
             if (slot < 0 || slot >= MAX_HAND_SLOTS || slot == draggingSlotIndex) {
                 continue;
             }
@@ -597,255 +538,238 @@ public final class TacticalHudRenderer {
             boolean selected = !isReplaying && slot == selectedSlotIndex;
             double lift = (!isReplaying && juiceManager != null) ? juiceManager.getHandSlotLift(slot) : 0.0;
             if (selected) {
-                lift = Math.min(lift, -6.0);
+                lift = Math.min(lift, -10.0);
             }
             double scale = (!isReplaying && juiceManager != null) ? juiceManager.getHandSlotScale(slot) : 1.0;
-            renderCard(g, card, slot, lift, scale, mergeable, mergePulse, elapsedSeconds, selected);
+            renderTarotCard(g, card, slot, lift, scale, mergeable, mergePulse, elapsedSeconds, selected, false);
         }
         if (topSlot >= 0) {
             CardView topCard = findCardBySlot(hand, topSlot);
             if (topCard != null) {
-                boolean mergeable = isCardMergeable(hand, topCard);
-                double lift = juiceManager != null ? juiceManager.getHandSlotLift(topSlot) : 0.0;
-                double scale = juiceManager != null ? juiceManager.getHandSlotScale(topSlot) : 1.0;
-                renderCard(g, topCard, topSlot, lift, scale, mergeable, mergePulse, elapsedSeconds, true);
+                double lift = juiceManager != null ? Math.min(-18.0, juiceManager.getHandSlotLift(topSlot)) : -18.0;
+                double scale = juiceManager != null ? Math.max(1.06, juiceManager.getHandSlotScale(topSlot)) : 1.06;
+                renderTarotCard(g, topCard, topSlot, lift, scale,
+                        isCardMergeable(hand, topCard), mergePulse, elapsedSeconds, true, true);
             }
         }
 
         g.restore();
     }
 
-    private void renderCard(GraphicsContext g,
-                            CardView card,
-                            int slot,
-                            double lift,
-                            double scale,
-                            boolean mergeable,
-                            double mergePulse,
-                            double elapsedSeconds,
-                            boolean hovered) {
+    private void renderTarotCard(GraphicsContext g,
+                                 CardView card,
+                                 int slot,
+                                 double lift,
+                                 double scale,
+                                 boolean mergeable,
+                                 double mergePulse,
+                                 double elapsedSeconds,
+                                 boolean selected,
+                                 boolean hovered) {
         double baseX = CARD_START_X + slot * (CARD_WIDTH + CARD_GAP);
-        double cx = baseX + CARD_WIDTH * 0.5;
-        double cy = CARD_Y + CARD_HEIGHT * 0.5 + lift;
+        double offsetFromCenter = slot - 2.5;
+        // 轻微扇形弧度：悬停或选中时自动摆正抬升
+        double fanY = (selected || hovered) ? 0.0 : (offsetFromCenter * offsetFromCenter * 1.4 - 3.0);
+        double fanAngle = (selected || hovered) ? 0.0 : (offsetFromCenter * 1.15);
 
-        Color elemColor = elementColor(card.element());
-        Color elemWash = elementWash(card.element());
-        Color factionColor = factionColor(card.faction());
+        double cx = baseX + CARD_WIDTH * 0.5;
+        double cy = CARD_Y + CARD_HEIGHT * 0.5 + fanY + lift;
+        double halfW = CARD_WIDTH * 0.5;
+        double halfH = CARD_HEIGHT * 0.5;
+
+        Color elemCol = elementColor(card.element());
+        Color wash = elementWash(card.element());
 
         g.save();
         g.translate(cx, cy);
+        if (Math.abs(fanAngle) > 0.01) {
+            g.rotate(fanAngle);
+        }
         g.scale(scale, scale);
 
-        double left = -CARD_WIDTH * 0.5;
-        double top = -CARD_HEIGHT * 0.5;
-
-        // 可合成金色呼吸外圈
-        if (mergeable) {
-            g.setStroke(MERGE_HALO_STROKE);
-            g.setLineWidth(3.2 + mergePulse * 2.4);
-            g.strokeRoundRect(left - 2.0, top - 2.0, CARD_WIDTH + 4.0, CARD_HEIGHT + 4.0, 11.5, 11.5);
+        // 可合成呼吸金光（ADD 柔和外晕）
+        if (mergeable || card.awaitingBranchChoice()) {
+            g.save();
+            g.setGlobalBlendMode(BlendMode.ADD);
+            g.setGlobalAlpha(0.28 + 0.34 * mergePulse);
+            g.setStroke(GOLD_BRIGHT);
+            g.setLineWidth(5.5);
+            g.strokeRoundRect(-halfW - 1.5, -halfH - 1.5, CARD_WIDTH + 3.0, CARD_HEIGHT + 3.0, 6.0, 6.0);
+            g.setGlobalBlendMode(BlendMode.SRC_OVER);
+            g.restore();
         }
 
-        // 卡面主体渐变
-        g.setFill(CARD_FACE_GRADIENT);
-        g.fillRoundRect(left, top, CARD_WIDTH, CARD_HEIGHT, 10.0, 10.0);
+        // 卡底
+        g.setFill(TAROT_BG_GRADIENT);
+        g.fillRoundRect(-halfW, -halfH, CARD_WIDTH, CARD_HEIGHT, 5.0, 5.0);
 
-        // 顶部元素色洗光
-        g.setFill(elemWash);
-        g.fillRoundRect(left + 1.0, top + 1.0, CARD_WIDTH - 2.0, 66.0, 9.0, 9.0);
-
-        // 内层细微高光边框
-        g.setStroke(CARD_INNER_RIM);
-        g.setLineWidth(0.9);
-        g.strokeRoundRect(left + 2.5, top + 2.5, CARD_WIDTH - 5.0, CARD_HEIGHT - 5.0, 8.0, 8.0);
-
-        // 主边框：分支待选 / 可合成金脉 / 悬停亮青 / 默认派系元素色
-        if (card.awaitingBranchChoice()) {
-            g.setStroke(ACCENT_GOLD);
-            g.setLineWidth(2.2);
-            g.strokeRoundRect(left, top, CARD_WIDTH, CARD_HEIGHT, 10.0, 10.0);
-        } else if (mergeable) {
-            g.setStroke(ACCENT_GOLD);
-            g.setGlobalAlpha(0.58 + 0.40 * mergePulse);
-            g.setLineWidth(2.1 + 0.6 * mergePulse);
-            g.strokeRoundRect(left, top, CARD_WIDTH, CARD_HEIGHT, 10.0, 10.0);
-            g.setGlobalAlpha(1.0);
-        } else if (hovered) {
-            g.setStroke(ACCENT_TEAL);
-            g.setLineWidth(2.2);
-            g.strokeRoundRect(left, top, CARD_WIDTH, CARD_HEIGHT, 10.0, 10.0);
+        // 自动热插拔塔罗全幅立绘（assets/cards/card_*.png）
+        Optional<Image> cardArt = assetManager != null ? assetManager.getCardArtImage(card.element()) : Optional.empty();
+        if (cardArt.isPresent()) {
+            g.drawImage(cardArt.get(), -halfW + 3.0, -halfH + 3.0, CARD_WIDTH - 6.0, CARD_HEIGHT - 28.0);
         } else {
-            g.setStroke(elemColor);
-            g.setLineWidth(card.level() >= 3 ? 1.9 : 1.3);
-            g.strokeRoundRect(left, top, CARD_WIDTH, CARD_HEIGHT, 10.0, 10.0);
+            // 元素柔光洗底 + 居中雕花拱门 + 图标
+            g.setFill(wash);
+            g.fillRoundRect(-halfW + 4.0, -halfH + 4.0, CARD_WIDTH - 8.0, CARD_HEIGHT - 30.0, 4.0, 4.0);
+            g.setStroke(GOLD_DIM);
+            g.setLineWidth(0.9);
+            g.strokeArc(-halfW + 10.0, -halfH + 8.0, CARD_WIDTH - 20.0, 46.0, 0.0, 180.0, ArcType.OPEN);
+            g.strokeLine(-halfW + 10.0, -halfH + 31.0, -halfW + 10.0, halfH - 32.0);
+            g.strokeLine(halfW - 10.0, -halfH + 31.0, halfW - 10.0, halfH - 32.0);
+            renderElementEmblem(g, card.element(), 0.0, -14.0, 21.0);
         }
 
-        // 左上等级徽章（L1 铜 / L2 银 / L3 金）
-        Color lvlBg = card.level() >= 3 ? LEVEL_L3_BG : (card.level() == 2 ? LEVEL_L2_BG : LEVEL_L1_BG);
-        Color lvlRim = card.level() >= 3 ? LEVEL_L3_RIM : (card.level() == 2 ? LEVEL_L2_RIM : LEVEL_L1_RIM);
-        drawPillTag(g, left + 5.0, top + 5.0, 24.0, 15.0, lvlBg, lvlRim, "L" + card.level(), FONT_LEVEL_BADGE, lvlRim);
+        // 底部暗色典籍卡名丝带
+        g.setFill(Color.rgb(8, 11, 15, 0.90));
+        g.fillRect(-halfW + 2.0, halfH - 30.0, CARD_WIDTH - 4.0, 28.0);
+        g.setStroke(GOLD_DIM);
+        g.setLineWidth(0.8);
+        g.strokeLine(-halfW + 6.0, halfH - 30.0, halfW - 6.0, halfH - 30.0);
 
-        // 右上角微标：分支 / 可合 / 槽位数字
+        // 雕花金框（优先热插拔 assets/cards/card_frame_ornate.png）
+        Optional<Image> frameOpt = assetManager != null
+                ? assetManager.getImage(AssetManager.CARD_FRAME_ORNATE)
+                : Optional.empty();
+        if (frameOpt.isPresent()) {
+            g.drawImage(frameOpt.get(), -halfW, -halfH, CARD_WIDTH, CARD_HEIGHT);
+        } else {
+            Color rim = (card.awaitingBranchChoice() || mergeable || selected || hovered) ? GOLD_BRIGHT : GOLD_BRASS;
+            g.setStroke(rim);
+            g.setLineWidth((selected || hovered || mergeable) ? 2.0 : 1.3);
+            g.strokeRoundRect(-halfW, -halfH, CARD_WIDTH, CARD_HEIGHT, 5.0, 5.0);
+            g.setStroke(GOLD_DIM);
+            g.setLineWidth(0.8);
+            g.strokeRect(-halfW + 4.0, -halfH + 4.0, CARD_WIDTH - 8.0, CARD_HEIGHT - 8.0);
+            drawCornerRivets(g, -halfW + 2.0, -halfH + 2.0, CARD_WIDTH - 4.0, CARD_HEIGHT - 4.0, rim);
+        }
+
+        // 左上罗马数字阶徽（火漆/宝石感）
+        String roman = ROMAN_TIERS[Math.max(0, Math.min(ROMAN_TIERS.length - 1, card.level() - 1))];
+        g.setFill(card.level() >= 3 ? Color.rgb(120, 82, 16, 0.96) : Color.rgb(14, 18, 22, 0.92));
+        g.fillOval(-halfW + 5.0, -halfH + 5.0, 20.0, 20.0);
+        g.setStroke(card.level() >= 3 ? GOLD_BRIGHT : elemCol);
+        g.setLineWidth(1.2);
+        g.strokeOval(-halfW + 5.0, -halfH + 5.0, 20.0, 20.0);
+        g.setTextAlign(TextAlignment.CENTER);
+        g.setFont(FONT_SERIF_ROMAN);
+        g.setFill(card.level() >= 3 ? EMBER_WHITE : GOLD_BRIGHT);
+        g.fillText(roman, -halfW + 15.0, -halfH + 19.0);
+
+        // 右上角微标（分支 / 可合 / 槽位）
         if (card.awaitingBranchChoice()) {
-            drawPillTag(g, left + CARD_WIDTH - 33.0, top + 5.0, 28.0, 15.0,
-                    BRANCH_TAG_BG, ACCENT_GOLD, "分支", FONT_MICRO, ACCENT_GOLD);
+            drawCompactTag(g, halfW - 32.0, -halfH + 6.0, 27.0, 14.0, OBSIDIAN_DEEP, GOLD_BRIGHT, "分支", GOLD_BRIGHT);
         } else if (mergeable) {
-            drawPillTag(g, left + CARD_WIDTH - 33.0, top + 5.0, 28.0, 15.0,
-                    MERGE_TAG_BG, ACCENT_GOLD, "可合", FONT_MICRO, ACCENT_GOLD);
+            drawCompactTag(g, halfW - 32.0, -halfH + 6.0, 27.0, 14.0, OBSIDIAN_DEEP, GOLD_BRIGHT, "可合", GOLD_BRIGHT);
         } else {
             g.setTextAlign(TextAlignment.RIGHT);
-            g.setFont(FONT_MICRO_BADGE);
-            g.setFill(TEXT_DIM);
-            g.fillText(String.valueOf(slot + 1), left + CARD_WIDTH - 7.0, top + 16.0);
+            g.setFont(FONT_MICRO);
+            g.setFill(STONE_MUTED);
+            g.fillText(String.valueOf(slot + 1), halfW - 8.0, -halfH + 16.0);
         }
 
-        // 中央元素徽记（优先使用贴图，缺图自动绘制定制几何矢量徽记）
-        renderElementEmblem(g, card.element(), 0.0, -9.0, 18.0, elapsedSeconds);
-
-        // 底部完整卡名（零 '...' 截断，智能双行居中排版）
+        // 零截断双行衬线卡名
         String[] lines = wrapCardNameLines(card.name());
         g.setTextAlign(TextAlignment.CENTER);
-        g.setFill(TEXT_MAIN);
+        g.setFill(BONE_TEXT);
         if (lines.length == 1) {
-            Font chosen = chooseLineFont(lines[0], 78.0);
-            g.setFont(chosen);
-            g.fillText(lines[0], 0.0, 32.0);
-        } else {
             g.setFont(chooseLineFont(lines[0], 80.0));
-            g.fillText(lines[0], 0.0, 25.0);
+            g.fillText(lines[0], 0.0, halfH - 12.0);
+        } else {
             g.setFont(FONT_CARD_NAME_95);
-            g.setFill(TEXT_SOFT);
-            g.fillText(lines[1], 0.0, 38.0);
+            g.fillText(lines[0], 0.0, halfH - 18.0);
+            g.setFill(GOLD_BRIGHT);
+            g.fillText(lines[1], 0.0, halfH - 7.0);
         }
 
-        // 底部生态派系发光条
-        g.setFill(factionColor);
-        g.fillRoundRect(left + 10.0, top + CARD_HEIGHT - 8.5, CARD_WIDTH - 20.0, 4.0, 2.0, 2.0);
-        g.setFill(PURE_WHITE_SOFT);
-        g.fillRoundRect(left + 18.0, top + CARD_HEIGHT - 8.0, CARD_WIDTH - 36.0, 1.5, 1.0, 1.0);
+        // 底部派系色细线
+        g.setFill(factionColor(card.faction()));
+        g.fillRect(-halfW + 14.0, halfH - 3.5, CARD_WIDTH - 28.0, 2.0);
 
         g.restore();
     }
 
-    private void renderElementEmblem(GraphicsContext g,
-                                     Element element,
-                                     double cx,
-                                     double cy,
-                                     double radius,
-                                     double elapsedSeconds) {
+    private void renderElementEmblem(GraphicsContext g, Element element, double cx, double cy, double radius) {
         if (assetManager != null) {
-            Optional<Image> iconOpt = assetManager.getImage(iconKeyForElement(element));
+            Optional<Image> iconOpt = assetManager.getCardElementIcon(element);
             if (iconOpt.isPresent()) {
                 double size = radius * 2.15;
                 g.drawImage(iconOpt.get(), cx - size * 0.5, cy - size * 0.5, size, size);
                 return;
             }
         }
-        switch (element) {
-            case PURIFY_HEAT -> drawFlamePrism(g, cx, cy, radius);
-            case SPORE_SLOW -> drawSporeCore(g, cx, cy, radius, elapsedSeconds);
-            case SONIC_STUN -> drawSonarEmblem(g, cx, cy, radius, elapsedSeconds);
-            case GALE_KNOCKBACK -> drawGaleBlades(g, cx, cy, radius);
-        }
-    }
-
-    private void drawFlamePrism(GraphicsContext g, double cx, double cy, double r) {
-        // 外层棱面火焰
-        flameX[0] = cx;
-        flameY[0] = cy - r * 1.08;
-        flameX[1] = cx + r * 0.72;
-        flameY[1] = cy - r * 0.10;
-        flameX[2] = cx + r * 0.54;
-        flameY[2] = cy + r * 0.76;
-        flameX[3] = cx;
-        flameY[3] = cy + r * 0.98;
-        flameX[4] = cx - r * 0.54;
-        flameY[4] = cy + r * 0.76;
-        flameX[5] = cx - r * 0.72;
-        flameY[5] = cy - r * 0.10;
-        g.setFill(ACCENT_AMBER);
-        g.fillPolygon(flameX, flameY, 6);
-
-        // 中层暖金棱晶
-        flameX[0] = cx;
-        flameY[0] = cy - r * 0.62;
-        flameX[1] = cx + r * 0.44;
-        flameY[1] = cy + r * 0.05;
-        flameX[2] = cx + r * 0.28;
-        flameY[2] = cy + r * 0.60;
-        flameX[3] = cx;
-        flameY[3] = cy + r * 0.72;
-        flameX[4] = cx - r * 0.28;
-        flameY[4] = cy + r * 0.60;
-        flameX[5] = cx - r * 0.44;
-        flameY[5] = cy + r * 0.05;
-        g.setFill(ACCENT_GOLD);
-        g.fillPolygon(flameX, flameY, 6);
-
-        // 炽白核心菱晶
-        drawTinyDiamond(g, cx, cy + r * 0.22, r * 0.26, EMBER_WHITE);
-    }
-
-    private void drawSporeCore(GraphicsContext g, double cx, double cy, double r, double elapsedSeconds) {
-        double coreR = r * 0.62;
-        for (int i = 0; i < 6; i++) {
-            double ang = i * (Math.PI / 3.0) - Math.PI / 6.0;
-            hexX[i] = cx + Math.cos(ang) * coreR;
-            hexY[i] = cy + Math.sin(ang) * coreR;
-        }
-        g.setFill(SPORE_HEX_FILL);
-        g.fillPolygon(hexX, hexY, 6);
-        g.setStroke(ACCENT_TEAL);
-        g.setLineWidth(1.8);
-        g.strokePolygon(hexX, hexY, 6);
-
-        g.setFill(SPORE_CORE);
-        g.fillOval(cx - r * 0.20, cy - r * 0.20, r * 0.40, r * 0.40);
-
-        // 3 颗环绕荧光孢子点
-        double orbitR = r * 0.96;
-        double baseAng = elapsedSeconds * 0.9;
-        for (int i = 0; i < 3; i++) {
-            double a = baseAng + i * (Math.PI * 2.0 / 3.0);
-            double sx = cx + Math.cos(a) * orbitR;
-            double sy = cy + Math.sin(a) * orbitR;
-            g.setFill(i == 0 ? SPORE_CORE : ACCENT_TEAL);
-            g.fillOval(sx - 3.0, sy - 3.0, 6.0, 6.0);
-        }
-    }
-
-    private void drawSonarEmblem(GraphicsContext g, double cx, double cy, double r, double elapsedSeconds) {
-        double shift = (elapsedSeconds * 1.4) % 1.0;
-        g.setStroke(ACCENT_SKY);
-        g.setLineWidth(1.9);
-        for (int i = 0; i < 3; i++) {
-            double ar = r * (0.42 + i * 0.29);
-            g.setGlobalAlpha(0.95 - i * 0.24 - shift * 0.12);
-            g.strokeArc(cx - ar, cy - ar, ar * 2.0, ar * 2.0, -58.0, 116.0, ArcType.OPEN);
-            g.strokeArc(cx - ar, cy - ar, ar * 2.0, ar * 2.0, 122.0, 116.0, ArcType.OPEN);
-        }
-        g.setGlobalAlpha(1.0);
-        // 中心脉冲波核
-        g.setFill(SONIC_CORE);
-        g.fillOval(cx - 4.0, cy - 4.0, 8.0, 8.0);
-        g.setStroke(SONIC_CORE);
+        Color col = elementColor(element);
+        g.setFill(col);
+        g.fillOval(cx - radius * 0.65, cy - radius * 0.65, radius * 1.3, radius * 1.3);
+        g.setStroke(GOLD_BRIGHT);
         g.setLineWidth(1.4);
-        g.strokeLine(cx, cy - r * 0.56, cx, cy + r * 0.56);
+        g.strokeOval(cx - radius * 0.8, cy - radius * 0.8, radius * 1.6, radius * 1.6);
     }
 
-    private void drawGaleBlades(GraphicsContext g, double cx, double cy, double r) {
-        g.setStroke(GALE_PALE);
-        g.setLineWidth(3.2);
-        g.strokeArc(cx - r * 0.92, cy - r * 0.72, r * 1.56, r * 1.24, 30.0, 155.0, ArcType.OPEN);
-        g.setStroke(ACCENT_GOLD);
-        g.setLineWidth(2.6);
-        g.strokeArc(cx - r * 0.64, cy - r * 0.50, r * 1.56, r * 1.24, 210.0, 155.0, ArcType.OPEN);
-        // 中心气旋尖点
-        g.setFill(EMBER_WHITE);
-        g.fillOval(cx - 3.0, cy - 3.0, 6.0, 6.0);
+    // ==================== 3. 左下紧凑暗金菱形技能徽章 + 战术按钮 ====================
+
+    /** 彻底替代切脚全宽调试横条，以左下紧凑暗金菱形徽章呈现技能冷却/复苏/附魔/AI 状态。 */
+    public void renderLowerSkillBar(GraphicsContext g,
+                                    LowerPlayerController.LowerHudStatus status,
+                                    boolean lowerAutoAssistEnabled,
+                                    int blueDust) {
+        if (g == null || status == null) {
+            return;
+        }
+        g.save();
+        double y = 558.0;
+        boolean arcReady = status.arcWaveCd() <= 0.01 && !status.downed();
+        boolean parryReady = status.parryCd() <= 0.01 && !status.downed();
+        boolean dashReady = status.dashCd() <= 0.01 && !status.downed();
+
+        drawDiamondSkillBadge(g, 34.0, y, "E", arcReady ? "剑气" : formatOneDecimal(status.arcWaveCd(), "", "s"),
+                arcReady ? ACCENT_TEAL : STONE_DIM, arcReady);
+        drawDiamondSkillBadge(g, 92.0, y, "C", status.parrying() ? "弹反!" : (parryReady ? "弹反" : formatOneDecimal(status.parryCd(), "", "s")),
+                status.parrying() ? GOLD_BRIGHT : (parryReady ? ACCENT_SKY : STONE_DIM), parryReady || status.parrying());
+        drawDiamondSkillBadge(g, 150.0, y, "S", status.guaranteedBreakReady() ? "破!" : (dashReady ? "极闪" : formatOneDecimal(status.dashCd(), "", "s")),
+                status.guaranteedBreakReady() ? GOLD_BRIGHT : (dashReady ? ACCENT_HP : STONE_DIM), dashReady || status.guaranteedBreakReady());
+        drawDiamondSkillBadge(g, 208.0, y, "V", lowerAutoAssistEnabled ? "AI开" : "AI关",
+                lowerAutoAssistEnabled ? ACCENT_HP : STONE_MUTED, lowerAutoAssistEnabled);
+
+        // 右侧附魔/复苏微标
+        if (status.downed() && status.revivesExhausted()) {
+            boolean canPull = blueDust >= LowerPlayerController.EMERGENCY_REVIVE_DUST_COST;
+            drawCompactTag(g, 238.0, y - 9.0, 82.0, 18.0, OBSIDIAN_DEEP,
+                    canPull ? GOLD_BRIGHT : ACCENT_CRIMSON,
+                    canPull ? "[G]35尘复苏" : "复苏耗尽", canPull ? GOLD_BRIGHT : ACCENT_CRIMSON);
+        } else if (status.enchantFormName() != null && !status.enchantFormName().isBlank()) {
+            drawCompactTag(g, 238.0, y - 9.0, 84.0, 18.0, OBSIDIAN_DEEP, GOLD_BRIGHT,
+                    status.enchantFormName(), GOLD_BRASS);
+        } else {
+            drawCompactTag(g, 238.0, y - 9.0, 80.0, 18.0, OBSIDIAN_BG, STONE_MUTED,
+                    "复苏 " + status.revivesRemaining() + "/" + status.maxRevives(), GOLD_DIM);
+        }
+        g.restore();
     }
 
-    // ==================== 3. 左右磨砂岩青战术操作坞 ====================
+    private void drawDiamondSkillBadge(GraphicsContext g, double cx, double cy,
+                                       String key, String label, Color accent, boolean ready) {
+        double r = 13.0;
+        g.setFill(ready ? OBSIDIAN_DEEP : OBSIDIAN_DISABLED);
+        g.beginPath();
+        g.moveTo(cx, cy - r);
+        g.lineTo(cx + r, cy);
+        g.lineTo(cx, cy + r);
+        g.lineTo(cx - r, cy);
+        g.closePath();
+        g.fill();
+        g.setStroke(ready ? accent : GOLD_FAINT);
+        g.setLineWidth(ready ? 1.5 : 0.9);
+        g.stroke();
+
+        g.setTextAlign(TextAlignment.CENTER);
+        g.setFont(FONT_KEYCAP);
+        g.setFill(ready ? accent : STONE_DIM);
+        g.fillText(key, cx, cy + 4.0);
+
+        g.setTextAlign(TextAlignment.LEFT);
+        g.setFont(FONT_MICRO);
+        drawOutlinedText(g, label, cx + 16.0, cy + 3.5, ready ? BONE_TEXT : STONE_DIM, 2.0);
+    }
 
     public void renderLeftActionDock(GraphicsContext g,
                                      BattleWorld world,
@@ -853,7 +777,7 @@ public final class TacticalHudRenderer {
                                      double mouseX,
                                      double mouseY,
                                      double elapsedSeconds) {
-        renderLeftActionDock(g, world, isReplaying, false, mouseX, mouseY, elapsedSeconds);
+        renderLeftActionDock(g, world, isReplaying, false, false, mouseX, mouseY, elapsedSeconds);
     }
 
     public void renderLeftActionDock(GraphicsContext g,
@@ -863,7 +787,7 @@ public final class TacticalHudRenderer {
                                      double mouseX,
                                      double mouseY,
                                      double elapsedSeconds) {
-        renderLeftActionDock(g, world, isReplaying, lowerAutoAssistEnabled, true, mouseX, mouseY, elapsedSeconds);
+        renderLeftActionDock(g, world, isReplaying, lowerAutoAssistEnabled, false, mouseX, mouseY, elapsedSeconds);
     }
 
     public void renderLeftActionDock(GraphicsContext g,
@@ -883,90 +807,56 @@ public final class TacticalHudRenderer {
         int drawCost = world.nextDrawCost();
         boolean handFull = world.handCards().size() >= MAX_HAND_SLOTS;
         boolean canDraw = !handFull && dust >= drawCost && !isReplaying;
-
-        // 抽卡按钮（空手且蓝尘足够时呼吸亮边提醒新手按 Q 抽牌）
         boolean drawHover = hitRect(mouseX, mouseY, DRAW_BTN_X, DRAW_BTN_Y, DRAW_BTN_W, DRAW_BTN_H);
         boolean emptyPrompt = canDraw && world.handCards().isEmpty();
-        double drawPulse = 0.62 + 0.38 * Math.sin(elapsedSeconds * 5.2);
-        drawCapsule(g, DRAW_BTN_X, DRAW_BTN_Y, DRAW_BTN_W, DRAW_BTN_H,
-                canDraw ? (drawHover ? CAPSULE_BG_HOVER : CAPSULE_BG) : CAPSULE_BG_DISABLED,
-                canDraw ? (emptyPrompt ? ACCENT_TEAL : ACCENT_SKY) : CAPSULE_RIM_SUBTLE,
-                (canDraw && drawHover) || emptyPrompt ? 2.0 : 1.2,
-                emptyPrompt ? drawPulse : 1.0);
-        drawKeycap(g, DRAW_BTN_X + 12.0, DRAW_BTN_Y + 13.0, "Q", canDraw ? ACCENT_SKY : TEXT_DIM);
+
+        drawOrnateButton(g, DRAW_BTN_X, DRAW_BTN_Y, DRAW_BTN_W, DRAW_BTN_H,
+                canDraw ? (drawHover ? OBSIDIAN_HOVER : OBSIDIAN_BG) : OBSIDIAN_DISABLED,
+                canDraw ? (emptyPrompt ? GOLD_BRIGHT : GOLD_BRASS) : GOLD_FAINT,
+                emptyPrompt ? (0.65 + 0.35 * Math.sin(elapsedSeconds * 5.2)) : 1.0);
+        drawKeycap(g, DRAW_BTN_X + 10.0, DRAW_BTN_Y + 17.0, "Q", canDraw ? GOLD_BRIGHT : STONE_DIM);
         g.setTextAlign(TextAlignment.LEFT);
         g.setFont(FONT_BTN_TITLE);
-        g.setFill(canDraw ? TEXT_MAIN : TEXT_DIM);
-        g.fillText("抽卡", DRAW_BTN_X + 42.0, DRAW_BTN_Y + 29.0);
-        g.setFont(FONT_CAPSULE_SMALL);
-        g.setFill(canDraw ? ACCENT_SKY : ACCENT_DANGER);
-        g.fillText(handFull ? "手牌已满" : ("消耗 " + drawCost + " 蓝尘"), DRAW_BTN_X + 14.0, DRAW_BTN_Y + 55.0);
+        g.setFill(canDraw ? BONE_TEXT : STONE_DIM);
+        g.fillText("抽 取 战 牌", DRAW_BTN_X + 38.0, DRAW_BTN_Y + 25.0);
+        g.setFont(FONT_SMALL);
+        g.setFill(canDraw ? ACCENT_SKY : ACCENT_CRIMSON);
+        g.fillText(handFull ? "手牌已满" : ("耗 " + drawCost + " 蓝尘"), DRAW_BTN_X + 38.0, DRAW_BTN_Y + 43.0);
 
-        // 抑制剂按钮
         int suppCount = world.suppressorCount();
         boolean canSupp = suppCount > 0 && !isReplaying;
         boolean suppHover = hitRect(mouseX, mouseY, SUPP_BTN_X, SUPP_BTN_Y, SUPP_BTN_W, SUPP_BTN_H);
-        drawCapsule(g, SUPP_BTN_X, SUPP_BTN_Y, SUPP_BTN_W, SUPP_BTN_H,
-                canSupp ? (suppHover ? CAPSULE_BG_HOVER : CAPSULE_BG) : CAPSULE_BG_DISABLED,
-                canSupp ? ACCENT_TEAL : CAPSULE_RIM_SUBTLE,
-                canSupp && suppHover ? 2.0 : 1.2);
-        drawKeycap(g, SUPP_BTN_X + 12.0, SUPP_BTN_Y + 13.0, "X", canSupp ? ACCENT_TEAL : TEXT_DIM);
-        g.setTextAlign(TextAlignment.LEFT);
+        drawOrnateButton(g, SUPP_BTN_X, SUPP_BTN_Y, SUPP_BTN_W, SUPP_BTN_H,
+                canSupp ? (suppHover ? OBSIDIAN_HOVER : OBSIDIAN_BG) : OBSIDIAN_DISABLED,
+                canSupp ? ACCENT_TEAL : GOLD_FAINT, 1.0);
+        drawKeycap(g, SUPP_BTN_X + 10.0, SUPP_BTN_Y + 17.0, "X", canSupp ? ACCENT_TEAL : STONE_DIM);
         g.setFont(FONT_BTN_TITLE);
-        g.setFill(canSupp ? TEXT_MAIN : TEXT_DIM);
-        g.fillText("抑制剂", SUPP_BTN_X + 42.0, SUPP_BTN_Y + 29.0);
-        g.setFont(FONT_CAPSULE_SMALL);
-        g.setFill(canSupp ? ACCENT_TEAL : TEXT_DIM);
-        g.fillText("剩余 " + suppCount + " · 降温", SUPP_BTN_X + 14.0, SUPP_BTN_Y + 55.0);
+        g.setFill(canSupp ? BONE_TEXT : STONE_DIM);
+        g.fillText("灰纹抑制剂", SUPP_BTN_X + 38.0, SUPP_BTN_Y + 25.0);
+        g.setFont(FONT_SMALL);
+        g.setFill(canSupp ? ACCENT_TEAL : STONE_DIM);
+        g.fillText("余 " + suppCount + " · 降温", SUPP_BTN_X + 38.0, SUPP_BTN_Y + 43.0);
 
-        // 共鸣大招按钮
         int pts = world.ultimatePoints();
         boolean canUlt = pts >= ultimatePointsRequired && dust >= ultimateDustCost && !isReplaying;
         boolean ultHover = hitRect(mouseX, mouseY, ULT_BTN_X, ULT_BTN_Y, ULT_BTN_W, ULT_BTN_H);
-        double ultPulse = 0.55 + 0.45 * Math.sin(elapsedSeconds * 5.0);
-        drawCapsule(g, ULT_BTN_X, ULT_BTN_Y, ULT_BTN_W, ULT_BTN_H,
-                canUlt ? (ultHover ? CAPSULE_BG_HOVER : CAPSULE_BG) : CAPSULE_BG_DISABLED,
-                canUlt ? ACCENT_GOLD : CAPSULE_RIM_SUBTLE, canUlt ? 2.2 : 1.2,
-                canUlt ? (0.72 + 0.28 * ultPulse) : 1.0);
-        drawKeycap(g, ULT_BTN_X + 12.0, ULT_BTN_Y + 12.0, "R", canUlt ? ACCENT_GOLD : TEXT_DIM);
-        g.setTextAlign(TextAlignment.LEFT);
+        drawOrnateButton(g, ULT_BTN_X, ULT_BTN_Y, ULT_BTN_W, ULT_BTN_H,
+                canUlt ? (ultHover ? OBSIDIAN_HOVER : OBSIDIAN_BG) : OBSIDIAN_DISABLED,
+                canUlt ? GOLD_BRIGHT : GOLD_FAINT,
+                canUlt ? (0.70 + 0.30 * Math.sin(elapsedSeconds * 5.0)) : 1.0);
+        drawKeycap(g, ULT_BTN_X + 10.0, ULT_BTN_Y + 17.0, "R", canUlt ? GOLD_BRIGHT : STONE_DIM);
         g.setFont(FONT_BTN_TITLE);
-        g.setFill(canUlt ? ACCENT_GOLD : TEXT_DIM);
-        g.fillText("灰纹共鸣爆发", ULT_BTN_X + 42.0, ULT_BTN_Y + 28.0);
-        g.setFont(FONT_CAPSULE_SMALL);
-        g.setFill(canUlt ? TEXT_MAIN : TEXT_MUTED);
-        g.fillText("共鸣 " + pts + "/" + ultimatePointsRequired + " · 需 " + ultimateDustCost + " 蓝尘",
-                ULT_BTN_X + 14.0, ULT_BTN_Y + 52.0);
+        g.setFill(canUlt ? GOLD_BRIGHT : STONE_DIM);
+        g.fillText("灰 纹 共 鸣 爆 发", ULT_BTN_X + 40.0, ULT_BTN_Y + 25.0);
+        g.setFont(FONT_SMALL);
+        g.setFill(canUlt ? BONE_TEXT : STONE_MUTED);
+        g.fillText("共鸣 " + pts + "/" + ultimatePointsRequired + "  ·  需 " + ultimateDustCost + " 尘",
+                ULT_BTN_X + 40.0, ULT_BTN_Y + 43.0);
 
-        // 地面左侧上方轻量 PC 键鼠提示条（使用下层技能冷却坞时隐藏旧提示条避免双层叠边）
-        if (!isReplaying && showHintStrip) {
-            if (world.lower() != null && world.lower().active()) {
-                drawCapsule(g, 18.0, 524.0, 696.0, 24.0, CAPSULE_BG, CAPSULE_RIM_SUBTLE, 0.95);
-                g.setTextAlign(TextAlignment.LEFT);
-                g.setFont(FONT_CAPSULE_SMALL);
-                g.setFill(TEXT_SOFT);
-                g.fillText("[A/D]移  [Space/W]跳  [Shift]冲  [左键/J]斩  [Q]抽  [F]合  [右键牌]速发  [Tab]慢放  [P]暂停",
-                        28.0, 540.0);
-
-                Color vColor = lowerAutoAssistEnabled ? ACCENT_HP : TEXT_MUTED;
-                Color vBorder = lowerAutoAssistEnabled ? ACCENT_TEAL : CAPSULE_RIM_SUBTLE;
-                String vLabel = lowerAutoAssistEnabled ? "[V]阿锈自动:开" : "[V]阿锈自动:关";
-                drawPillTag(g, 606.0, 527.0, 100.0, 18.0, BADGE_PILL_BG, vColor, vLabel, FONT_MICRO, vBorder);
-            } else {
-                drawCapsule(g, 18.0, 524.0, 442.0, 24.0, CAPSULE_BG, CAPSULE_RIM_SUBTLE, 0.95);
-                g.setTextAlign(TextAlignment.LEFT);
-                g.setFont(FONT_CAPSULE_SMALL);
-                g.setFill(TEXT_SOFT);
-                g.fillText("[Q]抽  [F]合  [右键牌]速发  [E]抑制  [R]大招  [Tab]慢放  [P]暂停",
-                        28.0, 540.0);
-            }
-        }
-
-        // 右侧微型充能晶点
         int totalPips = Math.min(6, ultimatePointsRequired);
         for (int i = 0; i < totalPips; i++) {
-            double px = ULT_BTN_X + ULT_BTN_W - 18.0 - (totalPips - 1 - i) * 14.0;
-            drawTinyDiamond(g, px, ULT_BTN_Y + 24.0, 4.4, i < pts ? ACCENT_GOLD : PIP_OFF_COLOR);
+            double px = ULT_BTN_X + ULT_BTN_W - 18.0 - (totalPips - 1 - i) * 13.0;
+            drawTinyDiamond(g, px, ULT_BTN_Y + 21.0, 4.0, i < pts ? GOLD_BRIGHT : STONE_DIM);
         }
 
         g.restore();
@@ -985,239 +875,73 @@ public final class TacticalHudRenderer {
         }
         g.save();
 
-        // Boss 固定 12s 冷却声波打断按钮
         boolean available = fixedSonicSkill != null && fixedSonicSkill.isAvailableForBattle(levelId, world);
         boolean ready = available && fixedSonicSkill.isReady() && !isReplaying;
         boolean hover = hitRect(mouseX, mouseY, SONIC_BTN_X, SONIC_BTN_Y, SONIC_BTN_W, SONIC_BTN_H);
-        Color sonicRim = ready ? ACCENT_SKY : (available ? ACCENT_AMBER : CAPSULE_RIM_SUBTLE);
+        Color sonicRim = ready ? ACCENT_SKY : (available ? GOLD_BRASS : GOLD_FAINT);
 
-        drawCapsule(g, SONIC_BTN_X, SONIC_BTN_Y, SONIC_BTN_W, SONIC_BTN_H,
-                ready ? (hover ? CAPSULE_BG_HOVER : CAPSULE_BG) : CAPSULE_BG_DISABLED,
-                sonicRim, ready ? 2.0 : 1.2);
+        drawOrnateButton(g, SONIC_BTN_X, SONIC_BTN_Y, SONIC_BTN_W, SONIC_BTN_H,
+                ready ? (hover ? OBSIDIAN_HOVER : OBSIDIAN_BG) : OBSIDIAN_DISABLED, sonicRim, 1.0);
         if (available && !fixedSonicSkill.isReady()) {
             double ratio = clamp01(fixedSonicSkill.getCooldownRatio());
             g.setFill(COOLDOWN_OVERLAY);
-            g.fillRoundRect(SONIC_BTN_X + 1.0, SONIC_BTN_Y + 1.0, (SONIC_BTN_W - 2.0) * ratio, SONIC_BTN_H - 2.0, 11.0, 11.0);
+            g.fillRect(SONIC_BTN_X + 1.0, SONIC_BTN_Y + 1.0, (SONIC_BTN_W - 2.0) * ratio, SONIC_BTN_H - 2.0);
         }
-
-        drawKeycap(g, SONIC_BTN_X + 12.0, SONIC_BTN_Y + 13.0, "T", ready ? ACCENT_SKY : TEXT_DIM);
+        drawKeycap(g, SONIC_BTN_X + 10.0, SONIC_BTN_Y + 17.0, "T", ready ? ACCENT_SKY : STONE_DIM);
         g.setTextAlign(TextAlignment.LEFT);
         g.setFont(FONT_BTN_TITLE);
-        g.setFill(ready ? ACCENT_SKY : (available ? TEXT_MAIN : TEXT_DIM));
-        g.fillText("声波打断 · 12s", SONIC_BTN_X + 42.0, SONIC_BTN_Y + 29.0);
-        g.setFont(FONT_CAPSULE_SMALL);
+        g.setFill(ready ? ACCENT_SKY : (available ? BONE_TEXT : STONE_DIM));
+        g.fillText("声 波 打 断  ·  12s", SONIC_BTN_X + 40.0, SONIC_BTN_Y + 25.0);
+        g.setFont(FONT_SMALL);
         if (!available) {
-            g.setFill(TEXT_DIM);
-            g.fillText("1-3 Boss 关解锁强打断", SONIC_BTN_X + 14.0, SONIC_BTN_Y + 54.0);
+            g.setFill(STONE_DIM);
+            g.fillText("1-3 潮喉现身后解锁", SONIC_BTN_X + 40.0, SONIC_BTN_Y + 43.0);
         } else if (ready) {
             g.setFill(ACCENT_HP);
-            g.fillText("已就绪 · 强打断蓄力", SONIC_BTN_X + 14.0, SONIC_BTN_Y + 54.0);
+            g.fillText("已就绪 · 强断蓄力并震碎圆弹", SONIC_BTN_X + 40.0, SONIC_BTN_Y + 43.0);
         } else {
             g.setFill(ACCENT_AMBER);
-            g.fillText(formatOneDecimal(fixedSonicSkill.getCooldownRemaining(), "冷却中 · 剩余 ", " 秒"),
-                    SONIC_BTN_X + 14.0, SONIC_BTN_Y + 54.0);
+            g.fillText(formatOneDecimal(fixedSonicSkill.getCooldownRemaining(), "冷却中 · 剩余 ", "s"),
+                    SONIC_BTN_X + 40.0, SONIC_BTN_Y + 43.0);
         }
 
-        // 灰纹四段态势卡
+        // 右下灰纹典籍态势栏
         int ash = Math.max(0, Math.min(100, world.ashMark()));
-        Color ashColor = ash >= 100 ? ACCENT_DANGER
+        Color ashColor = ash >= 100 ? ACCENT_CRIMSON
                 : (ash >= ashCriticalThreshold ? ACCENT_CRITICAL
-                : (ash >= ashResonanceThreshold ? ACCENT_TEAL : ACCENT_HP));
-        String ashLabel;
-        String ashDesc;
-        if (ash >= 100) {
-            ashLabel = "灰纹 100 · 暴走过载";
-            ashDesc = "快用抑制剂 [X] 或白垩牌降温";
-        } else if (ash >= ashCriticalThreshold) {
-            ashLabel = "灰纹 " + ash + " · 临界态";
-            ashDesc = "高收益高风险 · 警惕暴走";
-        } else if (ash >= ashResonanceThreshold) {
-            ashLabel = "灰纹 " + ash + " · 共鸣态";
-            ashDesc = "苔庭牌增幅 · 听兽预警激活";
-        } else {
-            ashLabel = "灰纹 " + ash + " · 稳定态";
-            ashDesc = "左键放牌 · 右键附魔 · [F]合成";
-        }
-
-        double pulse = 0.55 + 0.45 * Math.sin(elapsedSeconds * 5.0);
-        drawCapsule(g, ASH_CARD_X, ASH_CARD_Y, ASH_CARD_W, ASH_CARD_H, CAPSULE_BG,
-                ash >= 100 ? ASH_RIM_OVERLOAD : ashColor, ash >= 100 ? 2.0 : 1.2,
-                ash >= 100 ? (0.68 + 0.32 * pulse) : 1.0);
-        g.setTextAlign(TextAlignment.LEFT);
+                : (ash >= ashResonanceThreshold ? ACCENT_TEAL : GOLD_BRIGHT));
+        String ashLabel = ash >= 100 ? "灰纹 100 · 暴走过载"
+                : (ash >= ashCriticalThreshold ? ("灰纹 " + ash + " · 临界")
+                : (ash >= ashResonanceThreshold ? ("灰纹 " + ash + " · 苔庭共鸣")
+                : ("灰纹 " + ash + " · 白垩稳定")));
+        drawOrnateButton(g, ASH_CARD_X, ASH_CARD_Y, ASH_CARD_W, ASH_CARD_H, OBSIDIAN_BG,
+                ash >= 100 ? ACCENT_CRIMSON : GOLD_DIM, 1.0);
         g.setFont(FONT_BTN_TITLE);
         g.setFill(ashColor);
-        g.fillText(ashLabel, ASH_CARD_X + 14.0, ASH_CARD_Y + 26.0);
-        g.setFont(FONT_CAPSULE_SMALL);
-        g.setFill(TEXT_MUTED);
-        g.fillText(ashDesc, ASH_CARD_X + 14.0, ASH_CARD_Y + 46.0);
-
-        // 迷你四段进度条
-        double barX = ASH_CARD_X + 14.0;
-        double barY = ASH_CARD_Y + 54.0;
-        double barW = ASH_CARD_W - 28.0;
-        g.setFill(TRACK_BG);
-        g.fillRoundRect(barX, barY, barW, 6.0, 3.0, 3.0);
-        if (ash > 0) {
-            g.setFill(ashColor);
-            g.fillRoundRect(barX, barY, barW * (ash / 100.0), 6.0, 3.0, 3.0);
-        }
-        g.setStroke(ASH_TICK_COLOR);
-        g.setLineWidth(1.0);
-        g.strokeLine(barX + barW * (ashResonanceThreshold / 100.0), barY - 1.0,
-                barX + barW * (ashResonanceThreshold / 100.0), barY + 7.0);
-        g.strokeLine(barX + barW * (ashCriticalThreshold / 100.0), barY - 1.0,
-                barX + barW * (ashCriticalThreshold / 100.0), barY + 7.0);
+        g.fillText(ashLabel, ASH_CARD_X + 14.0, ASH_CARD_Y + 25.0);
+        g.setFont(FONT_SMALL);
+        g.setFill(STONE_MUTED);
+        g.fillText("左键放牌 · 右键附魔 · [Tab] 冻结", ASH_CARD_X + 14.0, ASH_CARD_Y + 43.0);
 
         g.restore();
     }
 
-    // ==================== 4. 拖拽幽灵卡（完整卡名，零截断） ====================
+    // ==================== 4. 辅助浮层（词条、微信息环、战术暂停、换波横幅） ====================
 
-    /** 绘制已获得的波间战地词条徽标行（位于顶栏下方 y=66）。 */
-    public void renderAcquiredAugmentsBar(GraphicsContext g,
-                                            List<TacticalAugmentSystem.Augment> augments) {
+    public void renderAcquiredAugmentsBar(GraphicsContext g, List<TacticalAugmentSystem.Augment> augments) {
         if (g == null || augments == null || augments.isEmpty()) {
             return;
         }
         g.save();
         double x = 16.0;
         double y = 66.0;
-        int limit = Math.min(8, augments.size());
+        int limit = Math.min(6, augments.size());
         for (int i = 0; i < limit; i++) {
-            TacticalAugmentSystem.Augment aug = augments.get(i);
-            String label = aug.title;
+            String label = augments.get(i).title;
             double w = Math.max(66.0, estimateVisualUnits(label) * 10.5 + 18.0);
-            drawPillTag(g, x, y, w, 19.0, BADGE_PILL_BG, ACCENT_GOLD, label, FONT_MICRO, ACCENT_AMBER);
+            drawCompactTag(g, x, y, w, 18.0, BADGE_BG, GOLD_BRIGHT, label, GOLD_DIM);
             x += w + 6.0;
-            if (x > 1100.0) {
-                break;
-            }
         }
-        g.restore();
-    }
-
-    /** 绘制鼠标悬停手牌正上方的直白中文详情气泡（效果 / 灰纹 / 附魔武器形态 / 操作）。 */
-    public void renderCardHoverTooltip(GraphicsContext g, CardView card, int slotIndex) {
-        if (g == null || card == null || slotIndex < 0 || slotIndex >= MAX_HAND_SLOTS) {
-            return;
-        }
-        double w = 266.0;
-        double h = 104.0;
-        double cardCenterX = CARD_START_X + slotIndex * (CARD_WIDTH + CARD_GAP) + CARD_WIDTH * 0.5;
-        double x = Math.max(16.0, Math.min(LOGICAL_WIDTH - w - 16.0, cardCenterX - w * 0.5));
-        double y = CARD_Y - h - 18.0;
-        Color accent = elementColor(card.element());
-
-        String effectDesc = switch (card.element()) {
-            case PURIFY_HEAT -> "范围高热灼烧 · 融化锈犬/潮喉护盾";
-            case SPORE_SLOW -> "范围持续减速 · 创造「破！」暴击窗口";
-            case SONIC_STUN -> "范围眩晕打断 · 强断前摇与Boss蓄力";
-            case GALE_KNOCKBACK -> "范围击退怪群 · 击落高空闪蛾";
-        };
-        String enchantDesc = switch (card.element()) {
-            case PURIFY_HEAT -> "拖给阿锈 → 烈焰宽刃 (+32射程/+18融甲)";
-            case SPORE_SLOW -> "拖给阿锈 → 菌丝吸血刃 (命中+6HP)";
-            case SONIC_STUN -> "拖给阿锈 → 音波共振刃 (挥砍射声波)";
-            case GALE_KNOCKBACK -> "拖给阿锈 → 旋风突刺枪 (+48射程强击退)";
-        };
-        String factionTag = switch (card.faction()) {
-            case CHALK_PURIFY -> "白垩净化（灰纹降温）";
-            case MOSS_SYMBIOSIS -> "苔庭共生（灰纹升温）";
-            case NEUTRAL -> "中立通用（灰纹稳态）";
-        };
-
-        g.save();
-        drawCapsule(g, x, y, w, h, GHOST_CARD_BG, accent, 1.6);
-        g.setTextAlign(TextAlignment.LEFT);
-        g.setFont(FONT_CAPSULE_BODY);
-        g.setFill(TEXT_MAIN);
-        g.fillText(card.name() + "  L" + card.level(), x + 12.0, y + 21.0);
-
-        g.setFont(FONT_CAPSULE_SMALL);
-        g.setFill(factionColor(card.faction()));
-        g.fillText(factionTag, x + 12.0, y + 40.0);
-
-        g.setFill(TEXT_SOFT);
-        g.fillText(effectDesc, x + 12.0, y + 58.0);
-        g.setFill(ACCENT_GOLD);
-        g.fillText(enchantDesc, x + 12.0, y + 76.0);
-        g.setFill(TEXT_MUTED);
-        g.fillText("左拖施放/附魔 · 右键免拖速发 · [F]合成", x + 12.0, y + 94.0);
-        g.restore();
-    }
-
-    /** 绘制下层先锋技能冷却、极闪破绽、有限复苏与附魔武器形态实时状态坞（y=518..548）。 */
-    public void renderLowerSkillBar(GraphicsContext g,
-                                    LowerPlayerController.LowerHudStatus status,
-                                    boolean lowerAutoAssistEnabled,
-                                    int blueDust) {
-        if (g == null || status == null) {
-            return;
-        }
-        g.save();
-        drawCapsule(g, 18.0, 518.0, 940.0, 30.0, CAPSULE_BG, CAPSULE_RIM_SUBTLE, 1.0);
-
-        double x = 28.0;
-        double py = 523.0;
-        double ph = 20.0;
-
-        // 1. 普攻 + 剑气 + 弹反 + 极闪（黄金分权键位）
-        drawPillTag(g, x, py, 96.0, ph, BADGE_PILL_BG, TEXT_SOFT, "[Space]连斩", FONT_MICRO, CAPSULE_RIM_SUBTLE);
-        x += 102.0;
-
-        boolean arcReady = status.arcWaveCd() <= 0.01 && !status.downed();
-        String arcLabel = arcReady ? "[E/U]剑气✓" : formatOneDecimal(status.arcWaveCd(), "[E]剑气 ", "s");
-        drawPillTag(g, x, py, 108.0, ph, BADGE_PILL_BG, arcReady ? ACCENT_TEAL : TEXT_MUTED, arcLabel, FONT_MICRO,
-                arcReady ? ACCENT_TEAL : CAPSULE_RIM_SUBTLE);
-        x += 114.0;
-
-        boolean parryReady = status.parryCd() <= 0.01 && !status.downed();
-        String parryLabel = status.parrying() ? "[C]弹反中!"
-                : (parryReady ? "[C]铁壁弹反✓" : formatOneDecimal(status.parryCd(), "[C]弹反 ", "s"));
-        Color parryCol = status.parrying() ? ACCENT_GOLD : (parryReady ? ACCENT_SKY : TEXT_MUTED);
-        drawPillTag(g, x, py, 104.0, ph, BADGE_PILL_BG, parryCol, parryLabel, FONT_MICRO, parryCol);
-        x += 110.0;
-
-        String dashLabel = status.guaranteedBreakReady() ? "[Shift]破绽就绪!"
-                : (status.dashCd() <= 0.01 ? "[Shift]极闪✓" : formatOneDecimal(status.dashCd(), "[Shift] ", "s"));
-        Color dashCol = status.guaranteedBreakReady() ? ACCENT_GOLD : (status.dashCd() <= 0.01 ? ACCENT_HP : TEXT_MUTED);
-        drawPillTag(g, x, py, 106.0, ph, BADGE_PILL_BG, dashCol, dashLabel, FONT_MICRO, dashCol);
-        x += 112.0;
-
-        // 2. 复苏状态 / 耗尽时高亮 [G]35蓝尘拉起
-        if (status.downed() && status.revivesExhausted()) {
-            boolean canPull = blueDust >= LowerPlayerController.EMERGENCY_REVIVE_DUST_COST;
-            drawPillTag(g, x, py, 138.0, ph, BADGE_PILL_BG, canPull ? ACCENT_GOLD : ACCENT_DANGER,
-                    canPull ? "[G]35蓝尘紧急拉起!" : "复苏耗尽(需35尘)", FONT_MICRO,
-                    canPull ? ACCENT_GOLD : ACCENT_DANGER);
-        } else if (status.downed()) {
-            drawPillTag(g, x, py, 138.0, ph, BADGE_PILL_BG, ACCENT_AMBER,
-                    formatOneDecimal(status.reviveCountdown(), "复苏中 ", "s"), FONT_MICRO, ACCENT_AMBER);
-        } else {
-            Color revCol = status.revivesRemaining() > 0 ? ACCENT_HP : ACCENT_DANGER;
-            drawPillTag(g, x, py, 138.0, ph, BADGE_PILL_BG, revCol,
-                    "信标复苏 " + status.revivesRemaining() + "/" + status.maxRevives(), FONT_MICRO, revCol);
-        }
-        x += 144.0;
-
-        // 3. 附魔武器形态徽标
-        String form = status.enchantFormName();
-        if (form != null && !form.isBlank()) {
-            drawPillTag(g, x, py, 146.0, ph, BADGE_PILL_BG, ACCENT_GOLD,
-                    form + " " + formatOneDecimal(status.enchantRemaining(), "", "s"), FONT_MICRO, ACCENT_GOLD);
-        } else {
-            drawPillTag(g, x, py, 146.0, ph, BADGE_PILL_BG, TEXT_DIM, "右键附魔变形武器", FONT_MICRO, CAPSULE_RIM_SUBTLE);
-        }
-        x += 152.0;
-
-        // 4. [V] 自动走砍 + [H] 指南
-        Color vColor = lowerAutoAssistEnabled ? ACCENT_HP : TEXT_MUTED;
-        drawPillTag(g, x, py, 102.0, ph, BADGE_PILL_BG, vColor,
-                lowerAutoAssistEnabled ? "[V]阿锈自动:开" : "[V]阿锈自动:关", FONT_MICRO,
-                lowerAutoAssistEnabled ? ACCENT_TEAL : CAPSULE_RIM_SUBTLE);
-        x += 108.0;
-
-        drawPillTag(g, x, py, 82.0, ph, BADGE_PILL_BG, TEXT_SOFT, "[Tab]冻结 [P]", FONT_MICRO, CAPSULE_RIM_SUBTLE);
         g.restore();
     }
 
@@ -1226,39 +950,23 @@ public final class TacticalHudRenderer {
             return;
         }
         String[] lines = wrapCardNameLines(card.name());
-        double w = lines.length == 1 ? Math.max(108.0, estimateVisualUnits(lines[0]) * 11.5 + 34.0) : 122.0;
-        double h = lines.length == 1 ? 42.0 : 54.0;
+        double w = Math.max(114.0, estimateVisualUnits(lines[0]) * 12.0 + 36.0);
+        double h = lines.length == 1 ? 40.0 : 52.0;
         double x = mouseX - w * 0.5;
         double y = mouseY - h * 0.5;
-        Color elemColor = elementColor(card.element());
-
         g.save();
-        drawCapsule(g, x, y, w, h, GHOST_CARD_BG, elemColor, 1.8);
-        drawPillTag(g, x + 7.0, y + 7.0, 22.0, 14.0,
-                card.level() >= 3 ? LEVEL_L3_BG : (card.level() == 2 ? LEVEL_L2_BG : LEVEL_L1_BG),
-                card.level() >= 3 ? LEVEL_L3_RIM : (card.level() == 2 ? LEVEL_L2_RIM : LEVEL_L1_RIM),
-                "L" + card.level(), FONT_MICRO);
-
+        drawOrnateButton(g, x, y, w, h, OBSIDIAN_DEEP, GOLD_BRIGHT, 1.0);
         g.setTextAlign(TextAlignment.LEFT);
-        g.setFill(TEXT_MAIN);
-        if (lines.length == 1) {
-            g.setFont(FONT_CARD_NAME_11);
-            g.fillText(lines[0], x + 34.0, y + 24.0);
-        } else {
-            g.setFont(FONT_CARD_NAME_10);
-            g.fillText(lines[0], x + 34.0, y + 20.0);
+        g.setFont(FONT_SERIF_CARD);
+        g.setFill(BONE_TEXT);
+        g.fillText(lines[0], x + 12.0, y + (lines.length == 1 ? 24.0 : 20.0));
+        if (lines.length > 1) {
             g.setFont(FONT_CARD_NAME_95);
-            g.setFill(TEXT_SOFT);
-            g.fillText(lines[1], x + 34.0, y + 36.0);
+            g.setFill(GOLD_BRIGHT);
+            g.fillText(lines[1], x + 12.0, y + 36.0);
         }
-
-        // 底部派系光条
-        g.setFill(factionColor(card.faction()));
-        g.fillRoundRect(x + 12.0, y + h - 6.0, w - 24.0, 3.0, 1.5, 1.5);
         g.restore();
     }
-
-    // ==================== 5. 战术慢放冷青暗角与顶部胶囊 ====================
 
     public void renderSlowMotionVignette(GraphicsContext g, double timeScale, double elapsedSeconds) {
         if (g == null) {
@@ -1266,67 +974,293 @@ public final class TacticalHudRenderer {
         }
         double pulse = 0.85 + 0.15 * Math.sin(elapsedSeconds * 4.5);
         g.save();
-
         g.setGlobalAlpha(pulse);
-        g.setFill(VIGNETTE_TOP);
-        g.fillRect(0.0, 0.0, LOGICAL_WIDTH, 76.0);
-        g.setFill(VIGNETTE_BOTTOM);
-        g.fillRect(0.0, LOGICAL_HEIGHT - 76.0, LOGICAL_WIDTH, 76.0);
-        g.setFill(VIGNETTE_LEFT);
-        g.fillRect(0.0, 0.0, 82.0, LOGICAL_HEIGHT);
-        g.setFill(VIGNETTE_RIGHT);
-        g.fillRect(LOGICAL_WIDTH - 82.0, 0.0, 82.0, LOGICAL_HEIGHT);
+        g.setFill(VIGNETTE_SLOW);
+        g.fillRect(0.0, 0.0, LOGICAL_WIDTH, 72.0);
+        g.setFill(VIGNETTE_SLOW_BOT);
+        g.fillRect(0.0, LOGICAL_HEIGHT - 72.0, LOGICAL_WIDTH, 72.0);
         g.setGlobalAlpha(1.0);
-
-        // 精致细青外框
-        g.setGlobalAlpha(pulse);
-        g.setStroke(SLOW_FRAME_RIM);
-        g.setLineWidth(2.4);
-        g.strokeRect(1.2, 1.2, LOGICAL_WIDTH - 2.4, LOGICAL_HEIGHT - 2.4);
-        g.setGlobalAlpha(1.0);
-
-        // 顶部居中慢放指示胶囊（位于顶栏下方 y=70）
         double pw = 212.0;
-        double ph = 26.0;
         double px = (LOGICAL_WIDTH - pw) * 0.5;
-        double py = 70.0;
-        drawCapsule(g, px, py, pw, ph, SLOW_PILL_BG, ACCENT_TEAL, 1.2);
+        drawOrnateButton(g, px, 72.0, pw, 26.0, OBSIDIAN_DEEP, ACCENT_TEAL, 1.0);
         g.setTextAlign(TextAlignment.CENTER);
         g.setFont(FONT_SLOW_PILL);
         g.setFill(ACCENT_TEAL);
-        g.fillText(formatTimeScale(timeScale, "TACTICAL SLOW · ", "x"), LOGICAL_WIDTH * 0.5, py + 17.5);
-
+        g.fillText(formatTimeScale(timeScale, "TACTICAL SLOW · ", "x"), LOGICAL_WIDTH * 0.5, 89.5);
         g.restore();
     }
 
-    // ==================== 辅助方法（零截断换行、合批检查、胶囊绘制） ====================
+    public void renderBattlefieldVignette(GraphicsContext g) {
+        if (g == null) {
+            return;
+        }
+        g.save();
+        g.setFill(BATTLE_VIG_TOP);
+        g.fillRect(0.0, 0.0, LOGICAL_WIDTH, 86.0);
+        g.setFill(BATTLE_VIG_BOTTOM);
+        g.fillRect(0.0, LOGICAL_HEIGHT - 120.0, LOGICAL_WIDTH, 120.0);
+        g.setFill(BATTLE_VIG_LEFT);
+        g.fillRect(0.0, 0.0, 96.0, LOGICAL_HEIGHT);
+        g.setFill(BATTLE_VIG_RIGHT);
+        g.fillRect(LOGICAL_WIDTH - 96.0, 0.0, 96.0, LOGICAL_HEIGHT);
+        g.restore();
+    }
 
-    /**
-     * 将任意中文卡牌名智能拆分为 1 或 2 行，绝不追加 {@code "..."} 或 {@code "…"}。
-     */
+    public void renderMossSymbiosisCorners(GraphicsContext g, int ashMark, double elapsedSeconds) {
+        if (g == null || ashMark < 70) {
+            return;
+        }
+        double pulse = 0.65 + 0.35 * Math.sin(elapsedSeconds * 3.4);
+        g.save();
+        g.setGlobalAlpha(pulse);
+        g.setStroke(MOSS_CORNER_GREEN);
+        g.setLineWidth(14.0);
+        g.strokeLine(0, 0, 120, 0);
+        g.strokeLine(0, 0, 0, 120);
+        g.strokeLine(LOGICAL_WIDTH, 0, LOGICAL_WIDTH - 120, 0);
+        g.strokeLine(LOGICAL_WIDTH, 0, LOGICAL_WIDTH, 120);
+        g.setStroke(MOSS_CORNER_RIM);
+        g.setLineWidth(2.0);
+        g.strokeLine(4, 4, 52, 4);
+        g.strokeLine(4, 4, 4, 52);
+        g.strokeLine(LOGICAL_WIDTH - 4, 4, LOGICAL_WIDTH - 52, 4);
+        g.strokeLine(LOGICAL_WIDTH - 4, 4, LOGICAL_WIDTH - 4, 52);
+        g.restore();
+    }
+
+    /** 修复：手牌为空或光标移出有效战场区（84..530）时彻底隐藏微环，告别丑陋黑球“空”。 */
+    public void renderCursorMicroRing(GraphicsContext g,
+                                      double mx, double my,
+                                      CardView selectedCard,
+                                      boolean hasSafeMergePair,
+                                      double elapsedSeconds) {
+        if (g == null || selectedCard == null || my < 84.0 || my > 530.0) {
+            return;
+        }
+        double cx = Math.min(LOGICAL_WIDTH - 64.0, Math.max(54.0, mx + 26.0));
+        double cy = Math.min(510.0, Math.max(104.0, my - 24.0));
+        double r = 17.0;
+        Color ringCol = elementColor(selectedCard.element());
+
+        g.save();
+        if (hasSafeMergePair) {
+            double pulse = 0.55 + 0.45 * Math.sin(elapsedSeconds * 10.0);
+            g.setGlobalAlpha(pulse);
+            g.setStroke(GOLD_BRIGHT);
+            g.setLineWidth(1.8);
+            g.setLineDashes(MERGE_RING_DASH);
+            g.strokeOval(cx - r - 4.0, cy - r - 4.0, (r + 4.0) * 2.0, (r + 4.0) * 2.0);
+            g.setLineDashes((double[]) null);
+            g.setGlobalAlpha(1.0);
+            g.setTextAlign(TextAlignment.CENTER);
+            g.setFont(FONT_MICRO);
+            drawOutlinedText(g, "F合", cx, cy - r - 7.0, GOLD_BRIGHT, 2.2);
+        }
+        g.setFill(CURSOR_RING_BG);
+        g.fillOval(cx - r, cy - r, r * 2.0, r * 2.0);
+        g.setStroke(ringCol);
+        g.setLineWidth(1.8);
+        g.strokeOval(cx - r, cy - r, r * 2.0, r * 2.0);
+        g.setTextAlign(TextAlignment.CENTER);
+        g.setFont(FONT_MICRO);
+        String shortTag = switch (selectedCard.element()) {
+            case PURIFY_HEAT -> "热";
+            case SPORE_SLOW -> "孢";
+            case SONIC_STUN -> "声";
+            case GALE_KNOCKBACK -> "风";
+        };
+        drawOutlinedText(g, shortTag + "·" + ROMAN_TIERS[Math.max(0, Math.min(3, selectedCard.level() - 1))],
+                cx, cy + 3.5, ringCol, 2.0);
+        g.restore();
+    }
+
+    public void renderTacticalPauseOverlay(GraphicsContext g,
+                                           BattleWorld world,
+                                           int selectedSlot,
+                                           boolean hasLevel2Pair,
+                                           double elapsedSeconds) {
+        if (g == null || world == null) {
+            return;
+        }
+        g.save();
+        g.setFill(FREEZE_SCRIM);
+        g.fillRect(0.0, 0.0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+        double pulse = 0.72 + 0.28 * Math.sin(elapsedSeconds * 5.0);
+        g.setStroke(GOLD_BRASS);
+        g.setGlobalAlpha(pulse);
+        g.setLineWidth(2.6);
+        g.strokeRect(3.0, 3.0, LOGICAL_WIDTH - 6.0, LOGICAL_HEIGHT - 6.0);
+        g.setGlobalAlpha(1.0);
+
+        String banner = hasLevel2Pair
+                ? "战术冻结部署 (0.0x)  ·  检测到 2→3 级分支合成，按 [F] 或拖牌触发  ·  [Tab] 恢复"
+                : "战术冻结部署 (0.0x)  ·  左键战场直接施法 / 右键附魔阿锈 / [F] 合成  ·  [Tab] 恢复";
+        double bw = 660.0;
+        double bx = (LOGICAL_WIDTH - bw) * 0.5;
+        drawOrnateButton(g, bx, 108.0, bw, 36.0, OBSIDIAN_DEEP, GOLD_BRIGHT, 1.0);
+        g.setTextAlign(TextAlignment.CENTER);
+        g.setFont(FONT_SERIF_HUD);
+        drawOutlinedText(g, banner, LOGICAL_WIDTH * 0.5, 131.0, GOLD_BRIGHT, 2.2);
+
+        List<CardView> hand = world.handCards();
+        for (int i = 0; i < hand.size(); i++) {
+            CardView c = hand.get(i);
+            int slot = c.slotIndex();
+            if (slot < 0 || slot >= MAX_HAND_SLOTS) {
+                continue;
+            }
+            double cx = CARD_START_X + slot * (CARD_WIDTH + CARD_GAP) - 3.0;
+            double cw = CARD_WIDTH + 6.0;
+            double ch = 114.0;
+            double cy = 432.0;
+            drawOrnateButton(g, cx, cy, cw, ch, OBSIDIAN_DEEP,
+                    slot == selectedSlot ? GOLD_BRIGHT : GOLD_DIM, 1.0);
+            g.setTextAlign(TextAlignment.LEFT);
+            g.setFont(FONT_MICRO);
+            g.setFill(elementColor(c.element()));
+            g.fillText("L" + c.level() + " #" + (slot + 1), cx + 8.0, cy + 16.0);
+            g.setFill(BONE_TEXT);
+            String[] lines = wrapCardNameLines(c.name());
+            g.fillText(lines[0], cx + 8.0, cy + 32.0);
+            if (lines.length > 1) {
+                g.fillText(lines[1], cx + 8.0, cy + 45.0);
+            }
+            g.setFill(STONE_MUTED);
+            String eff = switch (c.element()) {
+                case PURIFY_HEAT -> "灼烧破甲";
+                case SPORE_SLOW -> "减速破绽";
+                case SONIC_STUN -> "眩晕消弹";
+                case GALE_KNOCKBACK -> "击退反弹";
+            };
+            g.fillText("效果: " + eff, cx + 8.0, cy + 63.0);
+            g.setFill(GOLD_BRIGHT);
+            String morph = switch (c.element()) {
+                case PURIFY_HEAT -> "烈焰宽刃";
+                case SPORE_SLOW -> "菌丝吸血";
+                case SONIC_STUN -> "音波共振";
+                case GALE_KNOCKBACK -> "旋风突刺";
+            };
+            g.fillText("附魔: " + morph, cx + 8.0, cy + 80.0);
+            g.setFill(STONE_MUTED);
+            g.fillText(c.awaitingBranchChoice() ? "待选分支!" : "右键直接附魔", cx + 8.0, cy + 99.0);
+        }
+        g.restore();
+    }
+
+    public void renderWaveAlertBanner(GraphicsContext g, String title, double progress01) {
+        renderWaveAlertBanner(g, title, progress01, 76.0);
+    }
+
+    public void renderWaveAlertBanner(GraphicsContext g, String title, double progress01, double baseY) {
+        if (g == null || title == null || title.isBlank()) {
+            return;
+        }
+        double alpha = progress01 < 0.15 ? (progress01 / 0.15)
+                : (progress01 > 0.80 ? Math.max(0.0, (1.0 - progress01) / 0.20) : 1.0);
+        double slideY = (1.0 - Math.min(1.0, progress01 / 0.18)) * -18.0;
+        double bw = Math.max(260.0, Math.min(540.0, estimateVisualUnits(title) * 14.0 + 64.0));
+        double bx = (LOGICAL_WIDTH - bw) * 0.5;
+        double by = baseY + slideY;
+        boolean urgent = title.contains("精英") || title.contains("潮喉") || title.contains("沙潮");
+        Color accent = urgent ? ACCENT_CRIMSON : GOLD_BRIGHT;
+
+        g.save();
+        g.setGlobalAlpha(alpha);
+        drawOrnateButton(g, bx, by, bw, 32.0, OBSIDIAN_DEEP, accent, 1.0);
+        g.setTextAlign(TextAlignment.CENTER);
+        g.setFont(FONT_SERIF_HUD);
+        drawOutlinedText(g, title, LOGICAL_WIDTH * 0.5, by + 21.0, accent, 2.4);
+        g.restore();
+    }
+
+    // ==================== 底层绘图工具 ====================
+
+    private static void drawOrnateButton(GraphicsContext g,
+                                         double x, double y, double w, double h,
+                                         Color fill, Color rim, double rimAlpha) {
+        g.setFill(fill);
+        g.fillRect(x, y, w, h);
+        g.setGlobalAlpha(rimAlpha);
+        g.setStroke(rim);
+        g.setLineWidth(1.2);
+        g.strokeRect(x, y, w, h);
+        g.setStroke(GOLD_FAINT);
+        g.setLineWidth(0.7);
+        g.strokeRect(x + 3.0, y + 3.0, Math.max(0.0, w - 6.0), Math.max(0.0, h - 6.0));
+        g.setGlobalAlpha(1.0);
+    }
+
+    private static void drawCornerRivets(GraphicsContext g, double x, double y, double w, double h, Color color) {
+        g.setFill(color);
+        double s = 3.0;
+        g.fillRect(x - 0.5, y - 0.5, s, s);
+        g.fillRect(x + w - s + 0.5, y - 0.5, s, s);
+        g.fillRect(x - 0.5, y + h - s + 0.5, s, s);
+        g.fillRect(x + w - s + 0.5, y + h - s + 0.5, s, s);
+    }
+
+    private static void drawCompactTag(GraphicsContext g, double x, double y, double w, double h,
+                                       Color bg, Color textCol, String text, Color rim) {
+        g.setFill(bg);
+        g.fillRect(x, y, w, h);
+        g.setStroke(rim);
+        g.setLineWidth(0.9);
+        g.strokeRect(x, y, w, h);
+        g.setFont(FONT_MICRO);
+        g.setFill(textCol);
+        g.setTextAlign(TextAlignment.CENTER);
+        g.fillText(text, x + w * 0.5, y + h * 0.72);
+    }
+
+    private static void drawKeycap(GraphicsContext g, double x, double y, String key, Color accent) {
+        g.setFill(KEYCAP_BG);
+        g.fillRect(x, y, 22.0, 22.0);
+        g.setStroke(accent);
+        g.setLineWidth(1.1);
+        g.strokeRect(x, y, 22.0, 22.0);
+        g.setTextAlign(TextAlignment.CENTER);
+        g.setFont(FONT_KEYCAP);
+        g.setFill(accent);
+        g.fillText(key, x + 11.0, y + 15.0);
+    }
+
+    private static void drawOutlinedText(GraphicsContext g, String text, double x, double y,
+                                         Color fill, double strokeWidth) {
+        g.setStroke(TEXT_STROKE_INK);
+        g.setLineWidth(strokeWidth);
+        g.strokeText(text, x, y);
+        g.setFill(fill);
+        g.fillText(text, x, y);
+    }
+
+    private static void drawTinyDiamond(GraphicsContext g, double cx, double cy, double r, Color color) {
+        g.setFill(color);
+        g.beginPath();
+        g.moveTo(cx, cy - r);
+        g.lineTo(cx + r, cy);
+        g.lineTo(cx, cy + r);
+        g.lineTo(cx - r, cy);
+        g.closePath();
+        g.fill();
+    }
+
+    /** 将任意中文卡牌名智能拆分为 1 或 2 行，绝不追加 {@code "..."} 或 {@code "…"}。 */
     public static String[] wrapCardNameLines(String rawName) {
         if (rawName == null || rawName.isBlank()) {
             return new String[]{""};
         }
         String name = rawName.trim();
-
-        // 含括号副标题（如：白垩焚天矩阵(净化爆发)）优先按括号分行，保留完整信息
         int openParen = name.indexOf('(');
         if (openParen < 0) {
             openParen = name.indexOf('（');
         }
         if (openParen > 0 && openParen < name.length() - 1) {
-            String main = name.substring(0, openParen).trim();
-            String sub = name.substring(openParen).trim();
-            return new String[]{main, sub};
+            return new String[]{name.substring(0, openParen).trim(), name.substring(openParen).trim()};
         }
-
-        // 单行放得下则居中显示
-        if (estimateVisualUnits(name) <= 7.6) {
+        if (estimateVisualUnits(name) <= 7.2) {
             return new String[]{name};
         }
-
-        // 否则尝试按空格拆分
         int spaceIdx = name.lastIndexOf(' ');
         if (spaceIdx > 0 && spaceIdx < name.length() - 1) {
             String left = name.substring(0, spaceIdx).trim();
@@ -1335,16 +1269,14 @@ public final class TacticalHudRenderer {
                 return new String[]{left, right};
             }
         }
-
-        // 最终兜底：按视觉长度均衡拆成两行
         int mid = (name.length() + 1) / 2;
         return new String[]{name.substring(0, mid), name.substring(mid)};
     }
 
     private static Font chooseLineFont(String line, double maxWidthPx) {
         double units = estimateVisualUnits(line);
-        if (units * 11.2 <= maxWidthPx) {
-            return FONT_CARD_NAME_11;
+        if (units * 11.4 <= maxWidthPx) {
+            return FONT_SERIF_CARD;
         }
         if (units * 10.2 <= maxWidthPx) {
             return FONT_CARD_NAME_10;
@@ -1371,16 +1303,12 @@ public final class TacticalHudRenderer {
         if (candidate.awaitingBranchChoice() || candidate.level() >= 3) {
             return false;
         }
-        int id = candidate.cardDefId();
-        int slot = candidate.slotIndex();
-        int lvl = candidate.level();
         for (int i = 0; i < hand.size(); i++) {
             CardView other = hand.get(i);
-            if (other != null
-                    && other.slotIndex() != slot
+            if (other != null && other.slotIndex() != candidate.slotIndex()
                     && !other.awaitingBranchChoice()
-                    && other.cardDefId() == id
-                    && other.level() == lvl) {
+                    && other.cardDefId() == candidate.cardDefId()
+                    && other.level() == candidate.level()) {
                 return true;
             }
         }
@@ -1397,354 +1325,29 @@ public final class TacticalHudRenderer {
         return null;
     }
 
-    private static void drawCapsule(GraphicsContext g,
-                                    double x, double y, double w, double h,
-                                    Color fill, Color rim, double lineWidth) {
-        drawCapsule(g, x, y, w, h, fill, rim, lineWidth, 1.0);
-    }
-
-    private static void drawCapsule(GraphicsContext g,
-                                    double x, double y, double w, double h,
-                                    Color fill, Color rim, double lineWidth, double rimAlpha) {
-        double cut = Math.min(9.0, Math.min(w, h) * 0.24);
-        double[] ax = new double[8];
-        double[] ay = new double[8];
-        fillArmorCoords(ax, ay, x, y, w, h, cut);
-        g.setFill(fill);
-        g.fillPolygon(ax, ay, 8);
-        // 顶部柔和磨砂高光带
-        g.setFill(CAPSULE_SHEEN);
-        g.fillRect(x + cut, y + 1.5, Math.max(0.0, w - cut * 2.0), Math.min(9.0, h * 0.24));
-        g.setGlobalAlpha(rimAlpha);
-        g.setStroke(rim);
-        g.setLineWidth(lineWidth);
-        g.strokePolygon(ax, ay, 8);
-        g.setGlobalAlpha(1.0);
-    }
-
-    private void buildArmorPolygon(double x, double y, double w, double h, double cut) {
-        fillArmorCoords(armorX, armorY, x, y, w, h, cut);
-    }
-
-    private static void fillArmorCoords(double[] ax, double[] ay,
-                                        double x, double y, double w, double h, double cut) {
-        ax[0] = x + cut;
-        ay[0] = y;
-        ax[1] = x + w - cut;
-        ay[1] = y;
-        ax[2] = x + w;
-        ay[2] = y + cut;
-        ax[3] = x + w;
-        ay[3] = y + h - cut;
-        ax[4] = x + w - cut;
-        ay[4] = y + h;
-        ax[5] = x + cut;
-        ay[5] = y + h;
-        ax[6] = x;
-        ay[6] = y + h - cut;
-        ax[7] = x;
-        ay[7] = y + cut;
-    }
-
-    private static void drawOutlinedText(GraphicsContext g, String text, double x, double y,
-                                         Color fill, double strokeWidth) {
-        g.setStroke(TEXT_STROKE_INK);
-        g.setLineWidth(strokeWidth);
-        g.strokeText(text, x, y);
-        g.setFill(fill);
-        g.fillText(text, x, y);
-    }
-
-    /** A7: 战场与 HUD 之间的轻量径向暗角压边（纯 SRC_OVER）。 */
-    public void renderBattlefieldVignette(GraphicsContext g) {
-        if (g == null) {
-            return;
-        }
-        g.save();
-        g.setFill(BATTLE_VIG_TOP);
-        g.fillRect(0.0, 0.0, LOGICAL_WIDTH, 86.0);
-        g.setFill(BATTLE_VIG_BOTTOM);
-        g.fillRect(0.0, LOGICAL_HEIGHT - 120.0, LOGICAL_WIDTH, 120.0);
-        g.setFill(BATTLE_VIG_LEFT);
-        g.fillRect(0.0, 0.0, 96.0, LOGICAL_HEIGHT);
-        g.setFill(BATTLE_VIG_RIGHT);
-        g.fillRect(LOGICAL_WIDTH - 96.0, 0.0, 96.0, LOGICAL_HEIGHT);
-        g.restore();
-    }
-
-    /** A4: 灰纹 >= 70（苔庭共生）屏幕四角柔和暗绿菌丝暗角。 */
-    public void renderMossSymbiosisCorners(GraphicsContext g, int ashMark, double elapsedSeconds) {
-        if (g == null || ashMark < 70) {
-            return;
-        }
-        double pulse = 0.65 + 0.35 * Math.sin(elapsedSeconds * 3.4);
-        g.save();
-        g.setGlobalAlpha(pulse);
-        g.setStroke(MOSS_CORNER_GREEN);
-        g.setLineWidth(14.0);
-        g.strokeLine(0.0, 0.0, 120.0, 0.0);
-        g.strokeLine(0.0, 0.0, 0.0, 120.0);
-        g.strokeLine(LOGICAL_WIDTH, 0.0, LOGICAL_WIDTH - 120.0, 0.0);
-        g.strokeLine(LOGICAL_WIDTH, 0.0, LOGICAL_WIDTH, 120.0);
-        g.strokeLine(0.0, LOGICAL_HEIGHT, 120.0, LOGICAL_HEIGHT);
-        g.strokeLine(0.0, LOGICAL_HEIGHT, 0.0, LOGICAL_HEIGHT - 120.0);
-        g.strokeLine(LOGICAL_WIDTH, LOGICAL_HEIGHT, LOGICAL_WIDTH - 120.0, LOGICAL_HEIGHT);
-        g.strokeLine(LOGICAL_WIDTH, LOGICAL_HEIGHT, LOGICAL_WIDTH, LOGICAL_HEIGHT - 120.0);
-        g.setStroke(MOSS_CORNER_RIM);
-        g.setLineWidth(2.0);
-        g.strokeLine(4.0, 4.0, 52.0, 4.0);
-        g.strokeLine(4.0, 4.0, 4.0, 52.0);
-        g.strokeLine(LOGICAL_WIDTH - 4.0, 4.0, LOGICAL_WIDTH - 52.0, 4.0);
-        g.strokeLine(LOGICAL_WIDTH - 4.0, 4.0, LOGICAL_WIDTH - 4.0, 52.0);
-        g.restore();
-    }
-
-    /** A3: 紧贴光标旁的微信息环（当前选中牌/就绪青或灰/有 1→2 可合对子时闪烁琥珀虚线 [F]）。 */
-    public void renderCursorMicroRing(GraphicsContext g,
-                                      double mx, double my,
-                                      CardView selectedCard,
-                                      boolean hasSafeMergePair,
-                                      double elapsedSeconds) {
-        if (g == null || my >= 548.0) {
-            return;
-        }
-        double cx = Math.min(LOGICAL_WIDTH - 64.0, Math.max(54.0, mx + 26.0));
-        double cy = Math.min(520.0, Math.max(76.0, my - 22.0));
-        double r = 18.0;
-        Color ringCol = selectedCard != null ? elementColor(selectedCard.element()) : TEXT_DIM;
-
-        g.save();
-        if (hasSafeMergePair) {
-            double pulse = 0.55 + 0.45 * Math.sin(elapsedSeconds * 10.0);
-            g.setGlobalAlpha(pulse);
-            g.setStroke(ACCENT_GOLD);
-            g.setLineWidth(2.0);
-            g.setLineDashes(MERGE_RING_DASH);
-            g.strokeOval(cx - r - 4.0, cy - r - 4.0, (r + 4.0) * 2.0, (r + 4.0) * 2.0);
-            g.setLineDashes((double[]) null);
-            g.setGlobalAlpha(1.0);
-            g.setTextAlign(TextAlignment.CENTER);
-            g.setFont(FONT_MICRO);
-            drawOutlinedText(g, "F合", cx, cy - r - 7.0, ACCENT_GOLD, 2.4);
-        }
-        g.setFill(CURSOR_RING_BG);
-        g.fillOval(cx - r, cy - r, r * 2.0, r * 2.0);
-        g.setStroke(ringCol);
-        g.setLineWidth(2.0);
-        g.strokeOval(cx - r, cy - r, r * 2.0, r * 2.0);
-        g.setTextAlign(TextAlignment.CENTER);
-        if (selectedCard != null) {
-            g.setFont(FONT_MICRO);
-            String shortTag = switch (selectedCard.element()) {
-                case PURIFY_HEAT -> "热";
-                case SPORE_SLOW -> "孢";
-                case SONIC_STUN -> "声";
-                case GALE_KNOCKBACK -> "风";
-            };
-            drawOutlinedText(g, shortTag + "L" + selectedCard.level(), cx, cy + 3.5, ringCol, 2.0);
-        } else {
-            g.setFont(FONT_MICRO);
-            g.setFill(TEXT_DIM);
-            g.fillText("空", cx, cy + 3.5);
-        }
-        g.restore();
-    }
-
-    /** A3: Tab 0.0x 战术冻结暂停期间展开全部手牌完整说明。 */
-    public void renderTacticalPauseOverlay(GraphicsContext g,
-                                           BattleWorld world,
-                                           int selectedSlot,
-                                           boolean hasLevel2Pair,
-                                           double elapsedSeconds) {
-        if (g == null || world == null) {
-            return;
-        }
-        g.save();
-        g.setFill(FREEZE_SCRIM);
-        g.fillRect(0.0, 0.0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
-
-        double pulse = 0.72 + 0.28 * Math.sin(elapsedSeconds * 5.0);
-        g.setStroke(ACCENT_TEAL);
-        g.setGlobalAlpha(pulse);
-        g.setLineWidth(3.0);
-        g.strokeRect(2.0, 2.0, LOGICAL_WIDTH - 4.0, LOGICAL_HEIGHT - 4.0);
-        g.setGlobalAlpha(1.0);
-
-        String banner = hasLevel2Pair
-                ? "战术冻结部署 (0.0x)  ·  检测到 2→3 级分支合成，按 [F] 或拖牌触发  ·  [Tab] 恢复"
-                : "战术冻结部署 (0.0x)  ·  左键战场直接施法并恢复 / 右键附魔阿锈 / [F] 合成  ·  [Tab] 恢复";
-        double bw = hasLevel2Pair ? 690.0 : 660.0;
-        double bx = (LOGICAL_WIDTH - bw) * 0.5;
-        drawCapsule(g, bx, 108.0, bw, 36.0, SLOW_PILL_BG, ACCENT_TEAL, 1.8, 1.0);
-        g.setTextAlign(TextAlignment.CENTER);
-        g.setFont(FONT_CAPSULE_BODY);
-        drawOutlinedText(g, banner, LOGICAL_WIDTH * 0.5, 131.0, ACCENT_TEAL, 2.4);
-
-        List<CardView> hand = world.handCards();
-        for (int i = 0; i < hand.size(); i++) {
-            CardView c = hand.get(i);
-            int slot = c.slotIndex();
-            if (slot < 0 || slot >= MAX_HAND_SLOTS) {
-                continue;
-            }
-            double cx = CARD_START_X + slot * (CARD_WIDTH + CARD_GAP) - 4.0;
-            double cw = CARD_WIDTH + 8.0;
-            double ch = 116.0;
-            double cy = 394.0;
-            Color accent = elementColor(c.element());
-            drawCapsule(g, cx, cy, cw, ch, GHOST_CARD_BG, slot == selectedSlot ? ACCENT_GOLD : accent,
-                    slot == selectedSlot ? 2.2 : 1.3, 1.0);
-            g.setTextAlign(TextAlignment.LEFT);
-            g.setFont(FONT_MICRO);
-            g.setFill(accent);
-            g.fillText("L" + c.level() + " #" + (slot + 1), cx + 8.0, cy + 15.0);
-            g.setFill(TEXT_MAIN);
-            String[] lines = wrapCardNameLines(c.name());
-            g.fillText(lines[0], cx + 8.0, cy + 31.0);
-            if (lines.length > 1) {
-                g.fillText(lines[1], cx + 8.0, cy + 44.0);
-            }
-            g.setFill(TEXT_SOFT);
-            String eff = switch (c.element()) {
-                case PURIFY_HEAT -> "灼烧破甲";
-                case SPORE_SLOW -> "减速破绽";
-                case SONIC_STUN -> "眩晕消弹";
-                case GALE_KNOCKBACK -> "击退反圆弹";
-            };
-            g.fillText("效果:" + eff, cx + 8.0, cy + 61.0);
-            String morph = switch (c.element()) {
-                case PURIFY_HEAT -> "烈焰宽刃";
-                case SPORE_SLOW -> "菌丝吸血";
-                case SONIC_STUN -> "音波共振";
-                case GALE_KNOCKBACK -> "旋风突刺";
-            };
-            g.setFill(ACCENT_GOLD);
-            g.fillText("附魔:" + morph, cx + 8.0, cy + 78.0);
-            g.setFill(TEXT_MUTED);
-            g.fillText(c.awaitingBranchChoice() ? "待选分支!" : "右键直接附魔", cx + 8.0, cy + 100.0);
-        }
-        g.restore();
-    }
-
-    /** A3: 换波 / 精英入场 / Boss 转阶段 0.9s 紧凑战术横幅（不挡落点预警）。 */
-    public void renderWaveAlertBanner(GraphicsContext g, String title, double progress01) {
-        if (g == null || title == null || title.isBlank()) {
-            return;
-        }
-        double alpha = progress01 < 0.15 ? (progress01 / 0.15)
-                : (progress01 > 0.80 ? Math.max(0.0, (1.0 - progress01) / 0.20) : 1.0);
-        double slideY = (1.0 - Math.min(1.0, progress01 / 0.18)) * -20.0;
-        double bw = Math.max(260.0, Math.min(540.0, estimateVisualUnits(title) * 14.0 + 64.0));
-        double bx = (LOGICAL_WIDTH - bw) * 0.5;
-        double by = 74.0 + slideY;
-        boolean urgent = title.contains("精英") || title.contains("潮喉") || title.contains("沙潮");
-        Color accent = urgent ? HOSTILE_RED_ACCENT : ACCENT_GOLD;
-
-        g.save();
-        g.setGlobalAlpha(alpha);
-        drawCapsule(g, bx, by, bw, 34.0, BANNER_BG, accent, 1.8, 1.0);
-        g.setTextAlign(TextAlignment.CENTER);
-        g.setFont(FONT_BTN_TITLE);
-        drawOutlinedText(g, title, LOGICAL_WIDTH * 0.5, by + 22.0, accent, 2.8);
-        g.restore();
-    }
-
-    private static void drawPillTag(GraphicsContext g,
-                                    double x, double y, double w, double h,
-                                    Color bg, Color textColor, String text, Font font) {
-        drawPillTag(g, x, y, w, h, bg, textColor, text, font, textColor);
-    }
-
-    private static void drawPillTag(GraphicsContext g,
-                                    double x, double y, double w, double h,
-                                    Color bg, Color textColor, String text, Font font, Color borderColor) {
-        g.save();
-        g.setFill(bg);
-        g.fillRoundRect(x, y, w, h, h * 0.5, h * 0.5);
-        g.setStroke(borderColor);
-        g.setLineWidth(0.9);
-        g.strokeRoundRect(x, y, w, h, h * 0.5, h * 0.5);
-        g.setFont(font);
-        g.setFill(textColor);
-        g.setTextAlign(TextAlignment.CENTER);
-        g.fillText(text, x + w * 0.5, y + h * 0.72);
-        g.restore();
-    }
-
-    private static void drawKeycap(GraphicsContext g, double x, double y, String key, Color accent) {
-        g.save();
-        g.setFill(KEYCAP_BG);
-        g.fillRoundRect(x, y, 22.0, 22.0, 5.0, 5.0);
-        g.setStroke(accent);
-        g.setLineWidth(1.1);
-        g.strokeRoundRect(x, y, 22.0, 22.0, 5.0, 5.0);
-        g.setTextAlign(TextAlignment.CENTER);
-        g.setFont(FONT_KEYCAP);
-        g.setFill(accent);
-        g.fillText(key, x + 11.0, y + 15.0);
-        g.restore();
-    }
-
-    private static void drawSlotCornerTicks(GraphicsContext g, double x, double y, double w, double h, Color color) {
-        double arm = 8.0;
-        g.setStroke(color);
-        g.setLineWidth(1.2);
-        g.strokeLine(x + 4.0, y + 4.0, x + 4.0 + arm, y + 4.0);
-        g.strokeLine(x + 4.0, y + 4.0, x + 4.0, y + 4.0 + arm);
-        g.strokeLine(x + w - 4.0, y + h - 4.0, x + w - 4.0 - arm, y + h - 4.0);
-        g.strokeLine(x + w - 4.0, y + h - 4.0, x + w - 4.0, y + h - 4.0 - arm);
-    }
-
-    private static void drawDiamondIcon(GraphicsContext g,
-                                        double cx, double cy, double r,
-                                        Color outer, Color inner) {
-        drawTinyDiamond(g, cx, cy, r, outer);
-        drawTinyDiamond(g, cx, cy, r * 0.48, inner);
-    }
-
-    private static void drawTinyDiamond(GraphicsContext g, double cx, double cy, double r, Color color) {
-        g.setFill(color);
-        g.beginPath();
-        g.moveTo(cx, cy - r);
-        g.lineTo(cx + r, cy);
-        g.lineTo(cx, cy + r);
-        g.lineTo(cx - r, cy);
-        g.closePath();
-        g.fill();
-    }
-
-    private static String iconKeyForElement(Element element) {
-        return switch (element) {
-            case PURIFY_HEAT -> ICON_PURIFY_HEAT;
-            case SPORE_SLOW -> ICON_SPORE_SLOW;
-            case SONIC_STUN -> ICON_SONIC_STUN;
-            case GALE_KNOCKBACK -> ICON_GALE_KNOCKBACK;
-        };
-    }
-
     private static Color elementColor(Element element) {
         return switch (element) {
             case PURIFY_HEAT -> ACCENT_AMBER;
             case SPORE_SLOW -> ACCENT_TEAL;
             case SONIC_STUN -> ACCENT_SKY;
-            case GALE_KNOCKBACK -> ACCENT_GOLD;
+            case GALE_KNOCKBACK -> GOLD_BRIGHT;
         };
     }
 
     private static Color elementWash(Element element) {
         return switch (element) {
-            case PURIFY_HEAT -> HEAT_WASH;
-            case SPORE_SLOW -> SPORE_WASH;
-            case SONIC_STUN -> SONIC_WASH;
-            case GALE_KNOCKBACK -> GALE_WASH;
+            case PURIFY_HEAT -> WASH_HEAT;
+            case SPORE_SLOW -> WASH_SPORE;
+            case SONIC_STUN -> WASH_SONIC;
+            case GALE_KNOCKBACK -> WASH_GALE;
         };
     }
 
     private static Color factionColor(EcologyFaction faction) {
         return switch (faction) {
-            case CHALK_PURIFY -> FACTION_CHALK;
-            case MOSS_SYMBIOSIS -> FACTION_MOSS;
-            case NEUTRAL -> FACTION_NEUTRAL;
+            case CHALK_PURIFY -> ACCENT_AMBER;
+            case MOSS_SYMBIOSIS -> ACCENT_TEAL;
+            case NEUTRAL -> GOLD_BRASS;
         };
     }
 
@@ -1760,21 +1363,6 @@ public final class TacticalHudRenderer {
             case REPLAY -> "回放";
             case LAN_COOP_RESERVED -> "联机预留";
         };
-    }
-
-    private static String compactChapterName(String chapter) {
-        if (chapter == null || chapter.isBlank()) {
-            return "";
-        }
-        int colon = chapter.indexOf('：');
-        if (colon < 0) {
-            colon = chapter.indexOf(':');
-        }
-        return colon >= 0 && colon < chapter.length() - 1 ? chapter.substring(colon + 1).trim() : chapter;
-    }
-
-    private static String formatScore(int score) {
-        return String.valueOf(Math.max(0, score));
     }
 
     private static String formatOneDecimal(double value, String prefix, String suffix) {

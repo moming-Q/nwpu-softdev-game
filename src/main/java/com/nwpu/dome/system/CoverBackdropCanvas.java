@@ -15,6 +15,8 @@ import javafx.scene.shape.ArcType;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Random;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -111,8 +113,39 @@ public final class CoverBackdropCanvas extends StackPane {
     private final double[] coolingTowerX = new double[4];
     private final double[] coolingTowerY = new double[4];
 
+    /** 背景暗角压制模式。 */
+    public enum ScrimMode {
+        /** 裸露 2K 封面原画，仅在左下角柔和压暗承托无框衬线标题。 */
+        COVER_EXPOSED,
+        /** 内容页压暗模式（战绩/管理/结案卷轴）。 */
+        CONTENT_DIM,
+        /** 选关全屏实景展示模式（底部与右侧轻压暗）。 */
+        LEVEL_SHOWCASE
+    }
+
+    private static final LinearGradient COVER_EXPOSED_SCRIM = new LinearGradient(
+            0, 1, 0.65, 0.15, true, CycleMethod.NO_CYCLE,
+            new Stop(0.0, Color.rgb(10, 14, 18, 0.84)),
+            new Stop(0.45, Color.rgb(10, 14, 18, 0.36)),
+            new Stop(1.0, Color.rgb(10, 14, 18, 0.0))
+    );
+    private static final LinearGradient LEVEL_RIGHT_SCRIM = new LinearGradient(
+            0.0, 0.0, 1.0, 0.0, true, CycleMethod.NO_CYCLE,
+            new Stop(0.0, Color.rgb(10, 14, 18, 0.14)),
+            new Stop(0.60, Color.rgb(10, 14, 18, 0.18)),
+            new Stop(1.0, Color.rgb(10, 14, 18, 0.72))
+    );
+    private static final LinearGradient LEVEL_BOTTOM_SCRIM = new LinearGradient(
+            0.0, 0.0, 0.0, 1.0, true, CycleMethod.NO_CYCLE,
+            new Stop(0.0, Color.rgb(10, 14, 18, 0.0)),
+            new Stop(0.70, Color.rgb(10, 14, 18, 0.12)),
+            new Stop(1.0, Color.rgb(10, 14, 18, 0.84))
+    );
+
     private final Canvas canvas = new Canvas();
-    private final Image coverImage;
+    private final Map<String, Image> resourceImageCache = new HashMap<>();
+    private Image coverImage;
+    private final ScrimMode scrimMode;
     private final boolean dimmedForContent;
     private final AshParticle[] particles = new AshParticle[PARTICLE_COUNT];
     private final Random random = new Random(20260715L);
@@ -123,11 +156,16 @@ public final class CoverBackdropCanvas extends StackPane {
     private double elapsedSeconds;
 
     public CoverBackdropCanvas() {
-        this(false);
+        this(ScrimMode.COVER_EXPOSED);
     }
 
     public CoverBackdropCanvas(boolean dimmedForContent) {
-        this.dimmedForContent = dimmedForContent;
+        this(dimmedForContent ? ScrimMode.CONTENT_DIM : ScrimMode.COVER_EXPOSED);
+    }
+
+    public CoverBackdropCanvas(ScrimMode scrimMode) {
+        this.scrimMode = scrimMode != null ? scrimMode : ScrimMode.COVER_EXPOSED;
+        this.dimmedForContent = this.scrimMode == ScrimMode.CONTENT_DIM;
         this.coverImage = loadCoverImage();
         initParticlePool();
 
@@ -176,6 +214,39 @@ public final class CoverBackdropCanvas extends StackPane {
 
     public boolean hasCoverImage() {
         return coverImage != null;
+    }
+
+    /** 实时切换全屏背景图（如选关页在 1-1 / 1-2 / 1-3 2K 实景图之间无缝切换）；缺图时保留默认封面。 */
+    public void setBackgroundResource(String classpathResource) {
+        if (classpathResource == null || classpathResource.isBlank()) {
+            return;
+        }
+        String normalized = classpathResource.startsWith("/") ? classpathResource : ("/" + classpathResource);
+        Image img;
+        if (resourceImageCache.containsKey(normalized)) {
+            img = resourceImageCache.get(normalized);
+        } else {
+            img = loadSingleClasspathImage(normalized);
+            resourceImageCache.put(normalized, img);
+        }
+        if (img != null) {
+            this.coverImage = img;
+            render();
+        }
+    }
+
+    private static Image loadSingleClasspathImage(String resourcePath) {
+        try (InputStream stream = CoverBackdropCanvas.class.getResourceAsStream(resourcePath)) {
+            if (stream != null) {
+                Image img = new Image(stream);
+                if (!img.isError() && img.getWidth() > 0) {
+                    return img;
+                }
+            }
+        } catch (Exception ex) {
+            LOGGER.log(Level.FINE, "加载指定背景图失败: " + resourcePath, ex);
+        }
+        return null;
     }
 
     public void startAnimation() {
@@ -238,8 +309,18 @@ public final class CoverBackdropCanvas extends StackPane {
 
         if (coverImage != null) {
             drawCoverImage(gc, coverImage, w, h);
-            gc.setFill(COVER_SCRIM);
-            gc.fillRect(0, 0, w, h);
+            if (scrimMode == ScrimMode.COVER_EXPOSED) {
+                gc.setFill(COVER_EXPOSED_SCRIM);
+                gc.fillRect(0, 0, w, h);
+            } else if (scrimMode == ScrimMode.LEVEL_SHOWCASE) {
+                gc.setFill(LEVEL_RIGHT_SCRIM);
+                gc.fillRect(0, 0, w, h);
+                gc.setFill(LEVEL_BOTTOM_SCRIM);
+                gc.fillRect(0, 0, w, h);
+            } else {
+                gc.setFill(COVER_SCRIM);
+                gc.fillRect(0, 0, w, h);
+            }
         } else {
             drawProceduralScene(gc, w, h);
         }
@@ -250,7 +331,9 @@ public final class CoverBackdropCanvas extends StackPane {
         }
 
         drawParticles(gc, w, h);
-        drawScanlinesAndTicks(gc, w, h);
+        if (scrimMode == ScrimMode.CONTENT_DIM) {
+            drawScanlinesAndTicks(gc, w, h);
+        }
     }
 
     private void drawCoverImage(GraphicsContext gc, Image img, double w, double h) {

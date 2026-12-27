@@ -170,6 +170,7 @@ public final class GameJuiceManager {
 
     private final Random visualRandom;
     private AssetManager assetManager;
+    private VfxFlipbookEngine vfxFlipbookEngine;
 
     // 1. 分层顿帧与 Trauma² 震屏状态
     private double hitstopRemaining = 0.0;
@@ -225,6 +226,9 @@ public final class GameJuiceManager {
     private final ObjectPool<ResonanceBeam> beamPool = new ObjectPool<>(
             ResonanceBeam::new, ResonanceBeam::reset, 6, 24
     );
+    private final ObjectPool<BeaconLaserBeam> turretLaserPool = new ObjectPool<>(
+            BeaconLaserBeam::new, BeaconLaserBeam::reset, 8, 32
+    );
 
     private final List<DamagePopup> activePopups = new ArrayList<>(32);
     private final List<BreakStamp> activeStamps = new ArrayList<>(8);
@@ -236,6 +240,7 @@ public final class GameJuiceManager {
     private final List<HitSpark> activeHitSparks = new ArrayList<>(48);
     private final List<HitCrossFlash> activeCrossFlashes = new ArrayList<>(16);
     private final List<ResonanceBeam> activeBeams = new ArrayList<>(8);
+    private final List<BeaconLaserBeam> activeTurretLasers = new ArrayList<>(8);
 
     /**
      * 构造打击感与特效管理器。
@@ -250,9 +255,15 @@ public final class GameJuiceManager {
         }
     }
 
-    /** 注入资源管理器以启用真实浪客剪影冲刺残影（缺图时自动回退矢量剪影）。 */
+    /** 注入资源管理器以启用真实浪客剪影冲刺残影、软光笔触纹理与黑底序列帧 Flipbook 引擎。 */
     public void setAssetManager(AssetManager assetManager) {
         this.assetManager = assetManager;
+        this.vfxFlipbookEngine = assetManager != null ? new VfxFlipbookEngine(assetManager) : null;
+    }
+
+    /** 返回内部对象池化的硬件 ADD 序列帧 Flipbook 引擎（未注入 AssetManager 时可能为 null）。 */
+    public VfxFlipbookEngine getVfxFlipbookEngine() {
+        return vfxFlipbookEngine;
     }
 
     // ==================== 1. 分层顿帧（Hitstop） ====================
@@ -356,16 +367,44 @@ public final class GameJuiceManager {
     }
 
     /**
-     * 生成倾斜 {@code -16°} 的「破！」爆发印章（对象池复用）。
+     * 生成倾斜 {@code -16°} 的「破！」爆发印章（同屏最多保留 2 个，自动偏移避免糊脸重叠）。
      */
     public void spawnBreakStamp(double x, double y, boolean cyanAccent) {
+        while (activeStamps.size() >= 2) {
+            swapRemove(activeStamps, 0, stampPool);
+        }
+        double sx = x;
+        double sy = y;
+        if (activeStamps.size() == 1) {
+            BreakStamp existing = activeStamps.getFirst();
+            if (Math.hypot(existing.x - sx, existing.y - sy) < 62.0) {
+                sx += 38.0;
+                sy -= 26.0;
+            }
+        }
         BreakStamp stamp = stampPool.acquire();
-        stamp.x = x;
-        stamp.y = y;
+        stamp.x = sx;
+        stamp.y = sy;
         stamp.cyanAccent = cyanAccent;
         stamp.age = 0.0;
         stamp.life = STAMP_LIFE;
         activeStamps.add(stamp);
+    }
+
+    /**
+     * 生成信标自动炮可见结晶能量射线（0.16s，BlendMode.ADD 软光束 + 发射口菱形闪光 + 命中火花）。
+     */
+    public void spawnTurretLaser(double x1, double y1, double x2, double y2, Element element) {
+        BeaconLaserBeam laser = turretLaserPool.acquire();
+        laser.x1 = x1;
+        laser.y1 = y1;
+        laser.x2 = x2;
+        laser.y2 = y2;
+        laser.color = (element != null) ? colorForElement(element) : COLOR_CYAN_ACCENT;
+        laser.age = 0.0;
+        laser.life = 0.16;
+        activeTurretLasers.add(laser);
+        spawnHitSparks(x2, y2, 0, laser.color, 3);
     }
 
     /**
@@ -383,16 +422,30 @@ public final class GameJuiceManager {
     }
 
     /**
-     * 生成四元素战术法术标志性几何特效（对象池复用，使用 {@link BlendMode#SRC_OVER} 分层发光绘制）。
+     * 生成四元素战术法术特效：优先走 {@link VfxFlipbookEngine} 硬件 ADD/SCREEN 序列帧，
+     * 缺图时自动回退至预烘焙软光笔触纹理（彻底告别几何六边形与扁平矩形竖条）。
      */
     public void spawnElementalSpellVfx(double x, double y, double radius, Element element) {
         if (element == null) {
             return;
         }
+        double clampedR = Math.max(48.0, Math.min(radius, 420.0));
+        if (vfxFlipbookEngine != null) {
+            String key = switch (element) {
+                case PURIFY_HEAT -> VfxFlipbookEngine.VFX_HEAT_PILLAR;
+                case SPORE_SLOW -> VfxFlipbookEngine.VFX_SPORE_BURST;
+                case SONIC_STUN -> VfxFlipbookEngine.VFX_SONIC_BLAST;
+                case GALE_KNOCKBACK -> VfxFlipbookEngine.VFX_GALE_SLASH;
+            };
+            BlendMode mode = (element == Element.SPORE_SLOW) ? BlendMode.SCREEN : BlendMode.ADD;
+            if (vfxFlipbookEngine.spawn(key, x, y, clampedR * 2.2, 20.0, 0.0, mode)) {
+                return;
+            }
+        }
         ElementalSpellVfx vfx = spellVfxPool.acquire();
         vfx.x = x;
         vfx.y = y;
-        vfx.radius = Math.max(48.0, Math.min(radius, 420.0));
+        vfx.radius = clampedR;
         vfx.element = element;
         vfx.age = 0.0;
         vfx.life = switch (element) {
@@ -732,12 +785,13 @@ public final class GameJuiceManager {
         }
 
         bus.subscribe(GameEvent.DamageRequest.class, e -> {
-            registerComboHit();
+            // 仅玩家主动伤害（近战、剑气、弹反球）计入 COMBO，排除 UpperAutoTurret 0.8s 被动射线
             if (e.fromMelee()) {
+                registerComboHit();
                 triggerHitstop(HITSTOP_LIGHT);
                 addTrauma(0.14);
             } else {
-                addTrauma(0.06);
+                addTrauma(0.04);
             }
             triggerEnemySquash(e.targetEnemyId());
         });
@@ -985,6 +1039,19 @@ public final class GameJuiceManager {
                 swapRemove(activeBeams, i, beamPool);
             }
         }
+
+        // 15. 更新信标自动炮可见结晶能量射线
+        for (int i = activeTurretLasers.size() - 1; i >= 0; i--) {
+            BeaconLaserBeam l = activeTurretLasers.get(i);
+            l.age += dt;
+            if (l.age >= l.life) {
+                swapRemove(activeTurretLasers, i, turretLaserPool);
+            }
+        }
+
+        if (vfxFlipbookEngine != null) {
+            vfxFlipbookEngine.update(dt);
+        }
     }
 
     /**
@@ -999,12 +1066,61 @@ public final class GameJuiceManager {
         renderAfterimages(g);
         renderShockwaves(g);
         renderResonanceBeams(g);
+        renderTurretLasers(g);
+        if (vfxFlipbookEngine != null) {
+            vfxFlipbookEngine.render(g);
+        }
         renderElementalSpellVfx(g);
         renderMeleeSlashes(g);
         renderHitCrossFlashes(g);
         renderHitSparks(g);
         renderDamagePopups(g);
         renderBreakStamps(g);
+        g.restore();
+    }
+
+    private void renderTurretLasers(GraphicsContext g) {
+        if (activeTurretLasers.isEmpty()) {
+            return;
+        }
+        Image softGlow = assetManager != null ? assetManager.getSoftGlowOrb() : null;
+        g.save();
+        g.setGlobalBlendMode(BlendMode.ADD);
+        for (int i = 0; i < activeTurretLasers.size(); i++) {
+            BeaconLaserBeam l = activeTurretLasers.get(i);
+            double t = clamp01(l.age / l.life);
+            double alpha = 1.0 - t * t;
+
+            // 外层宽青蓝软光主束 + 内层极细纯白电浆芯
+            g.setGlobalAlpha(alpha * 0.56);
+            g.setStroke(l.color);
+            g.setLineWidth(7.5 * (1.0 - t * 0.65));
+            g.strokeLine(l.x1, l.y1, l.x2, l.y2);
+
+            g.setGlobalAlpha(alpha * 0.96);
+            g.setStroke(COLOR_PURE_WHITE);
+            g.setLineWidth(2.2 * (1.0 - t * 0.45));
+            g.strokeLine(l.x1, l.y1, l.x2, l.y2);
+
+            // 发射口菱形结晶闪光 + 命中辉光闪斑
+            g.setGlobalAlpha(alpha * 0.92);
+            if (softGlow != null) {
+                double mSize = 36.0 * (1.0 - t * 0.45);
+                g.drawImage(softGlow, l.x1 - mSize * 0.5, l.y1 - mSize * 0.5, mSize, mSize);
+                double hSize = 46.0 * (0.65 + 0.55 * t);
+                g.drawImage(softGlow, l.x2 - hSize * 0.5, l.y2 - hSize * 0.5, hSize, hSize);
+            }
+            double d = 8.0 * (1.0 - t * 0.5);
+            g.setFill(COLOR_PURE_WHITE);
+            g.beginPath();
+            g.moveTo(l.x1, l.y1 - d);
+            g.lineTo(l.x1 + d, l.y1);
+            g.lineTo(l.x1, l.y1 + d);
+            g.lineTo(l.x1 - d, l.y1);
+            g.closePath();
+            g.fill();
+        }
+        g.setGlobalBlendMode(BlendMode.SRC_OVER);
         g.restore();
     }
 
@@ -1289,228 +1405,216 @@ public final class GameJuiceManager {
         g.restore();
     }
 
-    /** 高热灼烧：三层同心垂直烈焰光柱 + 放射状菱形火舌 + 上升火星。 */
+    /** 高热灼烧：软光垂直烈焰羽流 + 螺旋火云团 + ADD 爆燃核 + 上升火星（彻底告别扁平竖条矩形）。 */
     private void drawPurifyHeatVfx(GraphicsContext g, ElementalSpellVfx v, double t) {
         double env = (t < 0.14) ? (t / 0.14) : clamp01((1.0 - t) / 0.86);
-        double expand = easeOutCubic(Math.min(1.0, t * 2.8));
-        double wScale = (1.12 - 0.52 * t) * Math.min(1.0, t * 7.5);
-        double pillarH = Math.max(210.0, v.radius * 2.1) * (0.45 + 0.65 * expand);
-        double baseY = v.y + 16.0;
+        double expand = easeOutCubic(Math.min(1.0, t * 2.6));
+        Image glow = assetManager != null ? assetManager.getSoftGlowOrb() : null;
+        Image cloud = assetManager != null ? assetManager.getPainterlyCloudPuff() : null;
+        Image comet = assetManager != null ? assetManager.getCometStreakTex() : null;
 
-        // 三层同心垂直火柱（外琥珀 / 中橙金 / 内白热核心）
-        double outerW = v.radius * 0.90 * wScale;
-        g.setGlobalAlpha(env * 0.42);
-        g.setFill(COLOR_HEAT_OUTER);
-        g.fillRoundRect(v.x - outerW * 0.5, baseY - pillarH, outerW, pillarH, outerW * 0.45, outerW * 0.45);
-
-        double midW = v.radius * 0.52 * wScale;
-        g.setGlobalAlpha(env * 0.68);
-        g.setFill(COLOR_HEAT_MID);
-        g.fillRoundRect(v.x - midW * 0.5, baseY - pillarH * 0.92, midW, pillarH * 0.92, midW * 0.45, midW * 0.45);
-
-        double coreW = v.radius * 0.22 * wScale;
-        g.setGlobalAlpha(env * 0.92);
-        g.setFill(COLOR_HEAT_CORE);
-        g.fillRoundRect(v.x - coreW * 0.5, baseY - pillarH * 0.82, coreW, pillarH * 0.82, coreW * 0.45, coreW * 0.45);
-
-        // 地面爆燃光斑
-        double flareRx = v.radius * (0.50 + 0.50 * expand);
-        double flareRy = flareRx * 0.24;
-        g.setGlobalAlpha(env * 0.58);
-        g.setFill(COLOR_HEAT_MID);
-        g.fillOval(v.x - flareRx, v.y - flareRy, flareRx * 2.0, flareRy * 2.0);
-
-        // 8 片放射状菱形火舌
-        int tongues = 8;
-        for (int k = 0; k < tongues; k++) {
-            double ang = v.seed + (Math.PI * 2.0 * k) / tongues;
-            double cos = Math.cos(ang);
-            double sin = Math.sin(ang);
-            double px = -sin;
-            double py = cos;
-            double startR = v.radius * (0.14 + 0.42 * expand);
-            double len = v.radius * (0.42 * (1.0 - t * 0.55));
-            double halfW = Math.max(4.0, len * 0.22);
-
-            double midR = startR + len * 0.45;
-            double tipR = startR + len;
-            flameX[0] = v.x + cos * startR;
-            flameY[0] = v.y + sin * startR * 0.55;
-            flameX[1] = v.x + cos * midR + px * halfW;
-            flameY[1] = v.y + sin * midR * 0.55 + py * halfW * 0.55;
-            flameX[2] = v.x + cos * tipR;
-            flameY[2] = v.y + sin * tipR * 0.55;
-            flameX[3] = v.x + cos * midR - px * halfW;
-            flameY[3] = v.y + sin * midR * 0.55 - py * halfW * 0.55;
-
-            g.setGlobalAlpha(env * 0.80);
-            g.setFill((k % 2 == 0) ? COLOR_HEAT_MID : COLOR_HEAT_CORE);
-            g.fillPolygon(flameX, flameY, 4);
+        // 1. 底部高温烟雾托底
+        if (cloud != null) {
+            for (int i = 0; i < 4; i++) {
+                double lift = (t * 145.0) + i * 28.0;
+                double sway = Math.sin(v.seed + i * 1.9 + t * 5.0) * v.radius * 0.22;
+                double sz = v.radius * (0.92 + 0.34 * expand) * (1.0 - i * 0.12);
+                g.setGlobalAlpha(env * (0.38 - i * 0.05));
+                g.drawImage(cloud, v.x + sway - sz * 0.5, v.y + 18.0 - lift - sz * 0.5, sz, sz * 0.78);
+            }
         }
 
-        // 上升火星
-        g.setFill(COLOR_HEAT_CORE);
-        for (int s = 0; s < 10; s++) {
-            double frac = (s * 0.13 + t * 1.15) % 1.0;
-            double sway = Math.sin(v.seed + s * 2.1 + t * 9.0) * 14.0;
-            double ex = v.x + (Math.cos(v.seed + s * 1.7) * v.radius * 0.45) + sway;
-            double ey = v.y - frac * (v.radius * 1.55);
-            double er = Math.max(1.5, 4.2 * (1.0 - frac));
-            g.setGlobalAlpha(env * (1.0 - frac) * 0.90);
+        g.save();
+        g.setGlobalBlendMode(BlendMode.ADD);
+        // 2. 垂直旋转的彗星烈焰羽流（代替旧矩形火柱）
+        if (comet != null) {
+            double plumeH = Math.max(220.0, v.radius * 2.3) * (0.45 + 0.65 * expand);
+            for (int k = -1; k <= 1; k++) {
+                g.save();
+                g.translate(v.x + k * v.radius * 0.20, v.y + 18.0 - plumeH * 0.42);
+                g.rotate(-90.0 + k * 7.0);
+                double w = plumeH * (k == 0 ? 1.05 : 0.76);
+                double h = v.radius * (k == 0 ? 0.85 : 0.54) * (1.08 - t * 0.45);
+                g.setGlobalAlpha(env * (k == 0 ? 0.90 : 0.58));
+                g.drawImage(comet, -w * 0.5, -h * 0.5, w, h);
+                g.restore();
+            }
+        }
+        // 3. 地面爆燃柔光核
+        if (glow != null) {
+            double gRx = v.radius * (0.95 + 0.65 * expand);
+            double gRy = gRx * 0.38;
+            g.setGlobalAlpha(env * 0.88);
+            g.drawImage(glow, v.x - gRx, v.y - gRy, gRx * 2.0, gRy * 2.0);
+            double core = v.radius * (0.75 + 0.35 * expand);
+            g.setGlobalAlpha(env * 0.72);
+            g.drawImage(glow, v.x - core * 0.5, v.y - core * 0.75, core, core * 1.1);
+        }
+        // 4. 暖金放射火舌火星
+        for (int s = 0; s < 12; s++) {
+            double frac = (s * 0.11 + t * 1.2) % 1.0;
+            double sway = Math.sin(v.seed + s * 2.1 + t * 9.0) * 18.0;
+            double ex = v.x + Math.cos(v.seed + s * 1.7) * v.radius * 0.48 + sway;
+            double ey = v.y + 10.0 - frac * (v.radius * 1.65);
+            double er = Math.max(2.0, 5.2 * (1.0 - frac));
+            g.setGlobalAlpha(env * (1.0 - frac) * 0.92);
+            g.setFill((s % 2 == 0) ? COLOR_HEAT_MID : COLOR_HEAT_CORE);
             g.fillOval(ex - er, ey - er, er * 2.0, er * 2.0);
         }
+        g.setGlobalBlendMode(BlendMode.SRC_OVER);
+        g.restore();
     }
 
-    /** 孢子减速：脉动发光六角外环 + 交错蜂巢六角网格 + 上升荧光孢子泡。 */
+    /** 孢子减速：有机扩散毒雾云团（BlendMode.SCREEN）+ 飘升萤绿光斑（彻底干掉全部六边形）。 */
     private void drawSporeSlowVfx(GraphicsContext g, ElementalSpellVfx v, double t) {
         double env = (t < 0.16) ? (t / 0.16) : clamp01((1.0 - t) / 0.46);
-        double pulse = 0.94 + 0.08 * Math.sin(v.age * 16.0);
-        double yFlat = 0.58;
-        double outerR = v.radius * (0.42 + 0.58 * easeOutCubic(Math.min(1.0, t * 2.1))) * pulse;
+        double expand = easeOutCubic(Math.min(1.0, t * 2.0));
+        Image cloud = assetManager != null ? assetManager.getPainterlyCloudPuff() : null;
+        Image glow = assetManager != null ? assetManager.getSoftGlowOrb() : null;
 
-        // 脉动六角主域填充与双层描边
-        fillHexPolygon(g, v.x, v.y, outerR, yFlat, COLOR_SPORE_OUTER, env * 0.22);
-        strokeHexPolygon(g, v.x, v.y, outerR, yFlat, COLOR_SPORE_OUTER, 4.5, env * 0.85);
-        strokeHexPolygon(g, v.x, v.y, outerR * 0.92, yFlat, COLOR_SPORE_INNER, 1.8, env * 0.92);
+        // 暗墨绿地面腐蚀柔影
+        double rx = v.radius * (0.62 + 0.42 * expand);
+        double ry = rx * 0.34;
+        g.setGlobalAlpha(env * 0.34);
+        g.setFill(COLOR_SPORE_OUTER);
+        g.fillOval(v.x - rx, v.y - ry, rx * 2.0, ry * 2.0);
 
-        // 交错蜂巢六角网格（中心 1 格 + 外圈 6 格）
-        double cellR = outerR * 0.34;
-        double centerPulse = 0.72 + 0.28 * Math.sin(v.age * 14.0 + v.seed);
-        strokeHexPolygon(g, v.x, v.y, cellR, yFlat, COLOR_SPORE_INNER, 2.0, env * 0.78 * centerPulse);
-        for (int k = 0; k < 6; k++) {
-            double ang = (Math.PI / 3.0) * k + Math.PI / 6.0;
-            double cx = v.x + Math.cos(ang) * cellR * 1.72;
-            double cy = v.y + Math.sin(ang) * cellR * 1.72 * yFlat;
-            double cellWave = 0.58 + 0.42 * Math.sin(v.age * 12.0 - k * 0.75 + v.seed);
-            fillHexPolygon(g, cx, cy, cellR * 0.92, yFlat, COLOR_SPORE_OUTER, env * 0.14 * cellWave);
-            strokeHexPolygon(g, cx, cy, cellR * 0.92, yFlat, COLOR_SPORE_OUTER, 1.8, env * 0.72 * cellWave);
+        g.save();
+        g.setGlobalBlendMode(BlendMode.SCREEN);
+        if (cloud != null) {
+            for (int i = 0; i < 7; i++) {
+                double ang = v.seed + i * (Math.PI * 2.0 / 7.0) + t * 0.45;
+                double dist = (i == 0 ? 0.0 : v.radius * (0.28 + 0.36 * expand));
+                double cx = v.x + Math.cos(ang) * dist;
+                double cy = v.y + Math.sin(ang) * dist * 0.38 - t * (16.0 + (i % 3) * 10.0);
+                double sz = v.radius * (0.65 + (i % 3) * 0.18 + 0.25 * expand);
+                g.save();
+                g.translate(cx, cy);
+                g.rotate(Math.toDegrees(ang) + t * 24.0);
+                g.setGlobalAlpha(env * (i == 0 ? 0.56 : 0.42));
+                g.drawImage(cloud, -sz * 0.5, -sz * 0.42, sz, sz * 0.84);
+                g.restore();
+            }
         }
-
-        // 上升荧光孢子气泡
-        for (int b = 0; b < 9; b++) {
-            double frac = (b * 0.17 + t * 1.05) % 1.0;
+        g.setGlobalBlendMode(BlendMode.ADD);
+        for (int b = 0; b < 10; b++) {
+            double frac = (b * 0.15 + t * 1.05) % 1.0;
             double ang = v.seed + b * 2.39;
-            double dist = v.radius * (0.20 + 0.62 * ((b % 3) * 0.38));
-            double bx = v.x + Math.cos(ang) * dist + Math.sin(v.age * 7.0 + b) * 7.0;
-            double by = v.y + Math.sin(ang) * dist * yFlat - frac * 68.0;
-            double br = (3.4 + (b % 3) * 1.8) * (0.75 + 0.35 * Math.sin(frac * Math.PI));
+            double dist = v.radius * (0.18 + 0.68 * ((b % 3) * 0.38));
+            double bx = v.x + Math.cos(ang) * dist + Math.sin(v.age * 7.0 + b) * 9.0;
+            double by = v.y + Math.sin(ang) * dist * 0.40 - frac * 78.0;
             double ba = env * Math.sin(frac * Math.PI);
-
-            g.setGlobalAlpha(ba * 0.55);
-            g.setFill(COLOR_SPORE_BUBBLE);
-            g.fillOval(bx - br * 1.5, by - br * 1.5, br * 3.0, br * 3.0);
-            g.setGlobalAlpha(ba * 0.95);
-            g.setStroke(COLOR_SPORE_INNER);
-            g.setLineWidth(1.3);
-            g.strokeOval(bx - br, by - br, br * 2.0, br * 2.0);
+            if (glow != null) {
+                double gs = 18.0 + (b % 3) * 8.0;
+                g.setGlobalAlpha(ba * 0.72);
+                g.drawImage(glow, bx - gs * 0.5, by - gs * 0.5, gs, gs);
+            }
+            g.setGlobalAlpha(ba * 0.90);
+            g.setFill(COLOR_SPORE_INNER);
+            g.fillOval(bx - 2.6, by - 2.6, 5.2, 5.2);
         }
+        g.setGlobalBlendMode(BlendMode.SRC_OVER);
+        g.restore();
     }
 
-    /** 声波眩晕：三层交错扩散声呐环 + 爆域示波器锯齿波形线。 */
+    /** 声波眩晕：硬件 ADD 柔光共振波纹 + 空间扭曲核 + 极细高频波形震荡弧。 */
     private void drawSonicStunVfx(GraphicsContext g, ElementalSpellVfx v, double t) {
-        // 3 个错峰扩散的声呐波环
+        Image glow = assetManager != null ? assetManager.getSoftGlowOrb() : null;
+        g.save();
+        g.setGlobalBlendMode(BlendMode.ADD);
+        if (glow != null) {
+            double coreS = v.radius * (0.55 + 0.55 * (1.0 - t));
+            g.setGlobalAlpha((1.0 - t) * 0.75);
+            g.drawImage(glow, v.x - coreS * 0.5, v.y - coreS * 0.5, coreS, coreS);
+        }
         for (int ring = 0; ring < 3; ring++) {
-            double lag = ring * 0.17;
+            double lag = ring * 0.16;
             double rt = clamp01((t - lag) / (1.0 - lag));
             if (rt <= 0.0 || rt >= 1.0) {
                 continue;
             }
-            double ease = easeOutCubic(rt);
-            double r = v.radius * (0.14 + 0.92 * ease);
+            double r = v.radius * (0.16 + 0.90 * easeOutCubic(rt));
             double alpha = (1.0 - rt);
-
-            g.setGlobalAlpha(alpha * 0.68);
+            g.setGlobalAlpha(alpha * 0.78);
             g.setStroke(COLOR_SONIC_OUTER);
-            g.setLineWidth(Math.max(2.0, 9.0 * (1.0 - rt * 0.72)));
+            g.setLineWidth(Math.max(2.0, 8.5 * (1.0 - rt * 0.72)));
             g.strokeOval(v.x - r, v.y - r, r * 2.0, r * 2.0);
-
             g.setGlobalAlpha(alpha * 0.95);
             g.setStroke(COLOR_SONIC_WAVE);
-            g.setLineWidth(Math.max(1.2, 2.6 * (1.0 - rt * 0.6)));
-            g.strokeOval(v.x - r * 0.94, v.y - r * 0.94, r * 1.88, r * 1.88);
+            g.setLineWidth(Math.max(1.0, 2.2 * (1.0 - rt * 0.6)));
+            g.strokeOval(v.x - r * 0.95, v.y - r * 0.95, r * 1.90, r * 1.90);
         }
 
-        // 横跨爆破直径的动态锯齿示波器波形线
         double waveEnv = (1.0 - t) * Math.min(1.0, t * 9.0);
-        double halfW = v.radius * (0.65 + 0.35 * easeOutCubic(t));
-        double maxAmp = Math.max(14.0, v.radius * 0.24) * waveEnv;
-        int segments = 24;
-
+        double halfW = v.radius * (0.68 + 0.34 * easeOutCubic(t));
+        double maxAmp = Math.max(12.0, v.radius * 0.22) * waveEnv;
         g.beginPath();
-        for (int s = 0; s <= segments; s++) {
-            double u = (double) s / segments;
+        for (int s = 0; s <= 24; s++) {
+            double u = s / 24.0;
             double wx = v.x - halfW + u * halfW * 2.0;
-            double window = Math.sin(u * Math.PI);
-            double carrier = Math.sin(u * 26.0 - v.age * 36.0 + v.seed);
-            double jagged = (s % 2 == 0) ? 1.0 : -1.0;
-            double wy = v.y + (0.65 * carrier + 0.35 * jagged) * maxAmp * window;
+            double wy = v.y + Math.sin(u * 28.0 - v.age * 38.0 + v.seed) * maxAmp * Math.sin(u * Math.PI);
             if (s == 0) {
                 g.moveTo(wx, wy);
             } else {
                 g.lineTo(wx, wy);
             }
         }
-        g.setGlobalAlpha(waveEnv * 0.72);
-        g.setStroke(COLOR_SONIC_OUTER);
-        g.setLineWidth(5.5);
-        g.stroke();
-
-        g.setGlobalAlpha(waveEnv * 0.98);
+        g.setGlobalAlpha(waveEnv * 0.92);
         g.setStroke(COLOR_SONIC_WAVE);
-        g.setLineWidth(2.0);
+        g.setLineWidth(2.4);
         g.stroke();
+        g.setGlobalBlendMode(BlendMode.SRC_OVER);
+        g.restore();
     }
 
-    /** 气浪击退：双侧对称贝塞尔新月风墙 + 高速水平气流速度线。 */
+    /** 气浪击退：对称旋转羽化风刃贴图 + 多道 ADD 彗星气流轨迹。 */
     private void drawGaleKnockbackVfx(GraphicsContext g, ElementalSpellVfx v, double t) {
         double env = (t < 0.12) ? (t / 0.12) : clamp01((1.0 - t) / 0.88);
         double ease = easeOutCubic(t);
-        double halfSpan = v.radius * (0.18 + 0.86 * ease);
-        double arcH = Math.max(54.0, v.radius * 0.56);
-        double bow = arcH * (0.48 + 0.24 * (1.0 - t));
+        Image crescent = assetManager != null ? assetManager.getCrescentSlashTex() : null;
+        Image comet = assetManager != null ? assetManager.getCometStreakTex() : null;
 
-        // 左侧与右侧对称双生贝塞尔新月风墙
+        g.save();
+        g.setGlobalBlendMode(BlendMode.ADD);
         for (int dir = -1; dir <= 1; dir += 2) {
-            double tipX = v.x + dir * (halfSpan - bow * 0.55);
-            double ctrlX = v.x + dir * (halfSpan + bow * 0.65);
-
-            g.setGlobalAlpha(env * 0.68);
-            g.setStroke(COLOR_GALE_OUTER);
-            g.setLineWidth(Math.max(3.0, 14.0 * (1.0 - t * 0.65)));
-            g.beginPath();
-            g.moveTo(tipX, v.y - arcH);
-            g.quadraticCurveTo(ctrlX, v.y, tipX, v.y + arcH);
-            g.stroke();
-
-            g.setGlobalAlpha(env * 0.96);
-            g.setStroke(COLOR_PURE_WHITE);
-            g.setLineWidth(Math.max(1.5, 4.2 * (1.0 - t * 0.60)));
-            g.beginPath();
-            g.moveTo(tipX - dir * 5.0, v.y - arcH * 0.86);
-            g.quadraticCurveTo(ctrlX - dir * 4.0, v.y, tipX - dir * 5.0, v.y + arcH * 0.86);
-            g.stroke();
-
-            g.setGlobalAlpha(env * 0.62);
-            g.setStroke(COLOR_GALE_GOLD_ACCENT);
-            g.setLineWidth(2.2);
-            g.beginPath();
-            g.moveTo(tipX - dir * 13.0, v.y - arcH * 0.68);
-            g.quadraticCurveTo(ctrlX - dir * 12.0, v.y, tipX - dir * 13.0, v.y + arcH * 0.68);
-            g.stroke();
+            double cx = v.x + dir * v.radius * (0.20 + 0.72 * ease);
+            double sz = Math.max(90.0, v.radius * 1.15);
+            if (crescent != null) {
+                g.save();
+                g.translate(cx, v.y);
+                g.scale(dir, 1.0);
+                g.setGlobalAlpha(env * 0.86);
+                g.drawImage(crescent, -sz * 0.5, -sz * 0.5, sz, sz);
+                g.restore();
+            } else {
+                double arcH = Math.max(54.0, v.radius * 0.56);
+                g.setGlobalAlpha(env * 0.82);
+                g.setStroke(COLOR_GALE_OUTER);
+                g.setLineWidth(Math.max(3.0, 12.0 * (1.0 - t * 0.65)));
+                g.beginPath();
+                g.moveTo(cx - dir * 24.0, v.y - arcH);
+                g.quadraticCurveTo(cx + dir * 28.0, v.y, cx - dir * 24.0, v.y + arcH);
+                g.stroke();
+            }
         }
-
-        // 7 条利落水平气流速度线
-        for (int s = 0; s < 7; s++) {
-            double dir = (s % 2 == 0) ? 1.0 : -1.0;
-            double row = (s - 3) * (arcH * 0.25);
-            double lineLen = v.radius * (0.30 + 0.18 * (s % 3));
-            double startX = v.x + dir * (v.radius * (0.12 + 0.72 * ease) + (s % 2) * 14.0);
-            double endX = startX - dir * lineLen;
-            g.setGlobalAlpha(env * (0.58 + 0.12 * (s % 3)));
-            g.setStroke((s % 3 == 0) ? COLOR_GALE_GOLD_ACCENT : COLOR_GALE_OUTER);
-            g.setLineWidth((s % 3 == 0) ? 2.6 : 1.9);
-            g.strokeLine(startX, v.y + row, endX, v.y + row);
+        if (comet != null) {
+            for (int s = 0; s < 5; s++) {
+                double dir = (s % 2 == 0) ? 1.0 : -1.0;
+                double row = (s - 2) * (v.radius * 0.22);
+                double len = v.radius * (0.55 + (s % 2) * 0.25);
+                double sx = v.x + dir * v.radius * (0.14 + 0.68 * ease);
+                g.save();
+                g.translate(sx, v.y + row);
+                if (dir < 0.0) {
+                    g.scale(-1.0, 1.0);
+                }
+                g.setGlobalAlpha(env * 0.66);
+                g.drawImage(comet, -len * 0.75, -10.0, len, 20.0);
+                g.restore();
+            }
         }
+        g.setGlobalBlendMode(BlendMode.SRC_OVER);
+        g.restore();
     }
 
     private void buildHexVertices(double cx, double cy, double r, double yFlat) {
@@ -1901,6 +2005,11 @@ public final class GameJuiceManager {
         return activeBeams.size();
     }
 
+    /** 当前活跃信标自动炮结晶能量射线数量。 */
+    public int getActiveTurretLaserCount() {
+        return activeTurretLasers.size();
+    }
+
     /** 返回受击火星粒子对象池。 */
     public ObjectPool<HitSpark> getHitSparkPool() {
         return sparkPool;
@@ -1958,6 +2067,10 @@ public final class GameJuiceManager {
         releaseAll(activeHitSparks, sparkPool);
         releaseAll(activeCrossFlashes, crossFlashPool);
         releaseAll(activeBeams, beamPool);
+        releaseAll(activeTurretLasers, turretLaserPool);
+        if (vfxFlipbookEngine != null) {
+            vfxFlipbookEngine.clear();
+        }
     }
 
     private static <T> void releaseAll(List<T> list, ObjectPool<T> pool) {
@@ -2266,6 +2379,27 @@ public final class GameJuiceManager {
             color = COLOR_CYAN_ACCENT;
             age = 0.0;
             life = 0.35;
+        }
+    }
+
+    /** 池化信标自动炮可见结晶能量射线实体（0.16s）。 */
+    private static final class BeaconLaserBeam {
+        double x1;
+        double y1;
+        double x2;
+        double y2;
+        Color color = COLOR_CYAN_ACCENT;
+        double age;
+        double life = 0.16;
+
+        void reset() {
+            x1 = 0.0;
+            y1 = 0.0;
+            x2 = 0.0;
+            y2 = 0.0;
+            color = COLOR_CYAN_ACCENT;
+            age = 0.0;
+            life = 0.16;
         }
     }
 }

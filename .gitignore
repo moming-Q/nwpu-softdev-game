@@ -36,3 +36,6 @@ desktop.ini
 # 本地原始 2K 美术资产与临时处理工具（终版已精抠压缩放入 src/main/resources/assets/）
 assets_raw/
 
+# 外部试玩版与正式版分发压缩包（大文件不入 Git）
+release/
+

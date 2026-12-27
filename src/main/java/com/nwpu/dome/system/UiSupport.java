@@ -76,6 +76,13 @@ final class UiSupport {
         return label;
     }
 
+    static String formatIdentity(UserSession session) {
+        if (PlaytestMode.isEnabled()) {
+            return PlaytestMode.BADGE_TEXT;
+        }
+        return session == null ? "" : session.username() + " · " + session.roleName();
+    }
+
     static HBox topBar(String pageTitle, UserSession session, String backText, Runnable onBack) {
         Label brand = new Label("地穹之上");
         brand.getStyleClass().add("m4-brand");
@@ -87,7 +94,7 @@ final class UiSupport {
 
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
-        Label user = muted(session == null ? "" : session.username() + " · " + session.roleName());
+        Label user = muted(formatIdentity(session));
         HBox right = new HBox(8, user);
         right.setAlignment(Pos.CENTER_RIGHT);
         if (onBack != null) {

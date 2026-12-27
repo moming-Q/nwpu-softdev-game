@@ -170,6 +170,7 @@ public final class BattleCanvasView extends Pane {
     private final int ultimateDustCost;
 
     private final boolean recordingMode;
+    private boolean playtestMode = false;
     private BooleanSupplier lowerAutoAssistSupplier = () -> false;
     private AnimationTimer timer;
     private long lastNs = 0L;
@@ -595,9 +596,10 @@ public final class BattleCanvasView extends Pane {
                 return;
             }
             // 顶栏右上 [H] 指南徽标点击（微扩 4-6px 命中容差，切换后释放按住键并保持画布焦点）
+            double guideBtnX = tacticalHudRenderer.resolveGuideButtonX();
             if (e.getButton() == MouseButton.PRIMARY
                     && hitRect(lastMouseX, lastMouseY,
-                    TacticalHudRenderer.GUIDE_BTN_X - 4.0, TacticalHudRenderer.GUIDE_BTN_Y - 6.0,
+                    guideBtnX - 4.0, TacticalHudRenderer.GUIDE_BTN_Y - 6.0,
                     TacticalHudRenderer.GUIDE_BTN_W + 8.0, TacticalHudRenderer.GUIDE_BTN_H + 12.0)) {
                 if (localInput != null) {
                     localInput.releaseHeldKeys();
@@ -1303,7 +1305,28 @@ public final class BattleCanvasView extends Pane {
     }
 
     public void togglePerformanceHud() {
+        if (playtestMode) {
+            return;
+        }
         hud.toggle();
+    }
+
+    /** 设置外部试玩模式：隐藏 F3 性能监控按钮与面板，并同步至 HUD 与指南浮层（引擎层不反向依赖 system 包）。 */
+    public void setPlaytestMode(boolean playtestMode) {
+        this.playtestMode = playtestMode;
+        this.tacticalHudRenderer.setPlaytestMode(playtestMode);
+        this.guideOverlay.setPlaytestMode(playtestMode);
+        if (playtestMode && hud.isVisible()) {
+            hud.toggle();
+        }
+    }
+
+    public boolean isPlaytestMode() {
+        return playtestMode;
+    }
+
+    public TacticalHudRenderer getTacticalHudRenderer() {
+        return tacticalHudRenderer;
     }
 
     public FixedStepLoop getLoop() {
@@ -1740,26 +1763,28 @@ public final class BattleCanvasView extends Pane {
             renderPausedBadge(g);
         }
 
-        // Layer 6: F3 实时性能与压测监控面板（默认隐藏，位于顶栏下方 y=69）
-        PerformanceHud.HudMetrics metrics = new PerformanceHud.HudMetrics(
-                world.enemies().size(),
-                stressRunner.getEntityCount(),
-                world.tick(),
-                lastLogicMs,
-                lastRenderMs,
-                stressRunner.isSpatialHashEnabled(),
-                stressRunner.getLastTickCandidatesChecked(),
-                stressRunner.isObjectPoolEnabled(),
-                stressRunner.getPoolReuseRate(),
-                stressRunner.getPoolCreatedCount(),
-                session.getLoop().getTimeScale(),
-                session.isReplaying(),
-                recordingMode,
-                world.isBeaconInvincible(),
-                world.getBossPhase(),
-                assetManager.getLoadedAssetCount()
-        );
-        hud.render(g, metrics);
+        // Layer 6: F3 实时性能与压测监控面板（默认隐藏，位于顶栏下方 y=69；试玩模式下完全关闭）
+        if (!playtestMode) {
+            PerformanceHud.HudMetrics metrics = new PerformanceHud.HudMetrics(
+                    world.enemies().size(),
+                    stressRunner.getEntityCount(),
+                    world.tick(),
+                    lastLogicMs,
+                    lastRenderMs,
+                    stressRunner.isSpatialHashEnabled(),
+                    stressRunner.getLastTickCandidatesChecked(),
+                    stressRunner.isObjectPoolEnabled(),
+                    stressRunner.getPoolReuseRate(),
+                    stressRunner.getPoolCreatedCount(),
+                    session.getLoop().getTimeScale(),
+                    session.isReplaying(),
+                    recordingMode,
+                    world.isBeaconInvincible(),
+                    world.getBossPhase(),
+                    assetManager.getLoadedAssetCount()
+            );
+            hud.render(g, metrics);
+        }
 
         // Layer 7: P5 式大招特写 Cut-in（当全屏冲击帧激活时让位避免覆盖黑白极性帧）
         if (!impactFrameOverlay.isFullScreenOverlayActive()) {

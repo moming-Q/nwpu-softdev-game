@@ -74,7 +74,7 @@ public final class LevelSelectPane extends BorderPane {
         chapterStamp.getStyleClass().add("m4-page-title");
         Region topSpacer = new Region();
         HBox.setHgrow(topSpacer, Priority.ALWAYS);
-        Label identity = new Label(session == null ? "" : session.username() + " · " + session.roleName());
+        Label identity = new Label(UiSupport.formatIdentity(session));
         identity.getStyleClass().add("m4-muted");
         HBox topStrip = new HBox(18, backBtn, chapterStamp, topSpacer, identity);
         topStrip.setAlignment(Pos.CENTER_LEFT);

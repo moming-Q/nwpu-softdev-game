@@ -71,8 +71,9 @@ public final class TacticalHudRenderer {
     public static final double ASH_CARD_W = 300.0;
     public static final double ASH_CARD_H = 56.0;
 
-    /** 右上可点击 [H] 指南徽标命中区域。 */
+    /** 右上可点击 [H] 指南徽标命中区域（试玩模式下隐藏 F3 后自动右对齐至 1190..1252）。 */
     public static final double GUIDE_BTN_X = 1146.0;
+    public static final double GUIDE_BTN_PLAYTEST_X = 1190.0;
     public static final double GUIDE_BTN_Y = 38.0;
     public static final double GUIDE_BTN_W = 62.0;
     public static final double GUIDE_BTN_H = 20.0;
@@ -115,6 +116,10 @@ public final class TacticalHudRenderer {
     private static final Color SHEEN_GOLD_CORE = Color.rgb(255, 246, 214, 0.56);
     private static final Color DRAG_SHADOW_COLOR = Color.rgb(4, 7, 11, 0.52);
     private static final Color ENCHANT_HALO_GOLD = Color.rgb(248, 214, 130, 0.52);
+    private static final Color TAROT_RIBBON_FALLBACK_BG = Color.rgb(8, 11, 15, 0.90);
+    private static final Color TAROT_ART_RIBBON_BG = Color.rgb(6, 9, 13, 0.80);
+    private static final Color ROMAN_SEAL_L3_BG = Color.rgb(120, 82, 16, 0.96);
+    private static final Color ROMAN_SEAL_STD_BG = Color.rgb(14, 18, 22, 0.92);
 
     private static final Color WASH_HEAT = Color.rgb(232, 155, 76, 0.22);
     private static final Color WASH_SPORE = Color.rgb(82, 214, 184, 0.20);
@@ -200,6 +205,7 @@ public final class TacticalHudRenderer {
     private int ultimatePointsRequired;
     private int ultimateDustCost;
     private double hudAlphaScale = 1.0;
+    private boolean playtestMode = false;
 
     public TacticalHudRenderer(AssetManager assetManager,
                                int ashResonanceThreshold,
@@ -225,6 +231,23 @@ public final class TacticalHudRenderer {
 
     public double getHudAlphaScale() {
         return hudAlphaScale;
+    }
+
+    /** 切换外部试玩模式：隐藏右上角 [F3] 徽标并将 [H]指南 整齐靠右对齐。 */
+    public void setPlaytestMode(boolean playtestMode) {
+        this.playtestMode = playtestMode;
+    }
+
+    public boolean isPlaytestMode() {
+        return playtestMode;
+    }
+
+    public boolean isF3BadgeVisible() {
+        return !playtestMode;
+    }
+
+    public double resolveGuideButtonX() {
+        return playtestMode ? GUIDE_BTN_PLAYTEST_X : GUIDE_BTN_X;
     }
 
     // ==================== 1. 去 4 盒化顶部器物 HUD ====================
@@ -347,16 +370,21 @@ public final class TacticalHudRenderer {
         drawOutlinedText(g, world.getLevelName() + "  ·  第 " + world.currentWave() + "/" + world.totalWaves() + " 波",
                 1252.0, 26.0, BONE_TEXT, 2.8);
 
+        double guideBtnX = resolveGuideButtonX();
+        double scoreRightX = playtestMode ? 1178.0 : 1134.0;
+        double modeRightX = playtestMode ? 1116.0 : 1072.0;
         g.setFont(FONT_NUMERIC_LG);
-        drawOutlinedText(g, String.valueOf(Math.max(0, world.getScore())), 1134.0, 53.0, GOLD_BRIGHT, 3.0);
+        drawOutlinedText(g, String.valueOf(Math.max(0, world.getScore())), scoreRightX, 53.0, GOLD_BRIGHT, 3.0);
         g.setFont(FONT_MICRO);
-        drawOutlinedText(g, resolveModeLabel(world.mode(), isReplaying) + "  ·  SCORE", 1072.0, 50.0, BONE_TEXT, 2.4);
+        drawOutlinedText(g, resolveModeLabel(world.mode(), isReplaying) + "  ·  SCORE", modeRightX, 50.0, BONE_TEXT, 2.4);
 
-        drawCompactTag(g, GUIDE_BTN_X, GUIDE_BTN_Y, GUIDE_BTN_W, GUIDE_BTN_H,
+        drawCompactTag(g, guideBtnX, GUIDE_BTN_Y, GUIDE_BTN_W, GUIDE_BTN_H,
                 BADGE_BG, GOLD_BRIGHT, "[H]指南", GOLD_DIM);
-        drawCompactTag(g, 1216.0, GUIDE_BTN_Y, 36.0, GUIDE_BTN_H,
-                BADGE_BG, hudVisible ? ACCENT_TEAL : STONE_DIM, "F3",
-                hudVisible ? ACCENT_TEAL : GOLD_FAINT);
+        if (!playtestMode) {
+            drawCompactTag(g, 1216.0, GUIDE_BTN_Y, 36.0, GUIDE_BTN_H,
+                    BADGE_BG, hudVisible ? ACCENT_TEAL : STONE_DIM, "F3",
+                    hudVisible ? ACCENT_TEAL : GOLD_FAINT);
+        }
 
         g.restore();
     }
@@ -650,8 +678,10 @@ public final class TacticalHudRenderer {
 
         // 自动热插拔塔罗全幅立绘（assets/cards/card_*.png）
         Optional<Image> cardArt = assetManager != null ? assetManager.getCardArtImage(card.element()) : Optional.empty();
-        if (cardArt.isPresent()) {
-            g.drawImage(cardArt.get(), -halfW + 3.0, -halfH + 3.0, CARD_WIDTH - 6.0, CARD_HEIGHT - 28.0);
+        boolean hasCardArt = cardArt.isPresent();
+        if (hasCardArt) {
+            // 2:3 终版哥特塔罗原画满幅贴合（87×125，几乎零畸变，完整保留原画金丝边框与星盘角标）
+            g.drawImage(cardArt.get(), -halfW + 1.5, -halfH + 1.5, CARD_WIDTH - 3.0, CARD_HEIGHT - 3.0);
         } else {
             // 元素柔光洗底 + 居中雕花拱门 + 图标
             g.setFill(wash);
@@ -664,12 +694,20 @@ public final class TacticalHudRenderer {
             renderElementEmblem(g, card.element(), 0.0, -14.0, 21.0);
         }
 
-        // 底部暗色典籍卡名丝带
-        g.setFill(Color.rgb(8, 11, 15, 0.90));
-        g.fillRect(-halfW + 2.0, halfH - 30.0, CARD_WIDTH - 4.0, 28.0);
-        g.setStroke(GOLD_DIM);
-        g.setLineWidth(0.8);
-        g.strokeLine(-halfW + 6.0, halfH - 30.0, halfW - 6.0, halfH - 30.0);
+        // 底部暗色典籍卡名丝带（满幅原画时采用轻量 24px 半透暗墨底带，透出下方华丽纹饰）
+        if (hasCardArt) {
+            g.setFill(TAROT_ART_RIBBON_BG);
+            g.fillRect(-halfW + 1.5, halfH - 26.0, CARD_WIDTH - 3.0, 24.0);
+            g.setStroke(GOLD_DIM);
+            g.setLineWidth(0.8);
+            g.strokeLine(-halfW + 5.0, halfH - 26.0, halfW - 5.0, halfH - 26.0);
+        } else {
+            g.setFill(TAROT_RIBBON_FALLBACK_BG);
+            g.fillRect(-halfW + 2.0, halfH - 30.0, CARD_WIDTH - 4.0, 28.0);
+            g.setStroke(GOLD_DIM);
+            g.setLineWidth(0.8);
+            g.strokeLine(-halfW + 6.0, halfH - 30.0, halfW - 6.0, halfH - 30.0);
+        }
 
         // 30° 斜向鎏金高光扫过动画（严格裁剪在卡框内，纯 SRC_OVER 塔罗高级质感）
         if (sheenProgress >= 0.0 && sheenProgress < 0.995) {
@@ -688,27 +726,29 @@ public final class TacticalHudRenderer {
             g.restore();
         }
 
-        // 雕花金框（优先热插拔 assets/cards/card_frame_ornate.png）
+        // 雕花金框（优先热插拔 assets/cards/card_frame_ornate.png；已有满幅塔罗原画时跳过内框与铆钉避免双框打架）
         Optional<Image> frameOpt = assetManager != null
                 ? assetManager.getImage(AssetManager.CARD_FRAME_ORNATE)
                 : Optional.empty();
         if (frameOpt.isPresent()) {
             g.drawImage(frameOpt.get(), -halfW, -halfH, CARD_WIDTH, CARD_HEIGHT);
         } else {
-            Color rim = (enchantHighlight || card.awaitingBranchChoice() || mergeable || selected || hovered)
-                    ? GOLD_BRIGHT : GOLD_BRASS;
+            boolean highlighted = enchantHighlight || card.awaitingBranchChoice() || mergeable || selected || hovered;
+            Color rim = highlighted ? GOLD_BRIGHT : GOLD_BRASS;
             g.setStroke(rim);
-            g.setLineWidth((enchantHighlight || selected || hovered || mergeable) ? 2.2 : 1.3);
+            g.setLineWidth(highlighted ? 2.2 : (hasCardArt ? 1.2 : 1.3));
             g.strokeRoundRect(-halfW, -halfH, CARD_WIDTH, CARD_HEIGHT, 5.0, 5.0);
-            g.setStroke(GOLD_DIM);
-            g.setLineWidth(0.8);
-            g.strokeRect(-halfW + 4.0, -halfH + 4.0, CARD_WIDTH - 8.0, CARD_HEIGHT - 8.0);
-            drawCornerRivets(g, -halfW + 2.0, -halfH + 2.0, CARD_WIDTH - 4.0, CARD_HEIGHT - 4.0, rim);
+            if (!hasCardArt) {
+                g.setStroke(GOLD_DIM);
+                g.setLineWidth(0.8);
+                g.strokeRect(-halfW + 4.0, -halfH + 4.0, CARD_WIDTH - 8.0, CARD_HEIGHT - 8.0);
+                drawCornerRivets(g, -halfW + 2.0, -halfH + 2.0, CARD_WIDTH - 4.0, CARD_HEIGHT - 4.0, rim);
+            }
         }
 
         // 左上罗马数字阶徽（火漆/宝石感）
         String roman = ROMAN_TIERS[Math.max(0, Math.min(ROMAN_TIERS.length - 1, card.level() - 1))];
-        g.setFill(card.level() >= 3 ? Color.rgb(120, 82, 16, 0.96) : Color.rgb(14, 18, 22, 0.92));
+        g.setFill(card.level() >= 3 ? ROMAN_SEAL_L3_BG : ROMAN_SEAL_STD_BG);
         g.fillOval(-halfW + 5.0, -halfH + 5.0, 20.0, 20.0);
         g.setStroke(card.level() >= 3 ? GOLD_BRIGHT : elemCol);
         g.setLineWidth(1.2);
@@ -736,12 +776,12 @@ public final class TacticalHudRenderer {
         g.setFill(BONE_TEXT);
         if (lines.length == 1) {
             g.setFont(chooseLineFont(lines[0], 80.0));
-            g.fillText(lines[0], 0.0, halfH - 12.0);
+            g.fillText(lines[0], 0.0, hasCardArt ? (halfH - 10.5) : (halfH - 12.0));
         } else {
             g.setFont(FONT_CARD_NAME_95);
-            g.fillText(lines[0], 0.0, halfH - 18.0);
+            g.fillText(lines[0], 0.0, hasCardArt ? (halfH - 16.0) : (halfH - 18.0));
             g.setFill(GOLD_BRIGHT);
-            g.fillText(lines[1], 0.0, halfH - 7.0);
+            g.fillText(lines[1], 0.0, hasCardArt ? (halfH - 6.0) : (halfH - 7.0));
         }
 
         // 底部派系色细线

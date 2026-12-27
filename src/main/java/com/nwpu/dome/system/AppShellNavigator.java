@@ -1,10 +1,12 @@
 package com.nwpu.dome.system;
 
+import javafx.application.Platform;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
 import javafx.scene.layout.StackPane;
 import javafx.stage.Stage;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.HashMap;
@@ -51,8 +53,23 @@ public final class AppShellNavigator {
 
     public AppShellNavigator(Stage stage, BattleStarter battleStarter) throws Exception {
         this.stage = Objects.requireNonNull(stage, "stage");
-        this.database = DatabaseBootstrap.defaultUserDatabase();
-        this.database.initializeSchemaAndSeed();
+        DatabaseBootstrap db;
+        Path replayDir;
+        try {
+            db = DatabaseBootstrap.defaultUserDatabase();
+            db.initializeSchemaAndSeed();
+            replayDir = Path.of(System.getProperty("user.home"), ".above-the-dome", "replays");
+        } catch (IOException | SQLException ex) {
+            if (!PlaytestMode.isEnabled()) {
+                throw ex;
+            }
+            LOGGER.log(Level.FINE, "试玩模式默认存档目录不可写，已回退至本地临时目录", ex);
+            Path fallbackDir = Path.of(System.getProperty("java.io.tmpdir"), "above-the-dome-playtest");
+            db = new DatabaseBootstrap(fallbackDir.resolve("dome.db"));
+            db.initializeSchemaAndSeed();
+            replayDir = fallbackDir.resolve("replays");
+        }
+        this.database = db;
         this.authService = new AuthService(database);
         this.authService.ensureDefaultAccounts();
         this.configRepository = new SQLiteConfigRepository(database);
@@ -61,20 +78,26 @@ public final class AppShellNavigator {
         this.matchRecordDao = new MatchRecordDao(database);
         this.statsDao = new StatsDao(database);
         this.battleStarter = battleStarter == null ? new EngineBattleStarter(configRepository) : battleStarter;
-        this.replayDirectory = Path.of(System.getProperty("user.home"), ".above-the-dome", "replays");
+        this.replayDirectory = replayDir;
         this.scene = new Scene(root, 1280, 720);
         SystemStyles.apply(scene);
         TacticalCursorFactory.applyToScene(scene);
         stage.setMinWidth(1100);
         stage.setMinHeight(700);
-        stage.setTitle("地穹之上 · 登入");
+        stage.setTitle(PlaytestMode.isEnabled() ? "地穹之上 · 试玩测试版" : "地穹之上 · 登入");
     }
 
     /**
      * 显示登录页并将应用外壳装到 Stage。M1 的主应用可以只调用这一行完成接入。
+     * 外部试玩模式下自动静默载入内置玩家会话并直达纯游戏主菜单。
      */
     public void start() {
-        showLogin();
+        if (PlaytestMode.isEnabled()) {
+            ensurePlaytestSession();
+            showMainMenu();
+        } else {
+            showLogin();
+        }
         stage.setScene(scene);
         if (!stage.isShowing()) {
             stage.show();
@@ -107,13 +130,29 @@ public final class AppShellNavigator {
         }
     }
 
+    private void ensurePlaytestSession() {
+        if (session == null) {
+            session = authService.loginDemoAccount("pioneer07");
+        }
+    }
+
     private void showLogin() {
+        if (PlaytestMode.isEnabled()) {
+            ensurePlaytestSession();
+            showMainMenu();
+            return;
+        }
         stopBattleAndPlayMenuBgm();
         session = null;
         showPage(new LoginPane(authService, this::onAuthenticated, this::showRegister), "登入");
     }
 
     private void showRegister() {
+        if (PlaytestMode.isEnabled()) {
+            ensurePlaytestSession();
+            showMainMenu();
+            return;
+        }
         stopBattleAndPlayMenuBgm();
         session = null;
         showPage(new RegisterPane(authService, this::onAuthenticated, this::showLogin), "注册");
@@ -126,7 +165,10 @@ public final class AppShellNavigator {
 
     private void showMainMenu() {
         stopBattleAndPlayMenuBgm();
-        if (session == null) {
+        boolean playtest = PlaytestMode.isEnabled();
+        if (playtest) {
+            ensurePlaytestSession();
+        } else if (session == null) {
             showLogin();
             return;
         }
@@ -136,8 +178,8 @@ public final class AppShellNavigator {
                 this::showCodex,
                 this::showDashboard,
                 this::showAdmin,
-                this::logout);
-        showPage(pane, "总控台");
+                playtest ? this::exitApplication : this::logout);
+        showPage(pane, playtest ? "试玩测试版" : "总控台");
     }
 
     private void showCodex() {
@@ -178,6 +220,10 @@ public final class AppShellNavigator {
     }
 
     private void showDashboard() {
+        if (PlaytestMode.isEnabled()) {
+            showMainMenu();
+            return;
+        }
         if (session == null) {
             showLogin();
             return;
@@ -190,6 +236,10 @@ public final class AppShellNavigator {
     }
 
     private void showAdmin() {
+        if (PlaytestMode.isEnabled()) {
+            showMainMenu();
+            return;
+        }
         if (session == null) {
             showLogin();
             return;
@@ -234,7 +284,7 @@ public final class AppShellNavigator {
     private void savePendingOutcome() {
         if (pendingOutcome == null || session == null) {
             pendingSaved = false;
-            pendingError = "当前没有可保存的结算记录";
+            pendingError = PlaytestMode.isEnabled() ? null : "当前没有可保存的结算记录";
             return;
         }
         try {
@@ -244,7 +294,12 @@ public final class AppShellNavigator {
             pendingError = null;
         } catch (Exception ex) {
             pendingSaved = false;
-            pendingError = ex.getMessage();
+            if (PlaytestMode.isEnabled()) {
+                LOGGER.log(Level.FINE, "试玩模式保存本地最高分失败，已静默忽略", ex);
+                pendingError = null;
+            } else {
+                pendingError = ex.getMessage();
+            }
         }
     }
 
@@ -280,7 +335,16 @@ public final class AppShellNavigator {
         }
     }
 
+    private void exitApplication() {
+        dispose();
+        Platform.exit();
+    }
+
     private void logout() {
+        if (PlaytestMode.isEnabled()) {
+            exitApplication();
+            return;
+        }
         authService.logout();
         session = null;
         pendingOutcome = null;

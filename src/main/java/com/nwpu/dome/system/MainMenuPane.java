@@ -38,19 +38,28 @@ public final class MainMenuPane extends BorderPane {
         this.backdrop.setManaged(false);
         getChildren().add(0, backdrop);
 
+        boolean playtest = PlaytestMode.isEnabled();
+
         // 右上角轻盈透明身份铭牌（替代厚重 topBar，让 2K 封面 100% 呼吸）
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
-        Label identity = new Label(session.username() + "  ·  " + session.roleName());
+        Label identity = new Label(playtest
+                ? PlaytestMode.BADGE_TEXT
+                : (session.username() + "  ·  " + session.roleName()));
         identity.getStyleClass().add("m4-muted");
-        Button logout = new Button("退出登录");
-        logout.getStyleClass().add("m4-ghost-link");
-        logout.setOnAction(event -> {
-            if (onLogout != null) {
-                onLogout.run();
-            }
-        });
-        HBox cornerBar = new HBox(12, spacer, identity, logout);
+        HBox cornerBar;
+        if (playtest) {
+            cornerBar = new HBox(12, spacer, identity);
+        } else {
+            Button logout = new Button("退出登录");
+            logout.getStyleClass().add("m4-ghost-link");
+            logout.setOnAction(event -> {
+                if (onLogout != null) {
+                    onLogout.run();
+                }
+            });
+            cornerBar = new HBox(12, spacer, identity, logout);
+        }
         cornerBar.setAlignment(Pos.CENTER_RIGHT);
         cornerBar.setPadding(new Insets(22, 32, 0, 32));
         setTop(cornerBar);
@@ -69,7 +78,7 @@ public final class MainMenuPane extends BorderPane {
         Button start = new Button("▸  踏 入 落 灰 原");
         start.getStyleClass().add("m4-menu-link");
         start.setPrefWidth(260);
-        start.setDisable(!session.canPlay());
+        start.setDisable(session != null && !session.canPlay());
         start.setOnAction(event -> {
             if (onStart != null) {
                 onStart.run();
@@ -79,40 +88,55 @@ public final class MainMenuPane extends BorderPane {
         Button codex = new Button("落 灰 原 博 物 志");
         codex.getStyleClass().add("m4-menu-link");
         codex.setPrefWidth(260);
-        codex.setVisible(onCodex != null);
-        codex.setManaged(onCodex != null);
+        boolean showCodex = playtest || onCodex != null;
+        codex.setVisible(showCodex);
+        codex.setManaged(showCodex);
         codex.setOnAction(event -> {
             if (onCodex != null) {
                 onCodex.run();
             }
         });
 
-        Button stats = new Button("战 绩 编 年 史");
-        stats.getStyleClass().add("m4-menu-link");
-        stats.setPrefWidth(260);
-        stats.setDisable(!session.hasPermission(Permission.STATS_SELF) && !session.hasPermission(Permission.STATS_ALL));
-        stats.setOnAction(event -> {
-            if (onStats != null) {
-                onStats.run();
-            }
-        });
+        VBox menuStack;
+        if (playtest) {
+            Button exitGame = new Button("退 出 游 戏");
+            exitGame.getStyleClass().add("m4-menu-link");
+            exitGame.setPrefWidth(260);
+            exitGame.setOnAction(event -> {
+                if (onLogout != null) {
+                    onLogout.run();
+                }
+            });
+            menuStack = new VBox(6, start, codex, exitGame);
+        } else {
+            Button stats = new Button("战 绩 编 年 史");
+            stats.getStyleClass().add("m4-menu-link");
+            stats.setPrefWidth(260);
+            stats.setDisable(!session.hasPermission(Permission.STATS_SELF) && !session.hasPermission(Permission.STATS_ALL));
+            stats.setOnAction(event -> {
+                if (onStats != null) {
+                    onStats.run();
+                }
+            });
 
-        Button admin = new Button("档 案 调 校 台");
-        admin.getStyleClass().add("m4-menu-link");
-        admin.setPrefWidth(260);
-        admin.setVisible(session.hasPermission(Permission.CONFIG_MANAGE));
-        admin.setManaged(admin.isVisible());
-        admin.setOnAction(event -> {
-            if (onAdmin != null) {
-                onAdmin.run();
-            }
-        });
-
-        VBox menuStack = new VBox(6, start, codex, stats, admin);
+            Button admin = new Button("档 案 调 校 台");
+            admin.getStyleClass().add("m4-menu-link");
+            admin.setPrefWidth(260);
+            admin.setVisible(session.hasPermission(Permission.CONFIG_MANAGE));
+            admin.setManaged(admin.isVisible());
+            admin.setOnAction(event -> {
+                if (onAdmin != null) {
+                    onAdmin.run();
+                }
+            });
+            menuStack = new VBox(6, start, codex, stats, admin);
+        }
         menuStack.setAlignment(Pos.CENTER_LEFT);
         menuStack.setPadding(new Insets(8, 0, 4, 0));
 
-        Label footnote = UiSupport.muted("信标链路在线 · 按角色权限自动裁切可见模块");
+        Label footnote = UiSupport.muted(playtest
+                ? "外部试玩测试版 v0.6.5 · 战斗内按 [H] 随时呼出键位与机制指南"
+                : "信标链路在线 · 按角色权限自动裁切可见模块");
 
         VBox bottomLeft = new VBox(10, kicker, title, goldRule, menuStack, footnote);
         bottomLeft.setAlignment(Pos.BOTTOM_LEFT);

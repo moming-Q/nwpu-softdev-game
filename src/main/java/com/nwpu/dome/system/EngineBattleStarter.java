@@ -220,6 +220,7 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
             storyOverlay.showLevelIntroBanner(levelId);
         }
 
+        final boolean playtest = PlaytestMode.isEnabled();
         StressBenchmarkRunner stressRunner = new StressBenchmarkRunner();
         BattleCanvasView view = new BattleCanvasView(
                 session,
@@ -232,6 +233,7 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
                 audioEngine
         );
         this.activeBattleView = view;
+        view.setPlaytestMode(playtest);
         view.syncUltimateRequirements(strategySystem.ultimatePointsRequired(), strategySystem.ultimateDustCost());
         if (lowerAutoAi != null) {
             final LowerAutoAssistCommandSource lowerAiRef = lowerAutoAi;
@@ -291,9 +293,11 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
         bindBattleKeys(scene, stage, request, seed, session, localInput, lowerAutoAi, upperAiActive,
                 stressRunner, strategySystem, statsCollector, storyOverlay, view, resolved, onCancelled, onFinished);
 
-        stage.setTitle(isReplaying
+        stage.setTitle(playtest
+                ? "地穹之上 · " + world.getLevelName() + "（试玩版）"
+                : (isReplaying
                 ? "地穹之上 · 确定性回放 REPLAY"
-                : "地穹之上 · " + world.getLevelName() + " (" + gameplayMode.name() + ")");
+                : "地穹之上 · " + world.getLevelName() + " (" + gameplayMode.name() + ")"));
         stage.setScene(scene);
         view.start();
         view.requestCanvasFocus();
@@ -398,6 +402,9 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
                     return;
                 }
                 case F2 -> {
+                    if (view.isPlaytestMode()) {
+                        return;
+                    }
                     if (!session.isReplaying() && activeRecorder != null && activeRecorder.isRecording()) {
                         ReplayLog log = activeRecorder.finish(
                                 session.getWorld().tick(),
@@ -413,15 +420,24 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
                     return;
                 }
                 case F3 -> {
+                    if (view.isPlaytestMode()) {
+                        return;
+                    }
                     view.togglePerformanceHud();
                     return;
                 }
                 case F4 -> {
+                    if (view.isPlaytestMode()) {
+                        return;
+                    }
                     int tier = stressRunner.cycleEntityTier();
                     session.getWorld().showToast("F4 压测实体档位: " + tier, 2.0);
                     return;
                 }
                 case F5 -> {
+                    if (view.isPlaytestMode()) {
+                        return;
+                    }
                     session.triggerMaxBlueDust();
                     int missing = 999 - strategySystem.blueDust();
                     if (missing > 0) {
@@ -431,36 +447,57 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
                     return;
                 }
                 case F6 -> {
+                    if (view.isPlaytestMode()) {
+                        return;
+                    }
                     session.triggerJumpToBoss();
                     return;
                 }
                 case F7 -> {
+                    if (view.isPlaytestMode()) {
+                        return;
+                    }
                     session.toggleBeaconInvincible();
                     return;
                 }
                 case F8 -> {
+                    if (view.isPlaytestMode()) {
+                        return;
+                    }
                     boolean slow = !session.isDragSlowMotion();
                     session.setDragSlowMotion(slow);
                     session.getWorld().showToast(slow ? "F8 战术慢放: 0.2x" : "F8 恢复原速: 1.0x", 1.8);
                     return;
                 }
                 case F9 -> {
+                    if (view.isPlaytestMode()) {
+                        return;
+                    }
                     stressRunner.toggleSpatialHash();
                     session.getWorld().showToast(
                             "F9 SpatialHashGrid: " + (stressRunner.isSpatialHashEnabled() ? "ON" : "OFF"), 1.8);
                     return;
                 }
                 case F10 -> {
+                    if (view.isPlaytestMode()) {
+                        return;
+                    }
                     stressRunner.toggleObjectPool();
                     session.getWorld().showToast(
                             "F10 ObjectPool: " + (stressRunner.isObjectPoolEnabled() ? "ON" : "OFF"), 1.8);
                     return;
                 }
                 case F11 -> {
+                    if (view.isPlaytestMode()) {
+                        return;
+                    }
                     triggerAsyncBenchmarkCsvExport(session.getWorld());
                     return;
                 }
                 case F12 -> {
+                    if (view.isPlaytestMode()) {
+                        return;
+                    }
                     if (!session.isReplaying()) {
                         MatchResult demoResult = statsCollector.buildMatchResult(
                                 session.getWorld(), configRepository, seed, true);

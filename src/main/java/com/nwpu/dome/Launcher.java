@@ -11,6 +11,23 @@ public final class Launcher {
     }
 
     public static void main(String[] args) {
+        applyLaunchArgs(args);
         DomeApplication.launch(DomeApplication.class, args);
+    }
+
+    /**
+     * 解析独立启动参数：若包含 {@code --playtest} 则自动激活纯游玩试玩模式。
+     */
+    public static boolean applyLaunchArgs(String[] args) {
+        if (args == null) {
+            return false;
+        }
+        for (String arg : args) {
+            if ("--playtest".equalsIgnoreCase(arg)) {
+                System.setProperty("dome.playtest", "true");
+                return true;
+            }
+        }
+        return false;
     }
 }

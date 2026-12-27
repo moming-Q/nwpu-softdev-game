@@ -7,6 +7,8 @@ import javafx.scene.text.Font;
 import javafx.scene.text.FontWeight;
 import javafx.scene.text.TextAlignment;
 
+import java.util.List;
+
 /**
  * 随时可呼出的《地穹之上》战术百科与操作指南浮层（按 {@code [H]} 或点击顶栏【指南】开关）。
  *
@@ -59,8 +61,47 @@ public final class TacticalGuideOverlay {
     private static final Font FONT_SMALL = Font.font("Microsoft YaHei UI", 12);
     private static final Font FONT_BADGE = Font.font("Consolas", FontWeight.BOLD, 12);
 
+    private static final String[] GLOBAL_CONTROLS_DEFAULT = {
+            "[Tab]       0.0x 战术冻结暂停",
+            "            零漂移展开手牌/合成",
+            "[G]         35蓝尘紧急拉起阿锈",
+            "[V]         开关阿锈自动弹反 AI",
+            "[P]         常规暂停 / 继续",
+            "[H]         开关本 3 页百科指南",
+            "[F2]        确定性战局回放",
+            "[F3]        性能与对象池面板",
+            "[F4]        压测实体档位切换",
+            "[F5]        演示补满蓝尘",
+            "[F6]        跳波召唤《潮喉》Boss",
+            "[F7]/[F12]  信标无敌/一键胜利"
+    };
+    private static final String[] GLOBAL_CONTROLS_PLAYTEST = {
+            "[Tab]       0.0x 战术冻结暂停",
+            "            零漂移展开手牌/合成",
+            "[G]         35蓝尘紧急拉起阿锈",
+            "[V]         开关阿锈自动弹反 AI",
+            "[P]         常规暂停 / 继续",
+            "[H]         开关本 3 页百科指南",
+            "[F1]        开关闪黑冲击帧演出",
+            "            （光敏玩家可随时关闭）",
+            "[Esc]       解除冻结 / 返回营地"
+    };
+
     private boolean visible;
     private int activeTab;
+    private boolean playtestMode;
+
+    public void setPlaytestMode(boolean playtestMode) {
+        this.playtestMode = playtestMode;
+    }
+
+    public boolean isPlaytestMode() {
+        return playtestMode;
+    }
+
+    public List<String> getGlobalControlLines() {
+        return List.of(playtestMode ? GLOBAL_CONTROLS_PLAYTEST : GLOBAL_CONTROLS_DEFAULT);
+    }
 
     public void show() {
         this.visible = true;
@@ -228,20 +269,8 @@ public final class TacticalGuideOverlay {
                 "[R] 共鸣大招（全屏清弹！）",
                 "[T] 声波打断（震碎圆弹/12s）"
         });
-        drawInfoBox(g, 816.0, 184.0, 316.0, 398.0, ACCENT_GOLD, "全局与辅助功能", new String[]{
-                "[Tab]       0.0x 战术冻结暂停",
-                "            零漂移展开手牌/合成",
-                "[G]         35蓝尘紧急拉起阿锈",
-                "[V]         开关阿锈自动弹反 AI",
-                "[P]         常规暂停 / 继续",
-                "[H]         开关本 3 页百科指南",
-                "[F2]        确定性战局回放",
-                "[F3]        性能与对象池面板",
-                "[F4]        压测实体档位切换",
-                "[F5]        演示补满蓝尘",
-                "[F6]        跳波召唤《潮喉》Boss",
-                "[F7]/[F12]  信标无敌/一键胜利"
-        });
+        drawInfoBox(g, 816.0, 184.0, 316.0, 398.0, ACCENT_GOLD, "全局与辅助功能",
+                playtestMode ? GLOBAL_CONTROLS_PLAYTEST : GLOBAL_CONTROLS_DEFAULT);
     }
 
     private void renderCardsTab(GraphicsContext g) {

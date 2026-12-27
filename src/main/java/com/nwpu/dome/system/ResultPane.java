@@ -65,15 +65,18 @@ public final class ResultPane extends BorderPane {
         HBox ledger = new HBox(34, leftLedger, rightLedger);
         ledger.setMaxWidth(Double.MAX_VALUE);
 
-        Label saveState = new Label(saved
+        boolean playtest = PlaytestMode.isEnabled();
+        Label saveState = new Label(playtest
+                ? "本局最高分已保存在本地 · 欢迎把游玩手感与建议发给作者！"
+                : (saved
                 ? "战绩明细与确定性回放已单事务归档至 SQLite。"
-                : "战绩保存失败，本局尚未计入数据库，可点击下方按钮重试。");
-        saveState.getStyleClass().add(saved ? "m4-muted" : "m4-error");
+                : "战绩保存失败，本局尚未计入数据库，可点击下方按钮重试。"));
+        saveState.getStyleClass().add((playtest || saved) ? "m4-muted" : "m4-error");
         saveState.setWrapText(true);
 
         VBox saveBox = new VBox(4, saveState);
         saveBox.setAlignment(Pos.CENTER);
-        if (saveError != null && !saveError.isBlank()) {
+        if (!playtest && saveError != null && !saveError.isBlank()) {
             Label error = UiSupport.errorLabel();
             error.setText(saveError);
             saveBox.getChildren().add(error);
@@ -89,8 +92,8 @@ public final class ResultPane extends BorderPane {
         });
         Button retry = UiSupport.secondaryButton("重试保存本局");
         retry.setPrefHeight(42);
-        retry.setVisible(!saved);
-        retry.setManaged(!saved);
+        retry.setVisible(!playtest && !saved);
+        retry.setManaged(!playtest && !saved);
         retry.setOnAction(event -> {
             if (onRetry != null) {
                 onRetry.run();
@@ -104,7 +107,7 @@ public final class ResultPane extends BorderPane {
                 onMenu.run();
             }
         });
-        HBox actions = new HBox(14, again, retry, menu);
+        HBox actions = playtest ? new HBox(14, again, menu) : new HBox(14, again, retry, menu);
         actions.setAlignment(Pos.CENTER);
 
         VBox scroll = new VBox(18, kicker, sealBadge, endingText, goldRuleTop, ledger, saveBox, actions);

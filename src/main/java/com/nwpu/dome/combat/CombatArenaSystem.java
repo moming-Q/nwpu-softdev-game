@@ -106,6 +106,12 @@ public final class CombatArenaSystem implements GameSystem {
     public record NeutralizeCue(double x, double y, boolean reflected) {
     }
 
+    /** Boss《潮喉》砸地起浪/熔炉喷射起手视觉提示（由 M1 {@code GameJuiceManager} 消费）。 */
+    public record BossAttackCue(double x, double y, boolean groundSlam) {
+    }
+
+    private static final double BOSS_ATTACK_ANIM_DURATION = 0.55;
+
     private record MovementIntent(EnemyEntity enemy, SwarmMovementBehavior.Movement movement) {
     }
 
@@ -139,6 +145,7 @@ public final class CombatArenaSystem implements GameSystem {
     private final List<DustExplosionEffect> dustExplosions = new ArrayList<>();
     private final List<DustExplosionEffect> rushExplosionEffects = new ArrayList<>();
     private final List<NeutralizeCue> pendingNeutralizeCues = new ArrayList<>();
+    private final List<BossAttackCue> pendingBossAttackCues = new ArrayList<>();
     private final List<String> pendingBannerCues = new ArrayList<>();
 
     private boolean enhancedCombatMode;
@@ -149,6 +156,7 @@ public final class CombatArenaSystem implements GameSystem {
     private double bossFanCooldown = 3.2;
     private double bossGroundWaveCooldown = 5.4;
     private double bossMeteorCooldown = 4.6;
+    private double bossAttackAnimRemaining;
     private IntConsumer blueDustGrantHandler = ignored -> { };
     private IntConsumer ultimatePointGrantHandler = ignored -> { };
     private final ProjectileManager.HitCallbacks activeHitCallbacks;
@@ -571,6 +579,7 @@ public final class CombatArenaSystem implements GameSystem {
         }
 
         elapsedSeconds += dt;
+        bossAttackAnimRemaining = Math.max(0.0, bossAttackAnimRemaining - dt);
         this.lastWorld = world;
         this.lastBeaconInvincible = world instanceof com.nwpu.dome.engine.BattleWorld bw && bw.isBeaconInvincible();
         if (world != null) {
@@ -698,23 +707,31 @@ public final class CombatArenaSystem implements GameSystem {
             }
         }
 
-        // Boss 潮喉三阶段立体弹幕（三连巨石抛物线 + 锯齿贴地波 + P2 陨石红圈）
+        // Boss 潮喉三阶段立体弹幕（三连巨石抛物线 + 锯齿贴地波 + P2 陨石红圈），与挥剑/砸地动作及发射锚点强联动
         if (bossController.isBossAlive()) {
             EnemyEntity boss = enemyCombatSystem.getEnemy(bossController.getBossId());
             if (boss != null && !boss.isStunned()) {
                 int phase = bossController.getBossPhase();
                 bossFanCooldown -= dt;
                 if (bossFanCooldown <= 0.0) {
-                    projectileManager.spawnBossBoulderVolley(boss.getX() - 28.0, boss.getY() - 10.0,
+                    double furnaceX = boss.getX() - 45.0;
+                    double furnaceY = 365.0;
+                    projectileManager.spawnBossBoulderVolley(furnaceX, furnaceY,
                             targetX, WaveSpawner.GROUND_MITE_Y + 4.0, phase >= 3 ? 14 : 11, earlyWarnBonus);
+                    bossAttackAnimRemaining = BOSS_ATTACK_ANIM_DURATION;
+                    pendingBossAttackCues.add(new BossAttackCue(furnaceX, furnaceY, false));
                     bossFanCooldown = phase >= 3 ? 2.9 : (phase == 2 ? 3.6 : 4.2);
                 }
                 bossGroundWaveCooldown -= dt;
                 if (bossGroundWaveCooldown <= 0.0) {
-                    projectileManager.spawnBossGroundWave(boss.getX() - 26.0, 290.0 + phase * 35.0, 15);
+                    double slamX = Math.max(DEFENSE_LINE_X + 10.0, boss.getX() - 130.0);
+                    projectileManager.spawnBossGroundWave(slamX, 290.0 + phase * 35.0, 15);
                     if (phase >= 3) {
-                        projectileManager.spawnBossGroundWave(boss.getX() - 78.0, 355.0, 14);
+                        projectileManager.spawnBossGroundWave(
+                                Math.max(DEFENSE_LINE_X + 10.0, boss.getX() - 175.0), 355.0, 14);
                     }
+                    bossAttackAnimRemaining = BOSS_ATTACK_ANIM_DURATION;
+                    pendingBossAttackCues.add(new BossAttackCue(slamX, 520.0, true));
                     bossGroundWaveCooldown = phase >= 3 ? 4.8 : 5.2;
                 }
                 if (phase >= 2) {
@@ -722,6 +739,8 @@ public final class CombatArenaSystem implements GameSystem {
                     if (bossMeteorCooldown <= 0.0) {
                         projectileManager.spawnMeteorStrike(targetX, WaveSpawner.GROUND_MITE_Y + 6.0,
                                 66.0, 20, 1.0 + earlyWarnBonus);
+                        bossAttackAnimRemaining = BOSS_ATTACK_ANIM_DURATION;
+                        pendingBossAttackCues.add(new BossAttackCue(boss.getX() - 45.0, 365.0, false));
                         bossMeteorCooldown = phase >= 3 ? 3.8 : 4.6;
                     }
                 }
@@ -1086,7 +1105,7 @@ public final class CombatArenaSystem implements GameSystem {
                     : 0.42;
             double pulse = 0.72 + 0.28 * Math.sin(elapsedSeconds * 14.0);
             g.save();
-            g.setGlobalBlendMode(javafx.scene.effect.BlendMode.ADD);
+            g.setGlobalBlendMode(javafx.scene.effect.BlendMode.SRC_OVER);
             g.setGlobalAlpha(warnStrength * 0.55 * pulse);
             g.setStroke(COLOR_WINDUP_RED);
             g.setLineWidth(6.0);
@@ -1283,6 +1302,17 @@ public final class CombatArenaSystem implements GameSystem {
         return bossController.isCharging();
     }
 
+    public boolean isBossAttackAnimating() {
+        return bossAttackAnimRemaining > 0.0;
+    }
+
+    public double getBossAttackAnimProgress() {
+        if (bossAttackAnimRemaining <= 0.0) {
+            return 0.0;
+        }
+        return Math.max(0.0, Math.min(1.0, 1.0 - bossAttackAnimRemaining / BOSS_ATTACK_ANIM_DURATION));
+    }
+
     public List<LowerPlayerController.SlashCue> drainSlashCues() {
         return lowerPlayerController.drainSlashCues();
     }
@@ -1307,6 +1337,15 @@ public final class CombatArenaSystem implements GameSystem {
                 }
             }
             pendingNeutralizeCues.clear();
+        }
+        if (!pendingBossAttackCues.isEmpty()) {
+            if (juiceManager != null) {
+                for (int i = 0; i < pendingBossAttackCues.size(); i++) {
+                    BossAttackCue cue = pendingBossAttackCues.get(i);
+                    juiceManager.spawnBossAttackCue(cue.x(), cue.y(), cue.groundSlam());
+                }
+            }
+            pendingBossAttackCues.clear();
         }
     }
 

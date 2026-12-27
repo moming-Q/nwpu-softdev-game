@@ -195,6 +195,8 @@ public final class BattleCanvasView extends Pane {
     private double lowerLandingSquashRemaining = 0.0;
     private double lowerAttackPopRemaining = 0.0;
     private double lowerVisualVy = 0.0;
+    private double smoothedAirTiltDeg = 0.0;
+    private double lastRenderDt = 1.0 / 60.0;
     private String activeBannerTitle = "";
     private double activeBannerElapsed = 0.0;
     private static final double BANNER_DURATION_SECONDS = 0.9;
@@ -1002,6 +1004,7 @@ public final class BattleCanvasView extends Pane {
                 double rawDt = (nowNs - lastNs) / 1_000_000_000.0;
                 lastNs = nowNs;
                 double clampedDt = Math.min(rawDt, 0.25);
+                lastRenderDt = Math.max(0.0, Math.min(clampedDt, 0.05));
 
                 boolean overlayBlocking = (storyOverlay != null && storyOverlay.isVisible())
                         || guideOverlay.isVisible();
@@ -1193,6 +1196,16 @@ public final class BattleCanvasView extends Pane {
         return stressRunner;
     }
 
+    /**
+     * 连续平滑的滞空目标倾角映射（{@code clamp(vy * 0.012, -5°, +5°)}），彻底消除旧版 {@code vy = -10} 处 9° 跳变抽搐。
+     */
+    public static double computeTargetAirTiltDeg(double verticalVelocity) {
+        if (!Double.isFinite(verticalVelocity)) {
+            return 0.0;
+        }
+        return Math.max(-5.0, Math.min(5.0, verticalVelocity * 0.012));
+    }
+
     public double getLastMouseX() {
         return lastMouseX;
     }
@@ -1231,18 +1244,22 @@ public final class BattleCanvasView extends Pane {
         spriteRenderer.renderBeaconTower(g, anchor.beaconX(), anchor.beaconY(),
                 world.beaconHp(), world.beaconMaxHp(), world.isBeaconInvincible(), beaconShieldReady, elapsedSeconds);
         spriteRenderer.renderUpperCaptain(g, anchor.captainX(), anchor.captainY(), elapsedSeconds);
+        PlayerView lv = world.lower();
+        boolean lowerAirborne = lv != null && lv.active() && !lv.downed() && lv.y() < 502.0;
+        // 空中非攻击态锁定 IDLE（不播地面奔跑蹬腿帧），避免 1-1 上升气流滞空时 RUN↔IDLE 抽搐
         SpriteRenderer.VanguardAnimState vanguardAnim = lowerAttackAnimRemaining > 0.0
                 ? SpriteRenderer.VanguardAnimState.ATTACK
-                : (lowerRunAnimHold > 0.0 ? SpriteRenderer.VanguardAnimState.RUN : SpriteRenderer.VanguardAnimState.IDLE);
-        double tiltDeg = 0.0;
+                : (lowerAirborne
+                ? SpriteRenderer.VanguardAnimState.IDLE
+                : (lowerRunAnimHold > 0.0 ? SpriteRenderer.VanguardAnimState.RUN : SpriteRenderer.VanguardAnimState.IDLE));
+        double targetTiltDeg = 0.0;
         double lowerScaleX = 1.0;
         double lowerScaleY = 1.0;
-        PlayerView lv = world.lower();
         if (lv != null && lv.active() && !lv.downed()) {
-            if (lv.y() < 504.0) {
-                tiltDeg = lowerVisualVy < -10.0 ? -4.0 : 5.0;
+            if (lowerAirborne) {
+                targetTiltDeg = computeTargetAirTiltDeg(lowerVisualVy);
             } else if (vanguardAnim == SpriteRenderer.VanguardAnimState.ATTACK) {
-                tiltDeg = lowerAttackPopRemaining > 0.0 ? 5.5 : 1.5;
+                targetTiltDeg = lowerAttackPopRemaining > 0.0 ? 5.5 : 1.5;
             }
             // RUN 态取消额外 +4.5° 前倾，交给重切 4 相位锁轴精灵表自然呈现
             if (lowerLandingSquashRemaining > 0.0) {
@@ -1254,17 +1271,23 @@ public final class BattleCanvasView extends Pane {
                 lowerScaleX = 1.0 + 0.08 * pk;
                 lowerScaleY = 1.0 - 0.05 * pk;
             }
+            smoothedAirTiltDeg += (targetTiltDeg - smoothedAirTiltDeg) * Math.min(1.0, lastRenderDt * 10.0);
+        } else {
+            smoothedAirTiltDeg = 0.0;
         }
         spriteRenderer.renderLowerVanguard(g, lv, vanguardAnim, lowerAttackAnimElapsed, lowerRunPhase,
-                tiltDeg, lowerScaleX, lowerScaleY, elapsedSeconds);
+                smoothedAirTiltDeg, lowerScaleX, lowerScaleY, elapsedSeconds);
         boolean enemyFlash = targetBridge != null && targetBridge.getLastHitFlashRemaining() > 0.0;
         boolean bossCharging = combatSystem != null && combatSystem.isBossCharging();
         double bossChargeProgress = combatSystem != null ? combatSystem.getBossChargeProgress() : 0.0;
+        boolean bossAttacking = combatSystem != null && combatSystem.isBossAttackAnimating();
+        double bossAttackProgress = combatSystem != null ? combatSystem.getBossAttackAnimProgress() : 0.0;
         for (EnemyView enemy : world.enemies()) {
             boolean flash = enemyFlash || juiceManager.isEnemyHitFlashing(enemy.id());
             double sx = juiceManager.getEnemyScaleX(enemy.id());
             double sy = juiceManager.getEnemyScaleY(enemy.id());
-            spriteRenderer.renderEnemy(g, enemy, flash, sx, sy, bossCharging, bossChargeProgress, elapsedSeconds);
+            spriteRenderer.renderEnemy(g, enemy, flash, sx, sy,
+                    bossCharging, bossChargeProgress, bossAttacking, bossAttackProgress, elapsedSeconds);
         }
 
         // Layer 2: 各业务子系统叠加层（跳过旧版 UpperStrategySystem 黑盒手牌框，改由商业级金属手牌托盘绘制，零双层重影）

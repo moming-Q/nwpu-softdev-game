@@ -396,7 +396,7 @@ public final class GameJuiceManager {
     }
 
     /**
-     * 生成信标自动炮可见结晶能量射线（0.16s，BlendMode.ADD 软光束 + 发射口菱形闪光 + 命中火花）。
+     * 生成信标自动炮可见结晶能量射线（0.16s，纯 SRC_OVER 分层软光束 + 发射口菱形闪光 + 命中火花）。
      */
     public void spawnTurretLaser(double x1, double y1, double x2, double y2, Element element) {
         BeaconLaserBeam laser = turretLaserPool.acquire();
@@ -426,7 +426,7 @@ public final class GameJuiceManager {
     }
 
     /**
-     * 生成四元素战术法术特效：优先走 {@link VfxFlipbookEngine} 硬件 ADD/SCREEN 手绘序列帧，
+     * 生成四元素战术法术特效：优先走 {@link VfxFlipbookEngine} 纯 {@link BlendMode#SRC_OVER} 高精透明 RGBA 序列帧，
      * 命中播放时仅叠加轻量地面压暗/火星/闪核点缀，不再重复绘制大块程序替代图；
      * 缺图时自动回退至预烘焙软光笔触纹理（彻底告别几何六边形与扁平矩形竖条）。
      */
@@ -464,7 +464,7 @@ public final class GameJuiceManager {
             case PURIFY_HEAT -> {
                 double size = Math.max(210.0, clampedR * 2.1);
                 boolean ok = vfxFlipbookEngine.spawn(
-                        VfxFlipbookEngine.VFX_HEAT_PILLAR, x, y - size * 0.42, size, 18.0, 0.0, BlendMode.ADD);
+                        VfxFlipbookEngine.VFX_HEAT_PILLAR, x, y - size * 0.42, size, 18.0, 0.0, BlendMode.SRC_OVER);
                 if (ok) {
                     spawnHitSparks(x, y - 8.0, 0, COLOR_HEAT_MID, 6);
                     spawnFlipbookAccent(x, y, clampedR, element, 0.56);
@@ -483,7 +483,7 @@ public final class GameJuiceManager {
             case SONIC_STUN -> {
                 double size = Math.max(210.0, clampedR * 2.1);
                 boolean ok = vfxFlipbookEngine.spawn(
-                        VfxFlipbookEngine.VFX_SONIC_BLAST, x, y, size, 20.0, 0.0, BlendMode.ADD);
+                        VfxFlipbookEngine.VFX_SONIC_BLAST, x, y, size, 20.0, 0.0, BlendMode.SRC_OVER);
                 if (ok) {
                     spawnFlipbookAccent(x, y, clampedR, element, 0.22);
                 }
@@ -492,7 +492,7 @@ public final class GameJuiceManager {
             case GALE_KNOCKBACK -> {
                 double size = Math.max(230.0, clampedR * 2.2);
                 boolean ok = vfxFlipbookEngine.spawn(
-                        VfxFlipbookEngine.VFX_GALE_SLASH, x, y - 6.0, size, 22.0, 0.0, BlendMode.ADD);
+                        VfxFlipbookEngine.VFX_GALE_SLASH, x, y - 6.0, size, 22.0, 0.0, BlendMode.SRC_OVER);
                 if (ok) {
                     spawnHitSparks(x, y, 1, COLOR_GALE_OUTER, 4);
                 }
@@ -515,7 +515,7 @@ public final class GameJuiceManager {
     }
 
     /**
-     * 触发近战普通命中斜向斩花序列帧（{@code 110px, 22fps, ±18°, BlendMode.ADD}）。
+     * 触发近战普通命中斜向斩花序列帧（{@code 110px, 22fps, ±18°, SRC_OVER}）。
      */
     public boolean spawnHitImpactFlipbook(double x, double y) {
         if (vfxFlipbookEngine == null) {
@@ -523,18 +523,38 @@ public final class GameJuiceManager {
         }
         double randomRot = visualRandom.nextDouble() * 36.0 - 18.0;
         return vfxFlipbookEngine.spawn(
-                VfxFlipbookEngine.VFX_HIT_IMPACT, x, y, 110.0, 22.0, randomRot, BlendMode.ADD);
+                VfxFlipbookEngine.VFX_HIT_IMPACT, x, y, 110.0, 22.0, randomRot, BlendMode.SRC_OVER);
     }
 
     /**
-     * 触发破绽暴击 / 铁壁弹反金色星环爆花序列帧（{@code 156px, 18fps, BlendMode.ADD}）。
+     * 触发破绽暴击 / 铁壁弹反金色星环爆花序列帧（{@code 156px, 18fps, SRC_OVER}）。
      */
     public boolean spawnBreakImpactFlipbook(double x, double y) {
         if (vfxFlipbookEngine == null) {
             return false;
         }
         return vfxFlipbookEngine.spawn(
-                VfxFlipbookEngine.VFX_BREAK_IMPACT, x, y, 156.0, 18.0, 0.0, BlendMode.ADD);
+                VfxFlipbookEngine.VFX_BREAK_IMPACT, x, y, 156.0, 18.0, 0.0, BlendMode.SRC_OVER);
+    }
+
+    /**
+     * 触发 Boss《潮喉》砸地起浪或胸口熔炉喷射弹幕时的联动起手视效（全量纯 SRC_OVER）。
+     */
+    public void spawnBossAttackCue(double x, double y, boolean groundSlam) {
+        if (groundSlam) {
+            addTrauma(0.18);
+            spawnShockwave(x, y, 88.0, COLOR_DANGER_RED);
+            spawnHitSparks(x, y - 6.0, -1, COLOR_HEAT_MID, 10);
+            spawnHitImpactFlipbook(x, y - 16.0);
+        } else {
+            spawnHitSparks(x, y, -1, COLOR_CRIT_GOLD, 8);
+            if (vfxFlipbookEngine != null) {
+                vfxFlipbookEngine.spawn(
+                        VfxFlipbookEngine.VFX_HIT_IMPACT, x, y, 124.0, 20.0, -12.0, BlendMode.SRC_OVER);
+            } else {
+                spawnHitCrossFlash(x, y, 44.0, COLOR_PURIFY_AMBER, false);
+            }
+        }
     }
 
     /**
@@ -1178,15 +1198,14 @@ public final class GameJuiceManager {
             return;
         }
         Image softGlow = assetManager != null ? assetManager.getSoftGlowOrb() : null;
-        VfxFlipbookEngine.flushCanvasBlendState(g);
         g.save();
-        g.setGlobalBlendMode(BlendMode.ADD);
+        g.setGlobalBlendMode(BlendMode.SRC_OVER);
         for (int i = 0; i < activeTurretLasers.size(); i++) {
             BeaconLaserBeam l = activeTurretLasers.get(i);
             double t = clamp01(l.age / l.life);
             double alpha = 1.0 - t * t;
 
-            // 外层宽青蓝软光主束 + 内层极细纯白电浆芯
+            // 外层宽青蓝软光主束 + 内层极细纯白电浆芯（全量纯 SRC_OVER）
             g.setGlobalAlpha(alpha * 0.56);
             g.setStroke(l.color);
             g.setLineWidth(7.5 * (1.0 - t * 0.65));
@@ -1198,7 +1217,7 @@ public final class GameJuiceManager {
             g.strokeLine(l.x1, l.y1, l.x2, l.y2);
 
             // 发射口菱形结晶闪光 + 命中辉光闪斑
-            g.setGlobalAlpha(alpha * 0.92);
+            g.setGlobalAlpha(alpha * 0.80);
             if (softGlow != null) {
                 double mSize = 36.0 * (1.0 - t * 0.45);
                 g.drawImage(softGlow, l.x1 - mSize * 0.5, l.y1 - mSize * 0.5, mSize, mSize);
@@ -1215,7 +1234,6 @@ public final class GameJuiceManager {
             g.closePath();
             g.fill();
         }
-        g.setGlobalBlendMode(BlendMode.SRC_OVER);
         g.restore();
     }
 
@@ -1532,19 +1550,16 @@ public final class GameJuiceManager {
             case SONIC_STUN -> {
                 double flash = (1.0 - t) * (1.0 - t);
                 Image glow = assetManager != null ? assetManager.getSoftGlowOrb() : null;
-                VfxFlipbookEngine.flushCanvasBlendState(g);
                 g.save();
-                g.setGlobalBlendMode(BlendMode.ADD);
                 if (glow != null) {
                     double gs = Math.max(72.0, v.radius * 0.82) * (0.55 + 0.60 * easeOutCubic(t));
-                    g.setGlobalAlpha(flash * 0.92);
+                    g.setGlobalAlpha(flash * 0.78);
                     g.drawImage(glow, v.x - gs * 0.5, v.y - gs * 0.5, gs, gs);
                 }
-                double cr = 18.0 * (1.0 - t * 0.65);
-                g.setGlobalAlpha(flash * 0.96);
+                double cr = 16.0 * (1.0 - t * 0.65);
+                g.setGlobalAlpha(flash * 0.94);
                 g.setFill(COLOR_PURE_WHITE);
                 g.fillOval(v.x - cr, v.y - cr, cr * 2.0, cr * 2.0);
-                g.setGlobalBlendMode(BlendMode.SRC_OVER);
                 g.restore();
             }
             case GALE_KNOCKBACK -> {
@@ -1554,7 +1569,7 @@ public final class GameJuiceManager {
         g.setGlobalAlpha(1.0);
     }
 
-    /** 高热灼烧：软光垂直烈焰羽流 + 螺旋火云团 + ADD 爆燃核 + 上升火星（彻底告别扁平竖条矩形）。 */
+    /** 高热灼烧回退绘制：软光垂直烈焰羽流 + 螺旋火云团 + 爆燃核 + 上升火星（全量纯 SRC_OVER）。 */
     private void drawPurifyHeatVfx(GraphicsContext g, ElementalSpellVfx v, double t) {
         double env = (t < 0.14) ? (t / 0.14) : clamp01((1.0 - t) / 0.86);
         double expand = easeOutCubic(Math.min(1.0, t * 2.6));
@@ -1574,7 +1589,6 @@ public final class GameJuiceManager {
         }
 
         g.save();
-        g.setGlobalBlendMode(BlendMode.ADD);
         // 2. 垂直旋转的彗星烈焰羽流（代替旧矩形火柱）
         if (comet != null) {
             double plumeH = Math.max(220.0, v.radius * 2.3) * (0.45 + 0.65 * expand);
@@ -1584,7 +1598,7 @@ public final class GameJuiceManager {
                 g.rotate(-90.0 + k * 7.0);
                 double w = plumeH * (k == 0 ? 1.05 : 0.76);
                 double h = v.radius * (k == 0 ? 0.85 : 0.54) * (1.08 - t * 0.45);
-                g.setGlobalAlpha(env * (k == 0 ? 0.90 : 0.58));
+                g.setGlobalAlpha(env * (k == 0 ? 0.84 : 0.52));
                 g.drawImage(comet, -w * 0.5, -h * 0.5, w, h);
                 g.restore();
             }
@@ -1593,10 +1607,10 @@ public final class GameJuiceManager {
         if (glow != null) {
             double gRx = v.radius * (0.95 + 0.65 * expand);
             double gRy = gRx * 0.38;
-            g.setGlobalAlpha(env * 0.88);
+            g.setGlobalAlpha(env * 0.76);
             g.drawImage(glow, v.x - gRx, v.y - gRy, gRx * 2.0, gRy * 2.0);
             double core = v.radius * (0.75 + 0.35 * expand);
-            g.setGlobalAlpha(env * 0.72);
+            g.setGlobalAlpha(env * 0.66);
             g.drawImage(glow, v.x - core * 0.5, v.y - core * 0.75, core, core * 1.1);
         }
         // 4. 暖金放射火舌火星
@@ -1610,11 +1624,10 @@ public final class GameJuiceManager {
             g.setFill((s % 2 == 0) ? COLOR_HEAT_MID : COLOR_HEAT_CORE);
             g.fillOval(ex - er, ey - er, er * 2.0, er * 2.0);
         }
-        g.setGlobalBlendMode(BlendMode.SRC_OVER);
         g.restore();
     }
 
-    /** 孢子减速：有机扩散毒雾云团（BlendMode.SCREEN）+ 飘升萤绿光斑（彻底干掉全部六边形）。 */
+    /** 孢子减速回退绘制：有机扩散毒雾云团 + 飘升萤绿光斑（纯 SRC_OVER，彻底干掉全部六边形）。 */
     private void drawSporeSlowVfx(GraphicsContext g, ElementalSpellVfx v, double t) {
         double env = (t < 0.16) ? (t / 0.16) : clamp01((1.0 - t) / 0.46);
         double expand = easeOutCubic(Math.min(1.0, t * 2.0));
@@ -1629,7 +1642,6 @@ public final class GameJuiceManager {
         g.fillOval(v.x - rx, v.y - ry, rx * 2.0, ry * 2.0);
 
         g.save();
-        g.setGlobalBlendMode(BlendMode.SCREEN);
         if (cloud != null) {
             for (int i = 0; i < 7; i++) {
                 double ang = v.seed + i * (Math.PI * 2.0 / 7.0) + t * 0.45;
@@ -1640,12 +1652,11 @@ public final class GameJuiceManager {
                 g.save();
                 g.translate(cx, cy);
                 g.rotate(Math.toDegrees(ang) + t * 24.0);
-                g.setGlobalAlpha(env * (i == 0 ? 0.56 : 0.42));
+                g.setGlobalAlpha(env * (i == 0 ? 0.52 : 0.38));
                 g.drawImage(cloud, -sz * 0.5, -sz * 0.42, sz, sz * 0.84);
                 g.restore();
             }
         }
-        g.setGlobalBlendMode(BlendMode.ADD);
         for (int b = 0; b < 10; b++) {
             double frac = (b * 0.15 + t * 1.05) % 1.0;
             double ang = v.seed + b * 2.39;
@@ -1655,25 +1666,23 @@ public final class GameJuiceManager {
             double ba = env * Math.sin(frac * Math.PI);
             if (glow != null) {
                 double gs = 18.0 + (b % 3) * 8.0;
-                g.setGlobalAlpha(ba * 0.72);
+                g.setGlobalAlpha(ba * 0.64);
                 g.drawImage(glow, bx - gs * 0.5, by - gs * 0.5, gs, gs);
             }
             g.setGlobalAlpha(ba * 0.90);
             g.setFill(COLOR_SPORE_INNER);
             g.fillOval(bx - 2.6, by - 2.6, 5.2, 5.2);
         }
-        g.setGlobalBlendMode(BlendMode.SRC_OVER);
         g.restore();
     }
 
-    /** 声波眩晕：硬件 ADD 柔光共振波纹 + 空间扭曲核 + 极细高频波形震荡弧。 */
+    /** 声波眩晕回退绘制：纯 SRC_OVER 柔光共振波纹 + 空间扭曲核 + 高频波形震荡弧。 */
     private void drawSonicStunVfx(GraphicsContext g, ElementalSpellVfx v, double t) {
         Image glow = assetManager != null ? assetManager.getSoftGlowOrb() : null;
         g.save();
-        g.setGlobalBlendMode(BlendMode.ADD);
         if (glow != null) {
             double coreS = v.radius * (0.55 + 0.55 * (1.0 - t));
-            g.setGlobalAlpha((1.0 - t) * 0.75);
+            g.setGlobalAlpha((1.0 - t) * 0.68);
             g.drawImage(glow, v.x - coreS * 0.5, v.y - coreS * 0.5, coreS, coreS);
         }
         for (int ring = 0; ring < 3; ring++) {
@@ -1712,11 +1721,10 @@ public final class GameJuiceManager {
         g.setStroke(COLOR_SONIC_WAVE);
         g.setLineWidth(2.4);
         g.stroke();
-        g.setGlobalBlendMode(BlendMode.SRC_OVER);
         g.restore();
     }
 
-    /** 气浪击退：对称旋转羽化风刃贴图 + 多道 ADD 彗星气流轨迹。 */
+    /** 气浪击退回退绘制：对称旋转羽化风刃贴图 + 多道彗星气流轨迹（全量纯 SRC_OVER）。 */
     private void drawGaleKnockbackVfx(GraphicsContext g, ElementalSpellVfx v, double t) {
         double env = (t < 0.12) ? (t / 0.12) : clamp01((1.0 - t) / 0.88);
         double ease = easeOutCubic(t);
@@ -1724,7 +1732,6 @@ public final class GameJuiceManager {
         Image comet = assetManager != null ? assetManager.getCometStreakTex() : null;
 
         g.save();
-        g.setGlobalBlendMode(BlendMode.ADD);
         for (int dir = -1; dir <= 1; dir += 2) {
             double cx = v.x + dir * v.radius * (0.20 + 0.72 * ease);
             double sz = Math.max(90.0, v.radius * 1.15);
@@ -1732,7 +1739,7 @@ public final class GameJuiceManager {
                 g.save();
                 g.translate(cx, v.y);
                 g.scale(dir, 1.0);
-                g.setGlobalAlpha(env * 0.86);
+                g.setGlobalAlpha(env * 0.84);
                 g.drawImage(crescent, -sz * 0.5, -sz * 0.5, sz, sz);
                 g.restore();
             } else {
@@ -1757,12 +1764,11 @@ public final class GameJuiceManager {
                 if (dir < 0.0) {
                     g.scale(-1.0, 1.0);
                 }
-                g.setGlobalAlpha(env * 0.66);
+                g.setGlobalAlpha(env * 0.62);
                 g.drawImage(comet, -len * 0.75, -10.0, len, 20.0);
                 g.restore();
             }
         }
-        g.setGlobalBlendMode(BlendMode.SRC_OVER);
         g.restore();
     }
 

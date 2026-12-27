@@ -321,8 +321,7 @@ public final class TacticalHudRenderer {
         drawTinyDiamond(g, 294.0, DUST_CENTER_Y, 4.0, EMBER_WHITE);
         g.setTextAlign(TextAlignment.LEFT);
         g.setFont(FONT_MICRO);
-        g.setFill(STONE_MUTED);
-        g.fillText("蓝尘", 308.0, 27.0);
+        drawOutlinedText(g, "蓝尘", 308.0, 27.0, BONE_TEXT, 2.2);
         g.setFont(FONT_NUMERIC_MD);
         drawOutlinedText(g, String.valueOf(world.blueDust()), 308.0, 46.0, dustCol, 2.8);
         g.restore();
@@ -331,12 +330,12 @@ public final class TacticalHudRenderer {
         g.setTextAlign(TextAlignment.RIGHT);
         g.setFont(FONT_SERIF_HUD);
         drawOutlinedText(g, world.getLevelName() + "  ·  第 " + world.currentWave() + "/" + world.totalWaves() + " 波",
-                1252.0, 26.0, BONE_TEXT, 2.6);
+                1252.0, 26.0, BONE_TEXT, 2.8);
 
         g.setFont(FONT_NUMERIC_LG);
         drawOutlinedText(g, String.valueOf(Math.max(0, world.getScore())), 1134.0, 53.0, GOLD_BRIGHT, 3.0);
         g.setFont(FONT_MICRO);
-        drawOutlinedText(g, resolveModeLabel(world.mode(), isReplaying) + "  ·  SCORE", 1072.0, 50.0, BONE_TEXT, 2.0);
+        drawOutlinedText(g, resolveModeLabel(world.mode(), isReplaying) + "  ·  SCORE", 1072.0, 50.0, BONE_TEXT, 2.4);
 
         drawCompactTag(g, GUIDE_BTN_X, GUIDE_BTN_Y, GUIDE_BTN_W, GUIDE_BTN_H,
                 BADGE_BG, GOLD_BRIGHT, "[H]指南", GOLD_DIM);
@@ -586,15 +585,14 @@ public final class TacticalHudRenderer {
         }
         g.scale(scale, scale);
 
-        // 可合成呼吸金光（ADD 柔和外晕）
+        // 可合成呼吸金光（纯 SRC_OVER 柔和双层外晕，严禁 BlendMode.ADD 防 Windows D3D 黑方块）
         if (mergeable || card.awaitingBranchChoice()) {
             g.save();
-            g.setGlobalBlendMode(BlendMode.ADD);
+            g.setGlobalBlendMode(BlendMode.SRC_OVER);
             g.setGlobalAlpha(0.28 + 0.34 * mergePulse);
             g.setStroke(GOLD_BRIGHT);
             g.setLineWidth(5.5);
             g.strokeRoundRect(-halfW - 1.5, -halfH - 1.5, CARD_WIDTH + 3.0, CARD_HEIGHT + 3.0, 6.0, 6.0);
-            g.setGlobalBlendMode(BlendMode.SRC_OVER);
             g.restore();
         }
 

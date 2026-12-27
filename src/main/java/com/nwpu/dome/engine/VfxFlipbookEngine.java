@@ -3,17 +3,18 @@ package com.nwpu.dome.engine;
 import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.effect.BlendMode;
 import javafx.scene.image.Image;
-import javafx.scene.paint.Color;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
 /**
- * 硬件混合（{@link BlendMode#ADD} / {@link BlendMode#SCREEN}）黑底横排序列帧 VFX 播放器（对象池化）。
+ * 纯 {@link BlendMode#SRC_OVER} 真实透明 RGBA 横排序列帧 VFX 播放器（对象池化，彻底规避 Windows D3D/Prism
+ * {@code Canvas} 下 {@code ADD/SCREEN} 离屏黑方块瑕疵）。
  *
  * <p>自动热插拔 {@code src/main/resources/assets/vfx/} 下的 9 类横排序列帧贴图，
- * 按 {@code frameCount = max(1, round(width / height))} 自动切帧；
+ * 按 {@code frameCount = max(1, round(width / height))} 自动切帧（若未来接入纯黑底无透明通道序列帧，
+ * 由 {@link AssetManager#convertOpaqueBlackBgToTransparent(Image)} 在加载期一次性转为透明 RGBA）；
  * 缺图时 {@link #spawn} 安全返回 {@code false}，供调用方回退至 {@link AssetManager} 预烘焙软光笔触纹理。</p>
  */
 public final class VfxFlipbookEngine {
@@ -65,7 +66,8 @@ public final class VfxFlipbookEngine {
         inst.size = Math.max(16.0, size);
         inst.fps = Math.max(1.0, fps);
         inst.rotationDeg = rotationDeg;
-        inst.blendMode = (blendMode != null) ? blendMode : BlendMode.ADD;
+        // 强制纯 SRC_OVER 渲染（规避 JavaFX Windows D3D Canvas 非 SRC_OVER 混合黑/白方块底层缺陷）
+        inst.blendMode = BlendMode.SRC_OVER;
         inst.age = 0.0;
         inst.duration = frames.length / inst.fps;
         active.add(inst);
@@ -92,29 +94,10 @@ public final class VfxFlipbookEngine {
         }
     }
 
-    /**
-     * 规避 JavaFX 21 Prism D3D {@code NGCanvas} 已知管线状态缺陷：
-     * 当此前在 {@code globalAlpha < 1.0} 下执行过矢量 {@code fill* / stroke*} 后，直接切入
-     * {@link BlendMode#ADD} / {@link BlendMode#SCREEN} 绘制贴图会在贴图外接矩形留下半透明白框。
-     * 在硬件混合绘制前以 {@link Color#TRANSPARENT} 执行一次 1×1 {@code SRC_OVER} 空写即可彻底清空残留状态。
-     */
-    public static void flushCanvasBlendState(GraphicsContext g) {
-        if (g == null) {
-            return;
-        }
-        g.save();
-        g.setGlobalBlendMode(BlendMode.SRC_OVER);
-        g.setGlobalAlpha(1.0);
-        g.setFill(Color.TRANSPARENT);
-        g.fillRect(0.0, 0.0, 1.0, 1.0);
-        g.restore();
-    }
-
     public void render(GraphicsContext g) {
         if (g == null || active.isEmpty()) {
             return;
         }
-        flushCanvasBlendState(g);
         for (int i = 0; i < active.size(); i++) {
             FlipbookInstance inst = active.get(i);
             if (inst.frames == null || inst.frames.length == 0) {
@@ -131,10 +114,9 @@ public final class VfxFlipbookEngine {
                 g.rotate(inst.rotationDeg);
             }
             g.setGlobalAlpha(fade);
-            g.setGlobalBlendMode(inst.blendMode);
+            g.setGlobalBlendMode(BlendMode.SRC_OVER);
             double half = inst.size * 0.5;
             g.drawImage(inst.frames[idx], -half, -half, inst.size, inst.size);
-            g.setGlobalBlendMode(BlendMode.SRC_OVER);
             g.restore();
         }
     }
@@ -170,7 +152,7 @@ public final class VfxFlipbookEngine {
         double size = 96.0;
         double fps = 18.0;
         double rotationDeg;
-        BlendMode blendMode = BlendMode.ADD;
+        BlendMode blendMode = BlendMode.SRC_OVER;
         double age;
         double duration = 0.5;
 
@@ -181,7 +163,7 @@ public final class VfxFlipbookEngine {
             size = 96.0;
             fps = 18.0;
             rotationDeg = 0.0;
-            blendMode = BlendMode.ADD;
+            blendMode = BlendMode.SRC_OVER;
             age = 0.0;
             duration = 0.5;
         }

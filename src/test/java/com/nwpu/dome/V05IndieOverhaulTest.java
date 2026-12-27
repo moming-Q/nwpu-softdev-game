@@ -17,10 +17,14 @@ import com.nwpu.dome.engine.GameJuiceManager;
 import com.nwpu.dome.engine.InMemoryConfigRepository;
 import com.nwpu.dome.engine.LowerAutoAssistCommandSource;
 import com.nwpu.dome.engine.SimpleEventBus;
+import com.nwpu.dome.engine.SpriteRenderer;
 import com.nwpu.dome.engine.TacticalHudRenderer;
 import com.nwpu.dome.engine.VfxFlipbookEngine;
 import javafx.scene.effect.BlendMode;
 import javafx.scene.image.Image;
+import javafx.scene.image.PixelWriter;
+import javafx.scene.image.WritableImage;
+import javafx.scene.paint.Color;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -29,6 +33,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Random;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -185,7 +190,7 @@ class V05IndieOverhaulTest {
 
         // VfxFlipbookEngine 缺图时安全返回 false 供回退，绝不抛异常
         VfxFlipbookEngine engine = new VfxFlipbookEngine(assets);
-        assertFalse(engine.spawn("vfx/nonexistent_vfx_sheet.png", 400, 400, 180, 20, 0, BlendMode.ADD));
+        assertFalse(engine.spawn("vfx/nonexistent_vfx_sheet.png", 400, 400, 180, 20, 0, BlendMode.SRC_OVER));
         assertEquals(0, engine.getActiveCount());
         engine.update(0.05);
         engine.clear();
@@ -234,6 +239,83 @@ class V05IndieOverhaulTest {
         // 顶部蓝尘落点坐标与 Boss 魂系血条留白对齐校验
         assertEquals(320.0, GameJuiceManager.HUD_DUST_TARGET_X, 0.001);
         assertEquals(36.0, GameJuiceManager.HUD_DUST_TARGET_Y, 0.001);
+    }
+
+    @Test
+    void canvasRenderersStrictlyForbidAddAndScreenBlendModesAndSupportBlackBgPreconversion() throws IOException {
+        // 1. 静态门禁护栏：严禁任何生产代码在 JavaFX Canvas 上调用 BlendMode.ADD 或 BlendMode.SCREEN（杜绝 Windows D3D 黑方块）
+        try (Stream<Path> walk = Files.walk(Path.of("src", "main", "java"))) {
+            List<Path> javaFiles = walk.filter(p -> p.toString().endsWith(".java")).toList();
+            for (Path file : javaFiles) {
+                List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
+                for (int i = 0; i < lines.size(); i++) {
+                    String trimmed = lines.get(i).trim();
+                    if (trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) {
+                        continue;
+                    }
+                    assertFalse(trimmed.contains("BlendMode.ADD") || trimmed.contains("BlendMode.SCREEN"),
+                            "禁止在 JavaFX Canvas 生产代码中调用 BlendMode.ADD/SCREEN: " + file + ":" + (i + 1) + " -> " + trimmed);
+                }
+            }
+        }
+
+        // 2. 纯黑底无透明通道贴图加载期自动转为真实透明 RGBA；已带透明通道贴图原样 O(1) 返回
+        WritableImage opaqueBlack = new WritableImage(16, 16);
+        PixelWriter pw = opaqueBlack.getPixelWriter();
+        for (int y = 0; y < 16; y++) {
+            for (int x = 0; x < 16; x++) {
+                pw.setColor(x, y, (x == 8 && y == 8) ? Color.color(1.0, 0.6, 0.2, 1.0) : Color.color(0.0, 0.0, 0.0, 1.0));
+            }
+        }
+        Image converted = AssetManager.convertOpaqueBlackBgToTransparent(opaqueBlack);
+        assertNotSame(opaqueBlack, converted);
+        assertEquals(0.0, converted.getPixelReader().getColor(0, 0).getOpacity(), 0.001, "纯黑底角像素必须转为全透明");
+        assertTrue(converted.getPixelReader().getColor(8, 8).getOpacity() > 0.9, "中心高亮像素必须保留高不透明度");
+
+        WritableImage alreadyRgba = new WritableImage(8, 8);
+        alreadyRgba.getPixelWriter().setColor(0, 0, Color.TRANSPARENT);
+        assertSame(alreadyRgba, AssetManager.convertOpaqueBlackBgToTransparent(alreadyRgba));
+    }
+
+    @Test
+    void vanguardScaleConsistencyAirTiltSmoothnessAndBossAttackAnimLinkageWork() {
+        // P1: 阿锈三态绘制框精确校准（脚底对齐 y+22，攻击态不缩水）
+        assertEquals(120.0, SpriteRenderer.resolveLowerVanguardDrawSize(SpriteRenderer.VanguardAnimState.RUN), 0.001);
+        assertEquals(130.0, SpriteRenderer.resolveLowerVanguardDrawSize(SpriteRenderer.VanguardAnimState.IDLE), 0.001);
+        assertEquals(156.0, SpriteRenderer.resolveLowerVanguardDrawSize(SpriteRenderer.VanguardAnimState.ATTACK), 0.001);
+
+        // P2: 滞空倾角在 vy=-10 附近完全连续（彻底消除 -4° <-> +5° 跳变抽搐）且钳制在 [-5°, +5°]
+        double below = BattleCanvasView.computeTargetAirTiltDeg(-11.0);
+        double above = BattleCanvasView.computeTargetAirTiltDeg(-9.0);
+        assertTrue(Math.abs(above - below) < 0.05, "滞空倾角在 vy=-10 附近必须平滑连续");
+        assertEquals(-5.0, BattleCanvasView.computeTargetAirTiltDeg(-900.0), 0.001);
+        assertEquals(5.0, BattleCanvasView.computeTargetAirTiltDeg(900.0), 0.001);
+
+        // P3: Boss 发射弹幕/贴地波时联动触发挥剑动画计时器与起手视觉提示
+        ConfigRepository config = new InMemoryConfigRepository();
+        EventBus bus = new SimpleEventBus();
+        CombatArenaSystem bossArena = new CombatArenaSystem(bus, config, 3, GameMode.AI_ASSIST_LOWER, 20261227L);
+        bossArena.enableEnhancedCombatMode();
+        BattleWorld world = new BattleWorld(config, bus, 3, GameMode.AI_ASSIST_LOWER);
+        world.bindEnemies(bossArena::snapshotEnemies);
+        world.bindLowerPlayer(bossArena::snapshotLowerPlayer);
+        world.bindBeaconHp(bossArena::getBeaconHp);
+        world.bindCurrentWave(bossArena::getCurrentWave);
+        world.toggleBeaconInvincible();
+
+        bus.publish(new GameEvent.WaveOrBossChanged(3, "jump", true, 1));
+        boolean sawAttackAnim = false;
+        GameJuiceManager juice = new GameJuiceManager(new Random(5L));
+        juice.setAssetManager(new AssetManager());
+        for (int i = 0; i < 420; i++) {
+            bossArena.update(1.0 / 60.0, world);
+            bossArena.drainVisualCues(juice);
+            if (bossArena.isBossAttackAnimating()) {
+                sawAttackAnim = true;
+                assertTrue(bossArena.getBossAttackAnimProgress() >= 0.0 && bossArena.getBossAttackAnimProgress() <= 1.0);
+            }
+        }
+        assertTrue(sawAttackAnim, "Boss 发射巨石/贴地波时必须联动触发挥剑起手动画计时器");
     }
 
     private static void assertFlipbook(AssetManager assets, String key, int expectedFrames, int expectedSidePx) {

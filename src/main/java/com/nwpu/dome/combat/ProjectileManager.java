@@ -33,9 +33,9 @@ import java.util.Objects;
  * <p>每消除或反弹 1 颗敌方圆弹，触发 {@link HitCallbacks#onProjectileNeutralized(double, double, boolean)}
  * （由 {@link CombatArenaSystem} 发放 {@code +3} 蓝尘并生成磁吸飞球）。</p>
  *
- * <p>渲染热路径零 {@code setEffect}、零 {@code Math.random()} / {@code System.nanoTime()}、
- * 零每帧大对象分配；序列帧弹幕（{@code vfx_arc_wave / vfx_proj_fire / vfx_proj_acid}）使用硬件
- * {@link BlendMode#ADD} / {@link BlendMode#SCREEN} 并在 {@code save/restore} 内严格恢复 {@link BlendMode#SRC_OVER}。</p>
+ * <p>渲染热路径全量使用纯 {@link BlendMode#SRC_OVER}，零 {@code setEffect}、零 {@code BlendMode.ADD/SCREEN}、
+ * 零 {@code Math.random()} / {@code System.nanoTime()}、零每帧大对象分配；序列帧弹幕
+ * （{@code vfx_arc_wave / vfx_proj_fire / vfx_proj_acid}）均为真实透明 RGBA PNG，零黑方块。</p>
  */
 public final class ProjectileManager {
 
@@ -834,14 +834,10 @@ public final class ProjectileManager {
                 g.setGlobalAlpha(1.0);
             }
             if (softGlow != null) {
-                VfxFlipbookEngine.flushCanvasBlendState(g);
-                g.save();
-                g.setGlobalBlendMode(BlendMode.ADD);
-                g.setGlobalAlpha(0.28 + 0.44 * progress);
+                g.setGlobalAlpha(0.24 + 0.38 * progress);
                 double gs = 24.0 + progress * 22.0;
                 g.drawImage(softGlow, m.x - gs * 0.5, m.y - gs * 0.35, gs, gs * 0.7);
-                g.setGlobalBlendMode(BlendMode.SRC_OVER);
-                g.restore();
+                g.setGlobalAlpha(1.0);
             }
         }
 
@@ -864,19 +860,14 @@ public final class ProjectileManager {
                 g.setGlobalAlpha(1.0);
             }
             if (softGlow != null) {
-                VfxFlipbookEngine.flushCanvasBlendState(g);
-                g.save();
-                g.setGlobalBlendMode(BlendMode.ADD);
-                g.setGlobalAlpha(0.24 + 0.40 * progress);
+                g.setGlobalAlpha(0.20 + 0.34 * progress);
                 double gs = 18.0 + progress * 14.0;
                 g.drawImage(softGlow, p.landX - gs * 0.5, p.landY - gs * 0.3, gs, gs * 0.6);
-                g.setGlobalBlendMode(BlendMode.SRC_OVER);
-                g.restore();
+                g.setGlobalAlpha(1.0);
             }
         }
 
-        // 4. 所有弹幕实体（优先播放手绘 RGBA 序列帧，缺图自动回退软光彗尾/羽化月牙）
-        VfxFlipbookEngine.flushCanvasBlendState(g);
+        // 4. 所有弹幕实体（全量纯 SRC_OVER 播放高精透明 RGBA 序列帧，缺图自动回退软光彗尾/羽化月牙）
         for (int i = 0; i < activeProjectiles.size(); i++) {
             Projectile p = activeProjectiles.get(i);
             double angleDeg = Math.toDegrees(Math.atan2(p.vy, p.vx));
@@ -905,18 +896,16 @@ public final class ProjectileManager {
         g.save();
         g.translate(p.x, p.y);
         g.rotate(angleDeg);
-        g.setGlobalBlendMode(BlendMode.ADD);
         if (arcWaveFrames != null && arcWaveFrames.length > 0) {
             int idx = Math.floorMod((int) (p.age * 16.0), arcWaveFrames.length);
             int trailIdx = Math.floorMod(idx - 1, arcWaveFrames.length);
             double sz = 92.0;
             double half = sz * 0.5;
-            // 后置残影 + 主月牙序列帧（素材凸面天然朝右，与 0° 对齐）
+            // 后置残影 + 主月牙序列帧（真实透明 RGBA，纯 SRC_OVER 零黑框，凸面天然朝右与 0° 对齐）
             g.setGlobalAlpha(0.35);
             g.drawImage(arcWaveFrames[trailIdx], -16.0 - half, -half, sz, sz);
             g.setGlobalAlpha(0.98);
             g.drawImage(arcWaveFrames[idx], -half, -half, sz, sz);
-            g.setGlobalBlendMode(BlendMode.SRC_OVER);
             g.restore();
             return;
         }
@@ -929,7 +918,7 @@ public final class ProjectileManager {
                 g.drawImage(crescentTex, offX - size * 0.5, -size * 0.5, size, size);
             }
             if (softGlow != null) {
-                g.setGlobalAlpha(0.70);
+                g.setGlobalAlpha(0.55);
                 g.drawImage(softGlow, -22.0, -34.0, 56.0, 68.0);
             }
         } else {
@@ -945,7 +934,6 @@ public final class ProjectileManager {
         g.setStroke(COLOR_ARC_WAVE);
         g.setLineWidth(2.6);
         g.strokeArc(-28.0, -30.0, 52.0, 60.0, -68.0, 136.0, javafx.scene.shape.ArcType.OPEN);
-        g.setGlobalBlendMode(BlendMode.SRC_OVER);
         g.restore();
     }
 
@@ -955,16 +943,15 @@ public final class ProjectileManager {
         g.save();
         g.translate(p.x, p.y);
         g.rotate(angleDeg);
-        g.setGlobalBlendMode(BlendMode.ADD);
         if (cometTex != null) {
-            g.setGlobalAlpha(0.92);
+            g.setGlobalAlpha(0.84);
             g.drawImage(cometTex, -56.0, -18.0, 68.0, 36.0);
         }
         if (softGlow != null) {
-            g.setGlobalAlpha(0.85);
+            g.setGlobalAlpha(0.70);
             g.drawImage(softGlow, -r * 2.6, -r * 2.6, r * 5.2, r * 5.2);
         }
-        g.setGlobalBlendMode(BlendMode.SRC_OVER);
+        g.setGlobalAlpha(1.0);
         g.setFill(COLOR_REFLECTED);
         g.fillOval(-r, -r, r * 2.0, r * 2.0);
         g.setFill(COLOR_CORE_WHITE);
@@ -983,12 +970,9 @@ public final class ProjectileManager {
         g.translate(p.x, p.y);
         g.rotate(angleDeg);
         if (cometTex != null) {
-            g.save();
-            g.setGlobalBlendMode(BlendMode.ADD);
-            g.setGlobalAlpha(0.55);
+            g.setGlobalAlpha(0.45);
             g.drawImage(cometTex, -44.0, -12.0, 52.0, 24.0);
-            g.setGlobalBlendMode(BlendMode.SRC_OVER);
-            g.restore();
+            g.setGlobalAlpha(1.0);
         }
         // 深墨轮廓酸液水滴 + 警示红边
         g.setFill(COLOR_ACID_RIM);
@@ -999,12 +983,9 @@ public final class ProjectileManager {
         g.setFill(COLOR_ACID_GREEN);
         g.fillOval(-r, -r * 0.92, r * 2.0, r * 1.84);
         if (softGlow != null) {
-            g.save();
-            g.setGlobalBlendMode(BlendMode.ADD);
-            g.setGlobalAlpha(0.52);
+            g.setGlobalAlpha(0.40);
             g.drawImage(softGlow, -r * 1.8, -r * 1.8, r * 3.6, r * 3.6);
-            g.setGlobalBlendMode(BlendMode.SRC_OVER);
-            g.restore();
+            g.setGlobalAlpha(1.0);
         }
         g.setFill(COLOR_CORE_WHITE);
         g.fillOval(-r * 0.25, -r * 0.45, r * 0.48, r * 0.48);
@@ -1021,12 +1002,9 @@ public final class ProjectileManager {
         g.save();
         g.translate(p.x, p.y);
         if (softGlow != null) {
-            g.save();
-            g.setGlobalBlendMode(BlendMode.ADD);
-            g.setGlobalAlpha(0.55);
+            g.setGlobalAlpha(0.45);
             g.drawImage(softGlow, -r * 2.4, -r * 2.4, r * 4.8, r * 4.8);
-            g.setGlobalBlendMode(BlendMode.SRC_OVER);
-            g.restore();
+            g.setGlobalAlpha(1.0);
         }
         g.setFill(COLOR_BULLSEYE_INK);
         g.fillOval(-r - 2.5, -r - 2.5, (r + 2.5) * 2.0, (r + 2.5) * 2.0);
@@ -1045,27 +1023,23 @@ public final class ProjectileManager {
         double warnR = p.radius + 5.5;
         g.save();
         g.translate(p.x, p.y);
-        // 1. 后置淡化彗星尾迹（沿速度方向朝后拖曳）
+        // 1. 后置淡化彗星尾迹（纯 SRC_OVER 沿速度方向朝后拖曳）
         if (cometTex != null) {
             g.save();
             g.rotate(angleDeg);
-            g.setGlobalBlendMode(BlendMode.ADD);
-            g.setGlobalAlpha(0.34);
+            g.setGlobalAlpha(0.30);
             g.drawImage(cometTex, -40.0, -9.0, 46.0, 18.0);
-            g.setGlobalBlendMode(BlendMode.SRC_OVER);
             g.restore();
         }
-        // 2. 轻微敌弹警示红环（纯 globalAlpha=1.0 + 预缓存半透明红，避免触发 Prism Canvas Blend 状态残留）
+        // 2. 轻微敌弹警示红环（确保弹幕高可读性）
         g.setStroke(COLOR_HOSTILE_RING_SOFT);
         g.setLineWidth(1.6);
         g.strokeOval(-warnR, -warnR, warnR * 2.0, warnR * 2.0);
-        // 3. 手绘毒液漩涡球 56×56 序列帧（SCREEN 硬件混合，素材朝左故旋转 angleDeg - 180）
+        // 3. 手绘毒液漩涡球 56×56 序列帧（真实透明 RGBA，纯 SRC_OVER 零黑框，素材朝左故旋转 angleDeg - 180）
         g.save();
         g.rotate(angleDeg - 180.0);
-        g.setGlobalBlendMode(BlendMode.SCREEN);
-        g.setGlobalAlpha(0.95);
+        g.setGlobalAlpha(0.96);
         g.drawImage(projAcidFrames[idx], -half, -half, sz, sz);
-        g.setGlobalBlendMode(BlendMode.SRC_OVER);
         g.restore();
         g.restore();
     }
@@ -1087,13 +1061,11 @@ public final class ProjectileManager {
             g.setLineWidth(1.6);
             g.strokeOval(-coreR - 0.5, -coreR - 0.5, (coreR + 0.5) * 2.0, (coreR + 0.5) * 2.0);
             // 手绘陨火彗星序列帧：素材本身朝左（180°）且火球头心位于单帧左起 ~25% 处，
-            // 旋转 angleDeg - 180 并右偏 0.25*sz 使火球头心严格锚定碰撞中心 (0,0)、火焰彗尾自然拖在后方
+            // 纯 SRC_OVER 渲染真实透明 RGBA，旋转 angleDeg - 180 并右偏 0.25*sz 使火头严丝合缝锚定碰撞中心
             g.save();
             g.rotate(angleDeg - 180.0);
-            g.setGlobalBlendMode(BlendMode.ADD);
             g.setGlobalAlpha(0.96);
             g.drawImage(projFireFrames[idx], -sz * 0.25, -half, sz, sz);
-            g.setGlobalBlendMode(BlendMode.SRC_OVER);
             g.restore();
             // 极小高亮内核锚定中心
             double innerCore = Math.max(2.6, r * 0.30);
@@ -1105,16 +1077,13 @@ public final class ProjectileManager {
         g.save();
         g.translate(p.x, p.y);
         g.rotate(angleDeg);
-        // 灼热暗红拉丝火尾
+        // 灼热暗红拉丝火尾（纯 SRC_OVER）
         if (cometTex != null) {
-            g.save();
-            g.setGlobalBlendMode(BlendMode.ADD);
-            g.setGlobalAlpha(0.78);
+            g.setGlobalAlpha(0.70);
             g.drawImage(cometTex, -r * 5.2, -r * 1.65, r * 6.0, r * 3.3);
-            g.setGlobalAlpha(0.58);
+            g.setGlobalAlpha(0.48);
             g.drawImage(softGlow != null ? softGlow : cometTex, -r * 2.3, -r * 2.3, r * 4.6, r * 4.6);
-            g.setGlobalBlendMode(BlendMode.SRC_OVER);
-            g.restore();
+            g.setGlobalAlpha(1.0);
         }
         // 深色火山岩核 + 熔岩警示裂纹
         g.setFill(COLOR_ROCK_DARK);
@@ -1151,14 +1120,13 @@ public final class ProjectileManager {
         g.translate(p.x, p.y);
         g.rotate(angleDeg);
         if (cometTex != null) {
-            g.setGlobalBlendMode(BlendMode.ADD);
-            g.setGlobalAlpha(0.75);
+            g.setGlobalAlpha(0.68);
             g.drawImage(cometTex, -54.0, -9.0, 68.0, 18.0);
             if (softGlow != null) {
-                g.setGlobalAlpha(0.72);
+                g.setGlobalAlpha(0.60);
                 g.drawImage(softGlow, -4.0, -14.0, 28.0, 28.0);
             }
-            g.setGlobalBlendMode(BlendMode.SRC_OVER);
+            g.setGlobalAlpha(1.0);
         }
         diamondX[0] = 17.0;
         diamondY[0] = 0.0;
@@ -1208,10 +1176,8 @@ public final class ProjectileManager {
         }
         if (softGlow != null) {
             g.save();
-            g.setGlobalBlendMode(BlendMode.ADD);
-            g.setGlobalAlpha(0.42);
+            g.setGlobalAlpha(0.36);
             g.drawImage(softGlow, p.x - 34.0, baseY - 46.0, 62.0, 52.0);
-            g.setGlobalBlendMode(BlendMode.SRC_OVER);
             g.restore();
         }
     }

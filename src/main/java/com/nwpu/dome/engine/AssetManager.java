@@ -63,6 +63,8 @@ public final class AssetManager {
     public static final String SHEET_VANGUARD_RUN = "sprites/pioneer_vanguard_run_sheet.png";
     public static final String SHEET_VANGUARD_ATTACK = "sprites/pioneer_vanguard_attack_sheet.png";
     public static final String SHEET_BOSS_TIDE_THROAT = "sprites/boss_tide_throat_3frame_sheet.png";
+    /** 潮喉 Boss 行走多帧精灵表热插拔逻辑键名（缺图时自动回退至重步踏地律动）。 */
+    public static final String SHEET_BOSS_TIDE_THROAT_WALK = "sprites/boss_tide_throat_walk_sheet.png";
 
     /** 图标、背景、Cut-in 立绘与动作表预加载清单（仅缓存原图，不生成无谓的受击闪白帧）。 */
     private static final List<String> KNOWN_UI_AND_BG_KEYS = List.of(
@@ -78,7 +80,8 @@ public final class AssetManager {
             SPRITE_CAPTAIN_CUTIN,
             SHEET_VANGUARD_RUN,
             SHEET_VANGUARD_ATTACK,
-            SHEET_BOSS_TIDE_THROAT
+            SHEET_BOSS_TIDE_THROAT,
+            SHEET_BOSS_TIDE_THROAT_WALK
     );
 
     /** 9 套高精手绘 RGBA VFX 序列帧预加载清单（启动阶段自动切帧缓存，实战零卡顿）。 */
@@ -319,7 +322,8 @@ public final class AssetManager {
             if (frameCount <= 0 || (w / frameCount) <= 0) {
                 frameCount = 1;
             }
-            Image[] frames = sliceHorizontalSheet(sheet, frameCount);
+            Image rgbaSheet = convertOpaqueBlackBgToTransparent(sheet);
+            Image[] frames = sliceHorizontalSheet(rgbaSheet, frameCount);
             autoFlipbookCache.put(assetKey, frames);
             return Optional.ofNullable(frames);
         } catch (Throwable t) {
@@ -327,6 +331,61 @@ public final class AssetManager {
             autoFlipbookCache.put(assetKey, null);
             return Optional.empty();
         }
+    }
+
+    /**
+     * 若贴图四角均为不透明纯黑底（{@code opacity >= 0.95} 且 {@code max(R,G,B) <= 0.08}），
+     * 在加载期一次性将其亮度映射为 Alpha（{@code a = max(R,G,B)}）并提亮 RGB 转为真实透明 RGBA，
+     * 使纯黑底定制特效同样可在纯 {@code BlendMode.SRC_OVER} 下零黑框渲染；
+     * 对已自带真实透明通道的 RGBA 素材直接 O(1) 原样返回。
+     */
+    public static Image convertOpaqueBlackBgToTransparent(Image source) {
+        if (source == null) {
+            return null;
+        }
+        int w = (int) source.getWidth();
+        int h = (int) source.getHeight();
+        if (w <= 0 || h <= 0) {
+            return source;
+        }
+        PixelReader reader = source.getPixelReader();
+        if (reader == null) {
+            return source;
+        }
+        if (!isOpaqueBlackCorner(reader.getColor(0, 0))
+                || !isOpaqueBlackCorner(reader.getColor(w - 1, 0))
+                || !isOpaqueBlackCorner(reader.getColor(0, h - 1))
+                || !isOpaqueBlackCorner(reader.getColor(w - 1, h - 1))) {
+            return source;
+        }
+        WritableImage out = new WritableImage(w, h);
+        PixelWriter writer = out.getPixelWriter();
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                Color c = reader.getColor(x, y);
+                double r = c.getRed();
+                double g = c.getGreen();
+                double b = c.getBlue();
+                double lum = Math.max(r, Math.max(g, b));
+                if (lum <= 0.03) {
+                    writer.setColor(x, y, Color.TRANSPARENT);
+                } else {
+                    double alpha = Math.min(1.0, Math.pow(lum, 0.85));
+                    double inv = 1.0 / Math.max(0.18, lum);
+                    writer.setColor(x, y, Color.color(
+                            Math.min(1.0, r * inv),
+                            Math.min(1.0, g * inv),
+                            Math.min(1.0, b * inv),
+                            alpha
+                    ));
+                }
+            }
+        }
+        return out;
+    }
+
+    private static boolean isOpaqueBlackCorner(Color c) {
+        return c.getOpacity() >= 0.95 && Math.max(c.getRed(), Math.max(c.getGreen(), c.getBlue())) <= 0.08;
     }
 
     /** 确保 4 张数学软衰减程序纹理已烘焙（无头安全，仅执行一次）。 */
@@ -345,7 +404,7 @@ public final class AssetManager {
         }
     }
 
-    /** 96×96 径向高斯软衰减光斑纹理（供 BlendMode.ADD 软发光辉光核）。 */
+    /** 96×96 径向高斯软衰减光斑纹理（真实透明 RGBA，供纯 SRC_OVER 软发光辉光核）。 */
     public Image getSoftGlowOrb() {
         ensureProceduralVfxTextures();
         return softGlowOrb;

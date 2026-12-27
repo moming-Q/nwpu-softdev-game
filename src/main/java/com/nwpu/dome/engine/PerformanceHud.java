@@ -69,6 +69,7 @@ public final class PerformanceHud {
     private static final Font FONT_SMALL = Font.font("Consolas", 11);
 
     private boolean visible = false;
+    private boolean impactFrameEnabled = true;
     private double fps = 60.0;
     private double frameTimeMs = 0.0;
     private int framesInWindow = 0;
@@ -84,6 +85,20 @@ public final class PerformanceHud {
 
     public boolean isVisible() {
         return visible;
+    }
+
+    /** 同步或热切换闪黑冲击帧与 Boss 处决演出状态（默认开启，供 F3 面板展示与运行期回退）。 */
+    public void setImpactFrameEnabled(boolean enabled) {
+        this.impactFrameEnabled = enabled;
+    }
+
+    public boolean isImpactFrameEnabled() {
+        return impactFrameEnabled;
+    }
+
+    public boolean toggleImpactFrameEnabled() {
+        this.impactFrameEnabled = !this.impactFrameEnabled;
+        return this.impactFrameEnabled;
     }
 
     public double getFps() {
@@ -195,8 +210,9 @@ public final class PerformanceHud {
         String modeText = metrics.replaying() ? "回放" : (metrics.recording() ? "录制" : "实时");
         String godText = metrics.beaconInvincible() ? "无敌" : "正常";
         String bossText = metrics.bossPhase() > 0 ? ("P" + metrics.bossPhase()) : "-";
-        g.fillText(String.format(Locale.ROOT, "状态: %s | 烽塔: %s | Boss: %s | 贴图: %d",
-                modeText, godText, bossText, metrics.loadedSprites()), x + 12, y + 116);
+        String impactText = impactFrameEnabled ? "ON" : "OFF";
+        g.fillText(String.format(Locale.ROOT, "状态: %s | 烽塔: %s | Boss: %s | 冲击帧: %s | 贴图: %d",
+                modeText, godText, bossText, impactText, metrics.loadedSprites()), x + 12, y + 116);
 
         // 右侧 60 帧耗时折线图
         renderFrameGraph(g, graphX, graphY, graphW, graphH);
@@ -212,7 +228,7 @@ public final class PerformanceHud {
 
         g.setFont(FONT_SMALL);
         g.setFill(TEXT_MUTED);
-        g.fillText("[F2]回放 [F3]显隐 [F4]压测 [F5]满尘 [F6]跳波/Boss [F7]无敌 [F8]慢放 [F9]哈希 [F10]对象池 [F11]CSV [F12]结算",
+        g.fillText("[F1]冲击帧 [F2]回放 [F3]显隐 [F4]压测 [F5]满尘 [F6]跳Boss [F7]无敌 [F8]慢放 [F9]哈希 [F10]池 [F11]CSV [F12]结算",
                 x + 10, barY + 16);
         g.setFill(TEXT_ACCENT);
         g.fillText("右手:[左键]放牌 [右键]附魔 [中键/F]合成 [Q]抽 [X]抑制 [R]大招 [T]声波 · 左手:[Space/J]斩 [E/U]剑气 [C]弹反 [Shift]极闪 [Tab]冻结 [P]暂停",

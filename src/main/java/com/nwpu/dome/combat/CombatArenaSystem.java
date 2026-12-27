@@ -1339,11 +1339,16 @@ public final class CombatArenaSystem implements GameSystem {
     }
 
     public void drainVisualCues(GameJuiceManager juiceManager) {
+        drainVisualCues(juiceManager, null);
+    }
+
+    /** 纯表现层视觉线索消费重载：额外将弹幕弹反/消弹落点转发给档位 1 局部 2 帧微闪（零逻辑改动）。 */
+    public void drainVisualCues(GameJuiceManager juiceManager, com.nwpu.dome.engine.ImpactFrameOverlay impactOverlay) {
         lowerPlayerController.drainVisualCues(juiceManager);
         if (!pendingNeutralizeCues.isEmpty()) {
-            if (juiceManager != null) {
-                for (int i = 0; i < pendingNeutralizeCues.size(); i++) {
-                    NeutralizeCue cue = pendingNeutralizeCues.get(i);
+            for (int i = 0; i < pendingNeutralizeCues.size(); i++) {
+                NeutralizeCue cue = pendingNeutralizeCues.get(i);
+                if (juiceManager != null) {
                     juiceManager.spawnDustOrbs(cue.x(), cue.y(), 1);
                     juiceManager.spawnHitSparks(cue.x(), cue.y(), 0,
                             cue.reflected() ? COLOR_RESONANCE_GOLD : COLOR_RESONANCE_CYAN, 6);
@@ -1351,6 +1356,9 @@ public final class CombatArenaSystem implements GameSystem {
                         juiceManager.spawnResonanceBeam(cue.x(), cue.y(), CAPTAIN_X, CAPTAIN_HAND_Y, COLOR_RESONANCE_GOLD);
                         juiceManager.spawnBreakImpactFlipbook(cue.x(), cue.y());
                     }
+                }
+                if (impactOverlay != null) {
+                    impactOverlay.triggerLocalMicroFlash(cue.x(), cue.y());
                 }
             }
             pendingNeutralizeCues.clear();

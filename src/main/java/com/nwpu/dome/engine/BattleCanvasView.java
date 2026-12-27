@@ -155,8 +155,13 @@ public final class BattleCanvasView extends Pane {
     private static final double AUG_START_X = (LOGICAL_WIDTH - (AUG_CARD_W * 3 + AUG_CARD_GAP * 2)) * 0.5;
     private static final double AUG_CARD_Y = 278.0;
     private final P5CutInOverlay cutInOverlay;
+    private final ImpactFrameOverlay impactFrameOverlay;
     private final GameJuiceManager juiceManager;
     private final TacticalHudRenderer tacticalHudRenderer;
+    private int lastBossEnemyId = -1;
+    private double lastBossX = 880.0;
+    private double lastBossY = 478.0;
+    private int lastBossPhase = 1;
 
     private final int ashResonanceThreshold;
     private final int ashCriticalThreshold;
@@ -263,8 +268,16 @@ public final class BattleCanvasView extends Pane {
             this.combatSystem.setAssetManager(this.assetManager);
         }
         this.cutInOverlay = new P5CutInOverlay(this.assetManager);
+        this.impactFrameOverlay = new ImpactFrameOverlay(this.assetManager, session.getVisualRandom());
+        ConfigRepository initCfg = session.getConfig();
+        boolean impactEnabled = initCfg == null
+                || !"false".equalsIgnoreCase(initCfg.getConfigValue("vfx.impact_frame_enabled", "true").trim());
+        this.impactFrameOverlay.setEnabled(impactEnabled);
+        this.hud.setImpactFrameEnabled(impactEnabled);
         this.juiceManager = new GameJuiceManager(session.getVisualRandom());
         this.juiceManager.setAssetManager(this.assetManager);
+        this.juiceManager.setImpactFrameOverlay(this.impactFrameOverlay);
+        this.impactFrameOverlay.setCallbacks(buildImpactCallbacks());
         if (this.strategySystem != null) {
             this.juiceManager.setActiveSpellTierSupplier(this.strategySystem::getActiveCastCardLevel);
         }
@@ -273,6 +286,24 @@ public final class BattleCanvasView extends Pane {
             if (this.combatSystem != null) {
                 bindCombatSystemJuice(session.getEventBus());
             }
+            session.getEventBus().subscribe(GameEvent.EnemyKilled.class, e -> {
+                if (e != null && e.enemyDefId() == 5 && !session.isReplaying() && impactFrameOverlay.isEnabled()) {
+                    PlayerView lv = session.getWorld().lower();
+                    double vx = (lv != null && lv.active()) ? lv.x() : Math.max(240.0, e.x() - 220.0);
+                    double vy = (lv != null && lv.active()) ? lv.y() : 508.0;
+                    impactFrameOverlay.triggerBossExecution(e.x(), e.y(), Math.max(1, lastBossPhase), vx, vy, null);
+                }
+            });
+            session.getEventBus().subscribe(GameEvent.BreakStrikeTriggered.class, e -> {
+                if (e == null || session.isReplaying() || !impactFrameOverlay.isEnabled()) {
+                    return;
+                }
+                if (lastBossEnemyId > 0 && e.enemyId() == lastBossEnemyId) {
+                    impactFrameOverlay.triggerBossBreakFlash(e.x(), e.y(), Math.max(1, lastBossPhase));
+                } else {
+                    impactFrameOverlay.triggerLocalMicroFlash(e.x(), e.y());
+                }
+            });
             session.getEventBus().subscribe(GameEvent.AreaEffectRequest.class, e -> {
                 PlatformAnchor anchor = resolvePlatformAnchor(session.getLevelId());
                 double palmX = anchor.captainX() + 18.0;
@@ -280,10 +311,16 @@ public final class BattleCanvasView extends Pane {
                 if (e.radius() >= 1500.0 && Math.abs(e.centerY() - 360.0) < 1.0) {
                     captainCastAnimRemaining = CAPTAIN_CAST_DURATION;
                     captainCastElement = e.element() != null ? e.element() : Element.SONIC_STUN;
+                    if (this.audioEngine != null && impactFrameOverlay.isEnabled()) {
+                        this.audioEngine.duckBgm(0.18, P5CutInOverlay.IMPACT_TIME);
+                    }
                     cutInOverlay.trigger(session.getWorld().ashMark(), () -> {
                         juiceManager.addTrauma(0.85);
                         juiceManager.spawnShockwave(LOGICAL_WIDTH * 0.5, LOGICAL_HEIGHT * 0.5, 920.0, ACCENT_SYMBIOSIS);
                         juiceManager.spawnShockwave(LOGICAL_WIDTH * 0.5, LOGICAL_HEIGHT * 0.5, 680.0, ACCENT_GOLD);
+                        if (!session.isReplaying() && impactFrameOverlay.isEnabled()) {
+                            triggerUltimateImpactFrame(anchor);
+                        }
                     });
                     if (this.audioEngine != null) {
                         this.audioEngine.playUltimateCutInSfx();
@@ -299,6 +336,10 @@ public final class BattleCanvasView extends Pane {
             session.getEventBus().subscribe(GameEvent.WaveOrBossChanged.class, e -> {
                 if (e.title() != null && !e.title().isBlank()) {
                     showCompactBanner(e.title());
+                }
+                if (e.bossPhaseChanged() && e.bossPhase() >= 2 && !session.isReplaying() && impactFrameOverlay.isEnabled()) {
+                    lastBossPhase = e.bossPhase();
+                    impactFrameOverlay.triggerBossBreakFlash(lastBossX, lastBossY, e.bossPhase());
                 }
             });
             session.getEventBus().subscribe(GameEvent.WeaponEnchanted.class, e -> {
@@ -331,10 +372,10 @@ public final class BattleCanvasView extends Pane {
         this.recordingMode = !session.isReplaying()
                 && session.getCommandSource() instanceof com.nwpu.dome.replay.ReplayRecorder;
 
-        // 监听结算事件，自动展示 1-3 通关剧情结语
+        // 监听结算事件，自动展示 1-3 通关剧情结语（Boss 处决期间不弹窗遮挡演出）
         if (this.storyOverlay != null && session.getEventBus() != null) {
             session.getEventBus().subscribe(GameEvent.MatchEnded.class, e -> {
-                if (e.result() != null && e.result().victory()) {
+                if (e.result() != null && e.result().victory() && !impactFrameOverlay.isBossExecutionActive()) {
                     StoryOverlay.forLevelOutro(session.getLevelId(), e.result().endingBranch())
                             .ifPresent(this.storyOverlay::show);
                 }
@@ -532,6 +573,13 @@ public final class BattleCanvasView extends Pane {
         canvas.setOnMousePressed(e -> {
             lastMouseX = clamp(e.getX(), 0.0, LOGICAL_WIDTH);
             lastMouseY = clamp(e.getY(), 0.0, LOGICAL_HEIGHT);
+
+            // 最高优先：Boss 2.50s 处决期间鼠标任意点击立即跳过并触发单次结算
+            if (impactFrameOverlay.isBossExecutionActive()) {
+                impactFrameOverlay.skipExecution();
+                e.consume();
+                return;
+            }
 
             // 最优先：点击任意位置关闭静态剧情框
             if (storyOverlay != null && storyOverlay.isVisible()) {
@@ -1036,6 +1084,9 @@ public final class BattleCanvasView extends Pane {
                 boolean overlayBlocking = (storyOverlay != null && storyOverlay.isVisible())
                         || guideOverlay.isVisible();
                 long logicStart = System.nanoTime();
+                if (audioEngine != null) {
+                    audioEngine.updateAudioDucking(clampedDt);
+                }
                 if (storyOverlay != null) {
                     storyOverlay.update(clampedDt);
                 }
@@ -1054,6 +1105,18 @@ public final class BattleCanvasView extends Pane {
                         activeBannerElapsed = 0.0;
                     }
                 }
+                if (impactFrameOverlay.isBossExecutionActive()) {
+                    // Boss 2.50s 斩断解体处决期间：逻辑层凝滞不推进 BattleSession，仅驱动表现层、序列帧与 0.04x 微飘尘
+                    impactFrameOverlay.update(clampedDt);
+                    juiceManager.update(clampedDt);
+                    parallaxRenderer.update(clampedDt * 0.04, 0.0);
+                    lastLogicMs = (System.nanoTime() - logicStart) / 1_000_000.0;
+                    long renderStart = System.nanoTime();
+                    renderFrame();
+                    lastRenderMs = (System.nanoTime() - renderStart) / 1_000_000.0;
+                    hud.recordFrame(nowNs, lastLogicMs + lastRenderMs);
+                    return;
+                }
                 if (!overlayBlocking && !session.isReplaying()) {
                     boolean modalChoiceOpen = hasPendingWaveAugment()
                             || findPendingBranchCard(session.getWorld()) != null;
@@ -1067,16 +1130,20 @@ public final class BattleCanvasView extends Pane {
                     session.flushTacticalPauseCommands();
                     detectHandMergeBurst(session.getWorld());
                     if (combatSystem != null) {
-                        combatSystem.drainVisualCues(juiceManager);
+                        combatSystem.drainVisualCues(juiceManager, impactFrameOverlay);
                     }
+                    impactFrameOverlay.update(clampedDt);
                     juiceManager.update(clampedDt);
                     juiceManager.updateHandHover(findHandSlotAt(lastMouseX, lastMouseY), clampedDt);
                 } else if (!session.getLoop().isPaused() && !overlayBlocking) {
                     cutInOverlay.update(clampedDt);
+                    impactFrameOverlay.update(clampedDt);
                     juiceManager.update(clampedDt);
                     juiceManager.updateHandHover(findHandSlotAt(lastMouseX, lastMouseY), clampedDt);
 
-                    boolean freezeWorld = cutInOverlay.isWorldFrozen() || juiceManager.isHitstopActive();
+                    boolean freezeWorld = cutInOverlay.isWorldFrozen()
+                            || juiceManager.isHitstopActive()
+                            || impactFrameOverlay.isBlockingWorldLogic();
                     if (!freezeWorld) {
                         double scaledDt = clampedDt * session.getLoop().getTimeScale();
                         elapsedSeconds += scaledDt;
@@ -1086,12 +1153,14 @@ public final class BattleCanvasView extends Pane {
                             fixedSonicSkill.update(scaledDt);
                         }
                         updateAshOverloadWarning(scaledDt);
+                        trackLiveBoss(session.getWorld());
                         session.advance(rawDt);
+                        trackLiveBoss(session.getWorld());
                         detectHandMergeBurst(session.getWorld());
                         boolean triggeredSlash = false;
                         if (combatSystem != null) {
                             int slashesBefore = juiceManager.getActiveSlashCount();
-                            combatSystem.drainVisualCues(juiceManager);
+                            combatSystem.drainVisualCues(juiceManager, impactFrameOverlay);
                             if (juiceManager.getActiveSlashCount() > slashesBefore) {
                                 triggeredSlash = true;
                                 if (audioEngine != null) {
@@ -1208,6 +1277,10 @@ public final class BattleCanvasView extends Pane {
             timer.stop();
             timer = null;
         }
+        impactFrameOverlay.cancelAndRestoreAudio();
+        if (audioEngine != null) {
+            audioEngine.restoreBgmVolume();
+        }
         if (rightDragging || leftDraggingCard || aimCastingCard) {
             rightDragging = false;
             leftDraggingCard = false;
@@ -1318,16 +1391,160 @@ public final class BattleCanvasView extends Pane {
         return cutInOverlay;
     }
 
+    public ImpactFrameOverlay getImpactFrameOverlay() {
+        return impactFrameOverlay;
+    }
+
+    public boolean isImpactFrameEnabled() {
+        return impactFrameOverlay.isEnabled();
+    }
+
+    /** 运行期一键热开关：随时回退至无冲击帧基准表现，零重启。 */
+    public void setImpactFrameEnabled(boolean enabled) {
+        impactFrameOverlay.setEnabled(enabled);
+        hud.setImpactFrameEnabled(enabled);
+    }
+
+    public boolean toggleImpactFrameEnabled() {
+        boolean next = impactFrameOverlay.toggleEnabled();
+        hud.setImpactFrameEnabled(next);
+        session.getWorld().showToast(
+                next ? "F1 闪黑冲击帧与 Boss 处决演出: 已开启" : "F1 闪黑冲击帧与 Boss 处决演出: 已关闭（回退基准）", 1.8);
+        return next;
+    }
+
+    public PerformanceHud getPerformanceHud() {
+        return hud;
+    }
+
     public GameJuiceManager getJuiceManager() {
         return juiceManager;
+    }
+
+    private ImpactFrameOverlay.EffectCallbacks buildImpactCallbacks() {
+        return new ImpactFrameOverlay.EffectCallbacks() {
+            @Override
+            public void onSpawnFlipbook(String vfxKey, double x, double y, double size, double fps, double rotDeg) {
+                VfxFlipbookEngine fb = juiceManager.getVfxFlipbookEngine();
+                if (fb != null) {
+                    fb.spawn(vfxKey, x, y, size, fps, rotDeg, javafx.scene.effect.BlendMode.SRC_OVER);
+                }
+            }
+
+            @Override
+            public void onAddTrauma(double trauma) {
+                juiceManager.addTrauma(trauma);
+            }
+
+            @Override
+            public void onTriggerHitstop(double seconds) {
+                juiceManager.triggerHitstop(seconds);
+            }
+
+            @Override
+            public void onSpawnShockwave(double x, double y, double maxRadius, Color color) {
+                juiceManager.spawnShockwave(x, y, maxRadius, color);
+            }
+
+            @Override
+            public void onSpawnBreakStamp(double x, double y, boolean cyanAccent) {
+                juiceManager.spawnBreakStamp(x, y, cyanAccent);
+            }
+
+            @Override
+            public void onDuckBgm(double targetVolume, double durationSec) {
+                if (audioEngine != null) {
+                    audioEngine.duckBgm(targetVolume, durationSec);
+                }
+            }
+
+            @Override
+            public void onRestoreBgm() {
+                if (audioEngine != null) {
+                    audioEngine.restoreBgmVolume();
+                }
+            }
+
+            @Override
+            public void onPlayImpactBoom() {
+                if (audioEngine != null) {
+                    audioEngine.playImpactBoomSfx();
+                }
+            }
+
+            @Override
+            public void onPlaySwordSheathe() {
+                if (audioEngine != null) {
+                    audioEngine.playSwordSheatheSfx();
+                }
+            }
+
+            @Override
+            public void onPlayBreakCrack() {
+                if (audioEngine != null) {
+                    audioEngine.playSfx(AssetKeys.SFX_BREAK_STRIKE);
+                }
+            }
+        };
+    }
+
+    private void trackLiveBoss(BattleWorld world) {
+        if (world == null) {
+            return;
+        }
+        List<EnemyView> enemies = world.enemies();
+        for (int i = 0; i < enemies.size(); i++) {
+            EnemyView enemy = enemies.get(i);
+            if (enemy != null && enemy.boss() && enemy.hp() > 0) {
+                lastBossEnemyId = enemy.id();
+                lastBossX = enemy.x();
+                lastBossY = enemy.y();
+                lastBossPhase = Math.max(1, enemy.bossPhase());
+                return;
+            }
+        }
+    }
+
+    private void triggerUltimateImpactFrame(PlatformAnchor anchor) {
+        BattleWorld world = session.getWorld();
+        List<EnemyView> enemies = world.enemies();
+        double tx = 760.0;
+        double ty = 468.0;
+        for (int i = 0; i < enemies.size(); i++) {
+            EnemyView enemy = enemies.get(i);
+            if (enemy != null && enemy.hp() > 0) {
+                tx = enemy.x();
+                ty = enemy.y();
+                if (enemy.boss()) {
+                    break;
+                }
+            }
+        }
+        PlayerView lv = world.lower();
+        if (lv != null && lv.active() && !lv.downed()) {
+            impactFrameOverlay.triggerDualUltimateResonance(
+                    anchor.captainX(), anchor.captainY(),
+                    lv.x(), lv.y(), tx, ty, enemies);
+        } else {
+            impactFrameOverlay.triggerSoloCaptainBeam(
+                    anchor.captainX(), anchor.captainY(), tx, ty, enemies);
+        }
     }
 
     private void renderFrame() {
         GraphicsContext g = canvas.getGraphicsContext2D();
         BattleWorld world = session.getWorld();
 
-        // 世界层：统一应用 Trauma² 相机震屏偏移
+        // 世界层：统一应用冲击帧镜头微推缩放（绕 Boss/目标中心）+ Trauma² 相机震屏偏移
         g.save();
+        double camZoom = impactFrameOverlay.getCameraZoom();
+        if (Math.abs(camZoom - 1.0) > 0.0005) {
+            double fx = impactFrameOverlay.getCameraFocusX();
+            double fy = impactFrameOverlay.getCameraFocusY();
+            g.translate(fx, fy);
+            g.scale(camZoom, camZoom);
+            g.translate(-fx, -fy);
+        }
         g.translate(juiceManager.getShakeOffsetX(), juiceManager.getShakeOffsetY());
 
         // Layer 0: 固定单屏前哨阵地背景与柔和飘尘
@@ -1375,15 +1592,21 @@ public final class BattleCanvasView extends Pane {
         } else {
             smoothedAirTiltDeg = 0.0;
         }
-        spriteRenderer.renderLowerVanguard(g, lv, vanguardAnim, lowerAttackAnimElapsed, lowerRunPhase,
-                lowerVisualVy, juiceManager.isPlayerHitWhiteFlashing(),
-                smoothedAirTiltDeg, lowerScaleX, lowerScaleY, elapsedSeconds);
+        if (!impactFrameOverlay.isTakingOverVanguard()) {
+            spriteRenderer.renderLowerVanguard(g, lv, vanguardAnim, lowerAttackAnimElapsed, lowerRunPhase,
+                    lowerVisualVy, juiceManager.isPlayerHitWhiteFlashing(),
+                    smoothedAirTiltDeg, lowerScaleX, lowerScaleY, elapsedSeconds);
+        }
         boolean enemyFlash = targetBridge != null && targetBridge.getLastHitFlashRemaining() > 0.0;
         boolean bossCharging = combatSystem != null && combatSystem.isBossCharging();
         double bossChargeProgress = combatSystem != null ? combatSystem.getBossChargeProgress() : 0.0;
         boolean bossAttacking = combatSystem != null && combatSystem.isBossAttackAnimating();
         double bossAttackProgress = combatSystem != null ? combatSystem.getBossAttackAnimProgress() : 0.0;
+        boolean hideBossEntity = impactFrameOverlay.isHidingBossEntity();
         for (EnemyView enemy : world.enemies()) {
+            if (hideBossEntity && enemy != null && enemy.boss()) {
+                continue;
+            }
             boolean flash = enemyFlash || juiceManager.isEnemyHitFlashing(enemy.id());
             double sx = juiceManager.getEnemyScaleX(enemy.id());
             double sy = juiceManager.getEnemyScaleY(enemy.id());
@@ -1399,13 +1622,31 @@ public final class BattleCanvasView extends Pane {
             system.render(g, world);
         }
 
-        // Layer 2.5: 世界空间 Game Juice（刀光、残影、冲击波、四元素法术特效、抛物线飘字、「破！」印章）
+        // Layer 2.4: 冲击帧世界舞台底层（Boss 处决压暗黑幕、阿锈穿身 4 青白残影与 gc.clip() 斜切 Boss 两半）
+        impactFrameOverlay.renderWorldStage(g);
+
+        // Layer 2.5: 世界空间 Game Juice（刀光、残影、冲击波、四元素/殉爆序列帧、抛物线飘字、「破！」印章）
         juiceManager.renderWorldEffects(g);
+
+        // Layer 2.6: 冲击帧世界前景层（对角双层白斩、极性冲击帧与 20 条集中线、三色装甲碎块、档位 1 局部微闪）
+        impactFrameOverlay.renderWorldForeground(g);
+
+        // Layer 4: F4 压测实体群与脉冲粒子批绘制
+        stressRunner.render(g);
+
+        g.restore();
+
+        // Layer 2.7: 冲击帧屏幕空间层（战斗世界与特效层之上、顶栏/手牌 HUD 之下：余烬、魂系讨伐横幅与跳过提示）
+        impactFrameOverlay.renderScreenPass(g);
+
+        // HUD 压暗联动：全屏冲击帧/Boss 处决期间自动压暗至 0.20~0.25，平时 1.0
+        double hudDimAlpha = impactFrameOverlay.getHudDimAlpha();
+        tacticalHudRenderer.setHudAlphaScale(hudDimAlpha);
 
         // Layer 2.8: 战场与 HUD 之间的轻量径向暗角压边
         tacticalHudRenderer.renderBattlefieldVignette(g);
 
-        // Layer 3: 底部金属手牌托盘 + 左右斜切装甲战术操作坞（置于世界特效之上，绝不被技能特效遮挡）
+        // Layer 3: 底部金属手牌托盘 + 左右斜切装甲战术操作坞（位于冲击帧之上，全屏冲击帧时自动压暗）
         int selectedSlot = (localInput != null && !session.isReplaying())
                 ? (localInput.resolveSelectedCard(world.handCards()) != null
                 ? localInput.getSelectedCardSlot() : -1)
@@ -1427,19 +1668,21 @@ public final class BattleCanvasView extends Pane {
         }
         tacticalHudRenderer.renderRightStatusDock(g, world, fixedSonicSkill, session.getLevelId(),
                 session.isReplaying(), lastMouseX, lastMouseY, elapsedSeconds);
-        if (leftDraggingCard && draggingCardView != null) {
-            renderLeftCardDragFeedback(g, world, draggingCardView, lastMouseX, lastMouseY);
-        } else if (aimCastingCard && aimCastingCardView != null) {
-            renderLeftCardDragFeedback(g, world, aimCastingCardView, lastMouseX, lastMouseY);
-        } else if (rightDragging) {
-            renderAimReticle(g, lastMouseX, lastMouseY);
-        } else if (!session.isReplaying() && !session.isTacticalPaused()
-                && !hasPendingWaveAugment() && findPendingBranchCard(world) == null) {
-            // A3: 战斗中取消大面积悬停文字窗，改为紧贴光标的轻量微信息环
-            CardView selectedCard = localInput != null ? localInput.resolveSelectedCard(world.handCards()) : null;
-            boolean hasSafeMerge = LocalInputCommandSource.hasSafeLevel1MergePair(world.handCards());
-            tacticalHudRenderer.renderCursorMicroRing(g, lastMouseX, lastMouseY,
-                    selectedCard, hasSafeMerge, elapsedSeconds);
+        if (!impactFrameOverlay.isBossExecutionActive()) {
+            if (leftDraggingCard && draggingCardView != null) {
+                renderLeftCardDragFeedback(g, world, draggingCardView, lastMouseX, lastMouseY);
+            } else if (aimCastingCard && aimCastingCardView != null) {
+                renderLeftCardDragFeedback(g, world, aimCastingCardView, lastMouseX, lastMouseY);
+            } else if (rightDragging) {
+                renderAimReticle(g, lastMouseX, lastMouseY);
+            } else if (!session.isReplaying() && !session.isTacticalPaused()
+                    && !hasPendingWaveAugment() && findPendingBranchCard(world) == null) {
+                // A3: 战斗中取消大面积悬停文字窗，改为紧贴光标的轻量微信息环
+                CardView selectedCard = localInput != null ? localInput.resolveSelectedCard(world.handCards()) : null;
+                boolean hasSafeMerge = LocalInputCommandSource.hasSafeLevel1MergePair(world.handCards());
+                tacticalHudRenderer.renderCursorMicroRing(g, lastMouseX, lastMouseY,
+                        selectedCard, hasSafeMerge, elapsedSeconds);
+            }
         }
         if (session.isTacticalPaused() && !session.isReplaying()) {
             boolean hasL2Pair = LocalInputCommandSource.hasLevel2MergePair(world.handCards());
@@ -1452,11 +1695,6 @@ public final class BattleCanvasView extends Pane {
         if (hasPendingWaveAugment()) {
             renderWaveAugmentModal(g);
         }
-
-        // Layer 4: F4 压测实体群与脉冲粒子批绘制
-        stressRunner.render(g);
-
-        g.restore();
 
         // Layer 4.5: 屏幕空间磁吸贝塞尔蓝尘光球（不受相机震屏影响）
         juiceManager.renderScreenEffects(g);
@@ -1472,10 +1710,12 @@ public final class BattleCanvasView extends Pane {
                 juiceManager.getBlueDustHudScale(), beaconShieldReady, beaconShieldCd, elapsedSeconds
         );
         EnemyView activeBoss = null;
-        for (EnemyView enemy : world.enemies()) {
-            if (enemy != null && enemy.boss() && enemy.hp() > 0) {
-                activeBoss = enemy;
-                break;
+        if (!hideBossEntity) {
+            for (EnemyView enemy : world.enemies()) {
+                if (enemy != null && enemy.boss() && enemy.hp() > 0) {
+                    activeBoss = enemy;
+                    break;
+                }
             }
         }
         if (activeBoss != null) {
@@ -1489,6 +1729,7 @@ public final class BattleCanvasView extends Pane {
         if (combatSystem != null) {
             tacticalHudRenderer.renderAcquiredAugmentsBar(g, combatSystem.getAcquiredAugments());
         }
+        tacticalHudRenderer.setHudAlphaScale(1.0);
         if (session.isReplaying()) {
             renderReplayProgressBar(g, world);
         }
@@ -1520,8 +1761,10 @@ public final class BattleCanvasView extends Pane {
         );
         hud.render(g, metrics);
 
-        // Layer 7: P5 式大招特写 Cut-in（最顶层演出，低于静态剧情框）
-        cutInOverlay.render(g);
+        // Layer 7: P5 式大招特写 Cut-in（当全屏冲击帧激活时让位避免覆盖黑白极性帧）
+        if (!impactFrameOverlay.isFullScreenOverlayActive()) {
+            cutInOverlay.render(g);
+        }
 
         // Layer 8: 静态剧情弹窗 & 随时可查战术百科指南（最顶层）
         if (storyOverlay != null) {

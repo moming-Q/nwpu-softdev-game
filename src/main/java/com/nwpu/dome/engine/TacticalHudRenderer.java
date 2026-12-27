@@ -199,6 +199,7 @@ public final class TacticalHudRenderer {
     private final int ashCriticalThreshold;
     private int ultimatePointsRequired;
     private int ultimateDustCost;
+    private double hudAlphaScale = 1.0;
 
     public TacticalHudRenderer(AssetManager assetManager,
                                int ashResonanceThreshold,
@@ -215,6 +216,15 @@ public final class TacticalHudRenderer {
     public void setUltimateRequirements(int pointsRequired, int dustCost) {
         this.ultimatePointsRequired = Math.max(1, pointsRequired);
         this.ultimateDustCost = Math.max(0, dustCost);
+    }
+
+    /** 设置整套战斗 HUD 压暗缩放系数（冲击帧/Boss 处决时压至 0.20~0.25，平时为 1.0）。 */
+    public void setHudAlphaScale(double scale) {
+        this.hudAlphaScale = Double.isFinite(scale) ? clamp01(scale) : 1.0;
+    }
+
+    public double getHudAlphaScale() {
+        return hudAlphaScale;
     }
 
     // ==================== 1. 去 4 盒化顶部器物 HUD ====================
@@ -240,6 +250,7 @@ public final class TacticalHudRenderer {
             return;
         }
         g.save();
+        g.setGlobalAlpha(hudAlphaScale);
 
         // ---- 左上紧凑器物组：信标血槽 + 6px 炼金灰纹管 + 右侧蓝尘菱晶(355,36) ----
         int hp = Math.max(0, world.beaconHp());
@@ -308,11 +319,11 @@ public final class TacticalHudRenderer {
         g.strokeLine(t2, 44.5, t2, 53.5);
         if (ash >= 100) {
             double p = 0.55 + 0.45 * Math.sin(elapsedSeconds * 9.0);
-            g.setGlobalAlpha(p);
+            g.setGlobalAlpha(p * hudAlphaScale);
             g.setStroke(ACCENT_CRIMSON);
             g.setLineWidth(1.6);
             g.strokeRect(barX - 1.0, 45.0, barW + 2.0, 8.0);
-            g.setGlobalAlpha(1.0);
+            g.setGlobalAlpha(hudAlphaScale);
         }
 
         // 蓝尘菱晶数值（精确中心 320,36 承接飞球，4~5 位数与 Boss 血条左菱角留足 >=35px 间距）
@@ -367,6 +378,7 @@ public final class TacticalHudRenderer {
         double ratio = clamp01((double) boss.hp() / Math.max(1, boss.maxHp()));
 
         g.save();
+        g.setGlobalAlpha(hudAlphaScale);
         // 衬线霸主尊号
         g.setTextAlign(TextAlignment.CENTER);
         g.setFont(FONT_SERIF_BOSS);
@@ -419,9 +431,9 @@ public final class TacticalHudRenderer {
             g.setFill(OBSIDIAN_DEEP);
             g.fillRect(bx + 70.0, nextY, bw - 140.0, 18.0);
             g.setFill(ACCENT_CRIMSON);
-            g.setGlobalAlpha(0.78 + 0.22 * pulse);
+            g.setGlobalAlpha((0.78 + 0.22 * pulse) * hudAlphaScale);
             g.fillRect(bx + 71.0, nextY + 1.0, (bw - 142.0) * cp, 16.0);
-            g.setGlobalAlpha(1.0);
+            g.setGlobalAlpha(hudAlphaScale);
             g.setStroke(GOLD_BRIGHT);
             g.setLineWidth(1.2);
             g.strokeRect(bx + 70.0, nextY, bw - 140.0, 18.0);
@@ -454,6 +466,7 @@ public final class TacticalHudRenderer {
         }
         List<CardView> hand = world.handCards();
         g.save();
+        g.setGlobalAlpha(hudAlphaScale);
 
         // 轻盈底部暗影渐变托底（彻底取消厚重金属方盒子）
         g.setFill(HAND_SCRIM_GRADIENT);
@@ -616,7 +629,7 @@ public final class TacticalHudRenderer {
         if (enchantHighlight) {
             g.save();
             g.setGlobalBlendMode(BlendMode.SRC_OVER);
-            g.setGlobalAlpha(0.55 + 0.35 * mergePulse);
+            g.setGlobalAlpha((0.55 + 0.35 * mergePulse) * hudAlphaScale);
             g.setStroke(ENCHANT_HALO_GOLD);
             g.setLineWidth(7.5);
             g.strokeRoundRect(-halfW - 2.5, -halfH - 2.5, CARD_WIDTH + 5.0, CARD_HEIGHT + 5.0, 7.0, 7.0);
@@ -624,7 +637,7 @@ public final class TacticalHudRenderer {
         } else if (mergeable || card.awaitingBranchChoice()) {
             g.save();
             g.setGlobalBlendMode(BlendMode.SRC_OVER);
-            g.setGlobalAlpha(0.28 + 0.34 * mergePulse);
+            g.setGlobalAlpha((0.28 + 0.34 * mergePulse) * hudAlphaScale);
             g.setStroke(GOLD_BRIGHT);
             g.setLineWidth(5.5);
             g.strokeRoundRect(-halfW - 1.5, -halfH - 1.5, CARD_WIDTH + 3.0, CARD_HEIGHT + 3.0, 6.0, 6.0);
@@ -764,6 +777,7 @@ public final class TacticalHudRenderer {
             return;
         }
         g.save();
+        g.setGlobalAlpha(hudAlphaScale);
         double y = 558.0;
         boolean arcReady = status.arcWaveCd() <= 0.01 && !status.downed();
         boolean parryReady = status.parryCd() <= 0.01 && !status.downed();
@@ -850,6 +864,7 @@ public final class TacticalHudRenderer {
             return;
         }
         g.save();
+        g.setGlobalAlpha(hudAlphaScale);
 
         int dust = world.blueDust();
         int drawCost = world.nextDrawCost();
@@ -924,6 +939,7 @@ public final class TacticalHudRenderer {
             return;
         }
         g.save();
+        g.setGlobalAlpha(hudAlphaScale);
 
         boolean available = fixedSonicSkill != null && fixedSonicSkill.isAvailableForBattle(levelId, world);
         boolean ready = available && fixedSonicSkill.isReady() && !isReplaying;
@@ -984,6 +1000,7 @@ public final class TacticalHudRenderer {
             return;
         }
         g.save();
+        g.setGlobalAlpha(hudAlphaScale);
         double x = 16.0;
         double y = 66.0;
         int limit = Math.min(6, augments.size());
@@ -1177,6 +1194,7 @@ public final class TacticalHudRenderer {
             return;
         }
         g.save();
+        g.setGlobalAlpha(hudAlphaScale);
         g.setFill(FREEZE_SCRIM);
         g.fillRect(0.0, 0.0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
 
@@ -1273,16 +1291,17 @@ public final class TacticalHudRenderer {
     private static void drawOrnateButton(GraphicsContext g,
                                          double x, double y, double w, double h,
                                          Color fill, Color rim, double rimAlpha) {
+        double baseAlpha = g.getGlobalAlpha();
         g.setFill(fill);
         g.fillRect(x, y, w, h);
-        g.setGlobalAlpha(rimAlpha);
+        g.setGlobalAlpha(rimAlpha * baseAlpha);
         g.setStroke(rim);
         g.setLineWidth(1.2);
         g.strokeRect(x, y, w, h);
         g.setStroke(GOLD_FAINT);
         g.setLineWidth(0.7);
         g.strokeRect(x + 3.0, y + 3.0, Math.max(0.0, w - 6.0), Math.max(0.0, h - 6.0));
-        g.setGlobalAlpha(1.0);
+        g.setGlobalAlpha(baseAlpha);
     }
 
     private static void drawCornerRivets(GraphicsContext g, double x, double y, double w, double h, Color color) {

@@ -217,6 +217,7 @@ public final class GameJuiceManager {
     private final Random visualRandom;
     private AssetManager assetManager;
     private VfxFlipbookEngine vfxFlipbookEngine;
+    private ImpactFrameOverlay impactFrameOverlay;
 
     // 1. 分层顿帧与 Trauma² 震屏状态
     private double hitstopRemaining = 0.0;
@@ -424,9 +425,18 @@ public final class GameJuiceManager {
         this.vfxFlipbookEngine = assetManager != null ? new VfxFlipbookEngine(assetManager) : null;
     }
 
-    /** 返回内部对象池化的硬件 ADD 序列帧 Flipbook 引擎（未注入 AssetManager 时可能为 null）。 */
+    /** 返回内部对象池化的纯 SRC_OVER 序列帧 Flipbook 引擎（未注入 AssetManager 时可能为 null）。 */
     public VfxFlipbookEngine getVfxFlipbookEngine() {
         return vfxFlipbookEngine;
+    }
+
+    /** 绑定三档闪黑冲击帧与 Boss 处决演出覆盖层引用（供表现层协同查询）。 */
+    public void setImpactFrameOverlay(ImpactFrameOverlay overlay) {
+        this.impactFrameOverlay = overlay;
+    }
+
+    public ImpactFrameOverlay getImpactFrameOverlay() {
+        return impactFrameOverlay;
     }
 
     // ==================== 1. 分层顿帧（Hitstop） ====================

@@ -8,6 +8,7 @@ import com.nwpu.dome.api.EnemyView;
 import com.nwpu.dome.api.PlayerView;
 import com.nwpu.dome.engine.AssetManager;
 import com.nwpu.dome.engine.GameJuiceManager;
+import com.nwpu.dome.engine.ImpactFrameOverlay;
 import com.nwpu.dome.engine.P5CutInOverlay;
 import com.nwpu.dome.engine.SpriteRenderer;
 import com.nwpu.dome.engine.TacticalHudRenderer;
@@ -140,6 +141,7 @@ public final class CodexPane extends BorderPane {
     private final GameJuiceManager stageJuice = new GameJuiceManager(new Random(20260601L));
     private final GameJuiceManager sandboxJuice = new GameJuiceManager(new Random(20260602L));
     private final P5CutInOverlay sandboxCutIn;
+    private final ImpactFrameOverlay sandboxImpact;
 
     private final Canvas creatureStageCanvas = new Canvas(STAGE_W, STAGE_H);
     private final Canvas skillSandboxCanvas = new Canvas(STAGE_W, STAGE_H);
@@ -218,6 +220,41 @@ public final class CodexPane extends BorderPane {
         this.stageJuice.setAssetManager(this.assetManager);
         this.sandboxJuice.setAssetManager(this.assetManager);
         this.sandboxCutIn = new P5CutInOverlay(this.assetManager);
+        this.sandboxImpact = new ImpactFrameOverlay(this.assetManager, new Random(20260605L));
+        this.sandboxImpact.setCallbacks(new ImpactFrameOverlay.EffectCallbacks() {
+            @Override
+            public void onSpawnFlipbook(String vfxKey, double x, double y, double size, double fps, double rotDeg) {
+                VfxFlipbookEngine fb = sandboxJuice.getVfxFlipbookEngine();
+                if (fb != null) {
+                    fb.spawn(vfxKey, x, y, size, fps, rotDeg, BlendMode.SRC_OVER);
+                }
+            }
+
+            @Override
+            public void onAddTrauma(double trauma) {
+                sandboxJuice.addTrauma(trauma);
+            }
+
+            @Override
+            public void onTriggerHitstop(double seconds) {
+                sandboxJuice.triggerHitstop(seconds);
+            }
+
+            @Override
+            public void onSpawnShockwave(double x, double y, double maxRadius, Color color) {
+                sandboxJuice.spawnShockwave(x, y, maxRadius, color);
+            }
+
+            @Override
+            public void onSpawnBreakStamp(double x, double y, boolean cyanAccent) {
+                sandboxJuice.spawnBreakStamp(x, y, cyanAccent);
+            }
+        });
+        this.skillSandboxCanvas.setOnMousePressed(e -> {
+            if (sandboxImpact.isBossExecutionActive()) {
+                sandboxImpact.skipExecution();
+            }
+        });
 
         this.creatureEntries = buildCreatureEntries(this.configRepository);
         this.skillEntries = buildSkillEntries(this.configRepository);
@@ -610,6 +647,7 @@ public final class CodexPane extends BorderPane {
 
         rebuildSkillActionButtons(s);
         sandboxCutIn.cancel();
+        sandboxImpact.cancelAndRestoreAudio();
         sandboxJuice.clear();
         resetSandboxDummy();
         renderStageFrame();
@@ -636,13 +674,17 @@ public final class CodexPane extends BorderPane {
             run.setOnAction(e -> triggerSkillDemo(1));
             skillActionBar.getChildren().add(run);
         } else {
-            Button p = UiSupport.primaryButton("[立即演示 · 白垩焚天]");
+            Button p = UiSupport.secondaryButton("[白垩焚天]");
             p.setOnAction(e -> triggerUltimateDemo(20));
-            Button r = UiSupport.secondaryButton("[立即演示 · 信标脉冲]");
+            Button r = UiSupport.secondaryButton("[信标脉冲]");
             r.setOnAction(e -> triggerUltimateDemo(50));
-            Button s = UiSupport.secondaryButton("[立即演示 · 苔庭共鸣]");
+            Button s = UiSupport.secondaryButton("[苔庭共鸣]");
             s.setOnAction(e -> triggerUltimateDemo(85));
-            skillActionBar.getChildren().addAll(p, r, s);
+            Button dual = UiSupport.primaryButton("[试放 双极共鸣闪帧]");
+            dual.setOnAction(e -> triggerDualResonanceDemo());
+            Button exec = UiSupport.primaryButton("[试放 潮喉斩断处决]");
+            exec.setOnAction(e -> triggerBossExecutionDemo());
+            skillActionBar.getChildren().addAll(p, r, s, dual, exec);
         }
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
@@ -766,6 +808,7 @@ public final class CodexPane extends BorderPane {
     }
 
     private void triggerUltimateDemo(int ashMark) {
+        sandboxImpact.cancelAndRestoreAudio();
         sandboxCaptainCastRemaining = 0.45;
         sandboxCaptainCastElement = Element.SONIC_STUN;
         sandboxCutIn.trigger(ashMark, () -> {
@@ -775,6 +818,32 @@ public final class CodexPane extends BorderPane {
             applyDummyHit(260, Element.SONIC_STUN, true);
             sandboxDummyStunRemaining = 2.4;
         });
+    }
+
+    /** Tab 2 沙盒彩蛋：一键试放档位 2「双极共鸣闪帧」（阿锈 2 帧闪黑 → 0.12s → 07 2 帧闪白 → 爆发）。 */
+    public void triggerDualResonanceDemo() {
+        sandboxCutIn.cancel();
+        sandboxCaptainCastRemaining = 0.45;
+        sandboxCaptainCastElement = Element.SONIC_STUN;
+        EnemyView dummy = new EnemyView(
+                999, 4, "演武标靶 · 重甲锈犬",
+                835.0, 502.0, 26.0,
+                Math.max(1, sandboxDummyHp), sandboxDummyMaxHp,
+                false, true, 120, false, false, false, 0);
+        sandboxImpact.triggerDualUltimateResonance(212.0, 370.0, sandboxVanguardX, 508.0,
+                835.0, 480.0, List.of(dummy));
+        applyDummyHit(220, Element.SONIC_STUN, true);
+    }
+
+    /** Tab 2 沙盒彩蛋：一键试放最高光档位 3「潮喉 2.50s 斩断解体处决」。 */
+    public void triggerBossExecutionDemo() {
+        sandboxCutIn.cancel();
+        sandboxJuice.clear();
+        sandboxImpact.triggerBossExecution(820.0, 478.0, 3, 520.0, 508.0, null);
+    }
+
+    public ImpactFrameOverlay getSandboxImpact() {
+        return sandboxImpact;
     }
 
     private void applyDummyHit(int damage, Element el, boolean crit) {
@@ -842,6 +911,7 @@ public final class CodexPane extends BorderPane {
         simTimeSec += clamped;
         stageJuice.update(clamped);
         sandboxCutIn.update(clamped);
+        sandboxImpact.update(clamped);
         sandboxJuice.update(clamped);
 
         if (sandboxCaptainCastRemaining > 0.0) {
@@ -985,7 +1055,16 @@ public final class CodexPane extends BorderPane {
         // 统一等比映射至 1280×720 世界坐标（裁切有效作战带 y=148..564，零畸变、零截断）
         g.save();
         g.scale(SANDBOX_SCALE, SANDBOX_SCALE);
-        g.translate(sandboxJuice.getShakeOffsetX(), -SANDBOX_CROP_Y + sandboxJuice.getShakeOffsetY());
+        g.translate(0.0, -SANDBOX_CROP_Y);
+        double camZoom = sandboxImpact.getCameraZoom();
+        if (Math.abs(camZoom - 1.0) > 0.0005) {
+            double fx = sandboxImpact.getCameraFocusX();
+            double fy = sandboxImpact.getCameraFocusY();
+            g.translate(fx, fy);
+            g.scale(camZoom, camZoom);
+            g.translate(-fx, -fy);
+        }
+        g.translate(sandboxJuice.getShakeOffsetX(), sandboxJuice.getShakeOffsetY());
 
         // 左侧高台甲板剪影（承托拓荒者 07）
         g.setFill(PLATFORM_FILL);
@@ -1000,26 +1079,28 @@ public final class CodexPane extends BorderPane {
                 : 0.0;
         spriteRenderer.renderUpperCaptain(g, 212.0, 370.0, castProg, sandboxCaptainCastElement, simTimeSec);
 
-        // 真实渲染地面先锋阿锈（含附魔光环、攻击 3 帧表、铁壁弹反护盾）
-        PlayerView vanguard = new PlayerView(
-                true, sandboxVanguardX, 508.0, 1, 100, 100, false,
-                sandboxVanguardEnchant, sandboxVanguardEnchantRemaining);
-        SpriteRenderer.VanguardAnimState vState = sandboxVanguardAttackRemaining > 0.0
-                ? SpriteRenderer.VanguardAnimState.ATTACK
-                : SpriteRenderer.VanguardAnimState.IDLE;
-        spriteRenderer.renderLowerVanguard(g, vanguard, vState, sandboxVanguardAttackElapsed,
-                0.0, 0.0, false, 0.0, 1.0, 1.0, simTimeSec);
-        if (sandboxParryRemaining > 0.0) {
-            double pr = 86.0;
-            g.setFill(PARRY_GOLD_FILL);
-            g.fillOval(sandboxVanguardX - pr, 492.0 - pr, pr * 2.0, pr * 2.0);
-            g.setStroke(PARRY_GOLD_STROKE);
-            g.setLineWidth(3.4);
-            g.strokeOval(sandboxVanguardX - pr, 492.0 - pr, pr * 2.0, pr * 2.0);
+        // 真实渲染地面先锋阿锈（Boss 处决期间交由 ImpactFrameOverlay 呈现穿身残影与低姿收刀）
+        if (!sandboxImpact.isTakingOverVanguard()) {
+            PlayerView vanguard = new PlayerView(
+                    true, sandboxVanguardX, 508.0, 1, 100, 100, false,
+                    sandboxVanguardEnchant, sandboxVanguardEnchantRemaining);
+            SpriteRenderer.VanguardAnimState vState = sandboxVanguardAttackRemaining > 0.0
+                    ? SpriteRenderer.VanguardAnimState.ATTACK
+                    : SpriteRenderer.VanguardAnimState.IDLE;
+            spriteRenderer.renderLowerVanguard(g, vanguard, vState, sandboxVanguardAttackElapsed,
+                    0.0, 0.0, false, 0.0, 1.0, 1.0, simTimeSec);
+            if (sandboxParryRemaining > 0.0) {
+                double pr = 86.0;
+                g.setFill(PARRY_GOLD_FILL);
+                g.fillOval(sandboxVanguardX - pr, 492.0 - pr, pr * 2.0, pr * 2.0);
+                g.setStroke(PARRY_GOLD_STROKE);
+                g.setLineWidth(3.4);
+                g.strokeOval(sandboxVanguardX - pr, 492.0 - pr, pr * 2.0, pr * 2.0);
+            }
         }
 
-        // 真实渲染活体标靶怪（重甲锈犬 134px）
-        if (sandboxDummyHp > 0) {
+        // 真实渲染活体标靶怪（Boss 处决期间让位给潮喉斜切解体演出）
+        if (sandboxDummyHp > 0 && !sandboxImpact.isBossExecutionActive()) {
             EnemyView dummy = new EnemyView(
                     999, 4, "演武标靶 · 重甲锈犬",
                     835.0, 502.0, 26.0,
@@ -1033,16 +1114,21 @@ public final class CodexPane extends BorderPane {
                     false, 0.0, false, 0.0, simTimeSec);
         }
 
-        // 世界空间序列帧 VFX / 刀光 / 残影 / 飘字 / 「破！」印章
+        // 冲击帧世界舞台底层 -> 序列帧 VFX -> 冲击帧前景层
+        sandboxImpact.renderWorldStage(g);
         sandboxJuice.renderWorldEffects(g);
+        sandboxImpact.renderWorldForeground(g);
         g.restore();
 
-        // 屏幕空间特效（L3 满级真名宣召斜切横幅 + 霸屏 P5 Cut-in，同样原生 1280×720 等比无畸变！）
+        // 屏幕空间特效（冲击帧横幅 + L3 真名宣召斜切横幅 + 霸屏 P5 Cut-in，原生 1280×720 等比无畸变！）
         g.save();
         g.scale(SANDBOX_SCALE, SANDBOX_SCALE);
         g.translate(0.0, -SANDBOX_CROP_Y);
+        sandboxImpact.renderScreenPass(g);
         sandboxJuice.renderLevel3TrueNameBanner(g);
-        sandboxCutIn.render(g);
+        if (!sandboxImpact.isFullScreenOverlayActive()) {
+            sandboxCutIn.render(g);
+        }
         g.restore();
 
         g.restore();

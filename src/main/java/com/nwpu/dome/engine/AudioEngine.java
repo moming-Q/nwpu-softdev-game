@@ -49,6 +49,8 @@ public final class AudioEngine {
     public static final String SFX_HIT_IMPACT = "audio/sfx_hit_impact.wav";
     public static final String ULTIMATE_CUTIN_SFX_KEY = "audio/sfx_ultimate_cutin.wav";
     public static final String SFX_ENCHANT_LOW_WARN = "audio/sfx_enchant_low.wav";
+    public static final String SFX_IMPACT_BOOM = "audio/sfx_impact_boom.wav";
+    public static final String SFX_SWORD_SHEATHE = "audio/sfx_sword_sheathe.wav";
 
     private final Map<String, AudioClip> sfxCache = new HashMap<>();
     private final Set<String> missingAudioKeys = new HashSet<>();
@@ -69,6 +71,9 @@ public final class AudioEngine {
     private boolean sfxVolumeJitterEnabled = true;
     private boolean hardwarePlaybackEnabled = System.getProperty("surefire.test.class.path") == null;
     private double lastEffectiveSfxVolume = 0.0;
+    private boolean bgmDucked = false;
+    private double bgmDuckTargetVolume = 1.0;
+    private double bgmDuckRemainingSeconds = 0.0;
 
     /**
      * 播放循环背景音乐。若目标曲目与当前正在播放曲目一致，则平滑维持不重启。
@@ -218,6 +223,74 @@ public final class AudioEngine {
         playSfx(ULTIMATE_CUTIN_SFX_KEY);
     }
 
+    /**
+     * 播放冲击帧色彩回归/Boss 处决低频重击轰鸣（缺失外部文件时自动程序化合成）。
+     */
+    public void playImpactBoomSfx() {
+        playSfx(SFX_IMPACT_BOOM);
+    }
+
+    /**
+     * 播放阿锈穿身拔刀/收刀清冽金属刃鸣（缺失外部文件时自动程序化合成）。
+     */
+    public void playSwordSheatheSfx() {
+        playSfx(SFX_SWORD_SHEATHE);
+    }
+
+    /**
+     * 临时压低或静默 BGM 音量（Audio Ducking），不覆盖用户原 {@link #bgmVolume} 设置；
+     * 到达 {@code durationSec} 或调用 {@link #restoreBgmVolume()} 后立即无损恢复原音量。
+     */
+    public void duckBgm(double targetVolume, double durationSec) {
+        double clampedTarget = clampVolume(targetVolume);
+        if (!Double.isFinite(durationSec) || durationSec <= 0.0) {
+            restoreBgmVolume();
+            return;
+        }
+        this.bgmDucked = true;
+        this.bgmDuckTargetVolume = clampedTarget;
+        this.bgmDuckRemainingSeconds = durationSec;
+        applyBgmVolume();
+    }
+
+    /**
+     * 使用真实帧耗时推进 BGM 静默/压低计时器，到期自动无损恢复原音量。
+     */
+    public void updateAudioDucking(double realDt) {
+        if (!bgmDucked || !Double.isFinite(realDt) || realDt <= 0.0) {
+            return;
+        }
+        bgmDuckRemainingSeconds -= realDt;
+        if (bgmDuckRemainingSeconds <= 0.0) {
+            restoreBgmVolume();
+        }
+    }
+
+    /**
+     * 强制解除 BGM 静默/压低状态并恢复用户原始音量（幂等、安全，防止下一局静音）。
+     */
+    public void restoreBgmVolume() {
+        boolean wasDucked = this.bgmDucked;
+        this.bgmDucked = false;
+        this.bgmDuckTargetVolume = 1.0;
+        this.bgmDuckRemainingSeconds = 0.0;
+        if (wasDucked) {
+            applyBgmVolume();
+        }
+    }
+
+    public boolean isBgmDucked() {
+        return bgmDucked;
+    }
+
+    public double getBgmDuckRemainingSeconds() {
+        return bgmDuckRemainingSeconds;
+    }
+
+    public double getEffectiveBgmVolume() {
+        return computeEffectiveBgmVolume();
+    }
+
     public void setBossIntensity(boolean intense) {
         this.bossIntensity = intense;
         applyBgmVolume();
@@ -327,6 +400,7 @@ public final class AudioEngine {
      * 安全停止并释放全部 {@link MediaPlayer} 资源，清空 {@link AudioClip} 缓存。
      */
     public void dispose() {
+        restoreBgmVolume();
         stopBgm();
         sfxCache.clear();
         missingAudioKeys.clear();
@@ -349,7 +423,11 @@ public final class AudioEngine {
             return 0.0;
         }
         double factor = bossIntensity ? BOSS_INTENSITY_FACTOR : NORMAL_INTENSITY_FACTOR;
-        return masterVolume * bgmVolume * factor;
+        double base = clampVolume(masterVolume * bgmVolume * factor);
+        if (bgmDucked) {
+            return Math.min(base, bgmDuckTargetVolume);
+        }
+        return base;
     }
 
     private double computeEffectiveSfxVolume() {

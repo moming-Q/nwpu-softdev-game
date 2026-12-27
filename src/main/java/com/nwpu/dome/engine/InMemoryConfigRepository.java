@@ -99,7 +99,8 @@ public final class InMemoryConfigRepository implements ConfigRepository {
             Map.entry("boss.fixed_sonic_cooldown", "12.0"),
             Map.entry("hazard.l1_updraft_gravity_scale", "0.55"),
             Map.entry("hazard.l2_glass_dash_scale", "1.35"),
-            Map.entry("hazard.l3_sandtide_interval", "14.0")
+            Map.entry("hazard.l3_sandtide_interval", "14.0"),
+            Map.entry("vfx.impact_frame_enabled", "true")
     );
 
     @Override

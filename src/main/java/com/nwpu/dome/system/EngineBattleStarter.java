@@ -89,6 +89,7 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
             activeBattleView.stop();
             activeBattleView = null;
         }
+        audioEngine.restoreBgmVolume();
         activeRecorder = null;
     }
 
@@ -257,6 +258,7 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
         TacticalCursorFactory.applyToScene(scene);
 
         AtomicBoolean resolved = new AtomicBoolean(false);
+        AtomicBoolean settlementDispatched = new AtomicBoolean(false);
         eventBus.subscribe(GameEvent.MatchEnded.class, event -> {
             if (isReplaying || !resolved.compareAndSet(false, true)) {
                 return;
@@ -267,10 +269,23 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
             if (!finishedReplay.isCompleted()) {
                 finishedReplay.markCompleted(world.tick(), session.computeDeterministicHash());
             }
-            Platform.runLater(() -> {
-                stopActiveBattle();
-                onFinished.accept(new BattleOutcome(event.result(), finishedReplay));
-            });
+            BattleOutcome outcome = new BattleOutcome(event.result(), finishedReplay);
+            Runnable finishOnce = () -> {
+                if (!settlementDispatched.compareAndSet(false, true)) {
+                    return;
+                }
+                Platform.runLater(() -> {
+                    audioEngine.restoreBgmVolume();
+                    stopActiveBattle();
+                    onFinished.accept(outcome);
+                });
+            };
+            ImpactFrameOverlay impact = view.getImpactFrameOverlay();
+            if (impact != null && impact.isEnabled() && impact.isBossExecutionActive()) {
+                impact.setOnBossExecutionComplete(finishOnce);
+            } else {
+                finishOnce.run();
+            }
         });
 
         bindBattleKeys(scene, stage, request, seed, session, localInput, lowerAutoAi, upperAiActive,
@@ -308,6 +323,16 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
             if (code == KeyCode.TAB || code == KeyCode.SPACE) {
                 // 吞掉 TAB 与 SPACE，防止 JavaFX 焦点漂移到按钮
                 e.consume();
+            }
+
+            // 最高优先：Boss 2.50s 斩断解体处决期间，按 Space / Enter / Esc 一键跳过并严格执行单次结算
+            ImpactFrameOverlay impactOverlay = view.getImpactFrameOverlay();
+            if (impactOverlay != null && impactOverlay.isBossExecutionActive()) {
+                if (code == KeyCode.SPACE || code == KeyCode.ENTER || code == KeyCode.ESCAPE) {
+                    e.consume();
+                    impactOverlay.skipExecution();
+                }
+                return;
             }
 
             if (storyOverlay.isVisible()) {
@@ -368,6 +393,10 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
             }
 
             switch (code) {
+                case F1 -> {
+                    view.toggleImpactFrameEnabled();
+                    return;
+                }
                 case F2 -> {
                     if (!session.isReplaying() && activeRecorder != null && activeRecorder.isRecording()) {
                         ReplayLog log = activeRecorder.finish(

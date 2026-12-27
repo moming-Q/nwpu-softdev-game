@@ -40,7 +40,8 @@ INSERT OR IGNORE INTO game_config (config_key, config_value, remark) VALUES
     ('boss.fixed_sonic_cooldown',    '12.0', '1-3 Boss关固定赠送声波打断技能冷却(秒)'),
     ('hazard.l1_updraft_gravity_scale','0.55','1-1 灰井出口上升气流重力缩放系数'),
     ('hazard.l2_glass_dash_scale',   '1.35', '1-2 玻璃化公路滑面冲刺滑行倍率'),
-    ('hazard.l3_sandtide_interval',  '14.0', '1-3 潮喉沙渊贴地沙潮波触发间隔(秒)');
+    ('hazard.l3_sandtide_interval',  '14.0', '1-3 潮喉沙渊贴地沙潮波触发间隔(秒)'),
+    ('vfx.impact_frame_enabled',     'true', '是否启用闪黑冲击帧与Boss斩断解体处决演出');
 
 -- 3. 落灰原 4 种机制怪 + 三阶段 Boss《潮喉》
 INSERT OR IGNORE INTO enemy_def (id, name, hp, speed, damage, blue_dust_reward, score_reward, behavior, airborne, shielded, is_boss) VALUES

@@ -129,9 +129,11 @@ public final class AssetManager {
 
     private final Map<String, Image> imageCache = new HashMap<>();
     private final Map<String, Image> hitFlashCache = new HashMap<>();
+    private final Map<String, Image> blackSilhouetteCache = new HashMap<>();
     private final Map<String, Image> cyanSilhouetteCache = new HashMap<>();
     private final Map<String, Image[]> spriteSheetCache = new HashMap<>();
     private final Map<String, Image[]> spriteSheetHitFlashCache = new HashMap<>();
+    private final Map<String, Image[]> spriteSheetBlackSilhouetteCache = new HashMap<>();
     private final Map<String, Image[]> spriteSheetCyanSilhouetteCache = new HashMap<>();
     private final Map<String, Image[]> autoFlipbookCache = new HashMap<>();
     private final Map<String, Image[]> autoFlipbookHitFlashCache = new HashMap<>();
@@ -284,6 +286,65 @@ public final class AssetManager {
         Image flash = buildWhiteSilhouette(baseOpt.get());
         hitFlashCache.put(assetKey, flash);
         return Optional.of(flash);
+    }
+
+    /**
+     * 获取某贴图的内存预生成“纯黑剪影帧”（{@code alpha > 20} 像素统一写入 {@code 0xFF080A0E}，
+     * 供白底闪黑极性冲击帧零离线文件渲染，且替换原画 PNG 时自动 100% 同步）。
+     */
+    public Optional<Image> getBlackSilhouetteImage(String assetKey) {
+        if (assetKey == null || assetKey.isBlank()) {
+            return Optional.empty();
+        }
+        if (blackSilhouetteCache.containsKey(assetKey)) {
+            return Optional.ofNullable(blackSilhouetteCache.get(assetKey));
+        }
+        Optional<Image> baseOpt = getImage(assetKey);
+        if (baseOpt.isEmpty()) {
+            blackSilhouetteCache.put(assetKey, null);
+            return Optional.empty();
+        }
+        try {
+            Image black = buildBlackSilhouette(baseOpt.get());
+            blackSilhouetteCache.put(assetKey, black);
+            return Optional.of(black);
+        } catch (Throwable t) {
+            LOGGER.log(Level.FINE, "预生成纯黑剪影帧失败: " + assetKey, t);
+            blackSilhouetteCache.put(assetKey, null);
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * 获取水平精灵表每一帧对应的内存预生成“纯黑剪影帧”数组（{@code alpha > 20} 写入 {@code 0xFF080A0E}）。
+     * 缺图、{@code frameCount <= 0} 或无头环境失败时安全返回 {@link Optional#empty()}。
+     */
+    public Optional<Image[]> getSpriteSheetBlackSilhouetteFrames(String assetKey, int frameCount) {
+        if (assetKey == null || assetKey.isBlank() || frameCount <= 0) {
+            return Optional.empty();
+        }
+        String cacheKey = assetKey + "#" + frameCount;
+        if (spriteSheetBlackSilhouetteCache.containsKey(cacheKey)) {
+            return Optional.ofNullable(spriteSheetBlackSilhouetteCache.get(cacheKey));
+        }
+        Optional<Image[]> framesOpt = getSpriteSheetFrames(assetKey, frameCount);
+        if (framesOpt.isEmpty()) {
+            spriteSheetBlackSilhouetteCache.put(cacheKey, null);
+            return Optional.empty();
+        }
+        try {
+            Image[] srcFrames = framesOpt.get();
+            Image[] blackFrames = new Image[srcFrames.length];
+            for (int i = 0; i < srcFrames.length; i++) {
+                blackFrames[i] = buildBlackSilhouette(srcFrames[i]);
+            }
+            spriteSheetBlackSilhouetteCache.put(cacheKey, blackFrames);
+            return Optional.of(blackFrames);
+        } catch (Throwable t) {
+            LOGGER.log(Level.FINE, "预生成精灵表纯黑剪影帧失败: " + cacheKey, t);
+            spriteSheetBlackSilhouetteCache.put(cacheKey, null);
+            return Optional.empty();
+        }
     }
 
     /**
@@ -621,8 +682,9 @@ public final class AssetManager {
                 loaded++;
                 try {
                     getHitFlashImage(key);
+                    getBlackSilhouetteImage(key);
                 } catch (Throwable t) {
-                    LOGGER.log(Level.FINE, "预生成受击闪白帧失败，保留主贴图: " + key, t);
+                    LOGGER.log(Level.FINE, "预生成黑白剪影帧失败，保留主贴图: " + key, t);
                 }
             }
         }
@@ -733,6 +795,42 @@ public final class AssetManager {
         }
     }
 
+    /** 极性冲击帧纯黑剪影 ARGB 色值（{@code alpha > 20} 写入 {@code 0xFF080A0E}）。 */
+    public static final int BLACK_SILHOUETTE_ARGB = 0xFF080A0E;
+    private static final int BLACK_SILHOUETTE_ALPHA_THRESHOLD = 20;
+
+    /**
+     * 将源贴图转换为纯黑剪影：遍历像素，将 {@code alpha > 20} 写入 {@code 0xFF080A0E}，其余透明。
+     */
+    public static Image buildBlackSilhouette(Image source) {
+        if (source == null) {
+            return null;
+        }
+        int w = (int) source.getWidth();
+        int h = (int) source.getHeight();
+        if (w <= 0 || h <= 0) {
+            return source;
+        }
+        PixelReader reader = source.getPixelReader();
+        if (reader == null) {
+            return source;
+        }
+        WritableImage out = new WritableImage(w, h);
+        PixelWriter writer = out.getPixelWriter();
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int argb = reader.getArgb(x, y);
+                int alpha = (argb >>> 24) & 0xFF;
+                if (alpha > BLACK_SILHOUETTE_ALPHA_THRESHOLD) {
+                    writer.setArgb(x, y, BLACK_SILHOUETTE_ARGB);
+                } else {
+                    writer.setArgb(x, y, 0x00000000);
+                }
+            }
+        }
+        return out;
+    }
+
     private static Image buildWhiteSilhouette(Image source) {
         return buildTintedSilhouette(source, 1.0, 1.0, 1.0, 1.0);
     }
@@ -765,9 +863,11 @@ public final class AssetManager {
     public void clear() {
         imageCache.clear();
         hitFlashCache.clear();
+        blackSilhouetteCache.clear();
         cyanSilhouetteCache.clear();
         spriteSheetCache.clear();
         spriteSheetHitFlashCache.clear();
+        spriteSheetBlackSilhouetteCache.clear();
         spriteSheetCyanSilhouetteCache.clear();
         autoFlipbookCache.clear();
         autoFlipbookHitFlashCache.clear();

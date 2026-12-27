@@ -36,7 +36,9 @@ public final class ProceduralSfxSynthesizer {
                  AssetKeys.SFX_CARD_MERGE,
                  AssetKeys.SFX_SONIC_INTERRUPT,
                  AudioEngine.ULTIMATE_CUTIN_SFX_KEY,
-                 AudioEngine.SFX_ENCHANT_LOW_WARN -> true;
+                 AudioEngine.SFX_ENCHANT_LOW_WARN,
+                 AudioEngine.SFX_IMPACT_BOOM,
+                 AudioEngine.SFX_SWORD_SHEATHE -> true;
             default -> false;
         };
     }
@@ -55,6 +57,8 @@ public final class ProceduralSfxSynthesizer {
             case AssetKeys.SFX_SONIC_INTERRUPT -> synthSonicInterrupt();
             case AudioEngine.ULTIMATE_CUTIN_SFX_KEY -> synthUltimateCutIn();
             case AudioEngine.SFX_ENCHANT_LOW_WARN -> synthEnchantLowWarn();
+            case AudioEngine.SFX_IMPACT_BOOM -> synthImpactBoom();
+            case AudioEngine.SFX_SWORD_SHEATHE -> synthSwordSheathe();
             default -> new double[0];
         };
         applySoftLimiter(raw);
@@ -311,6 +315,79 @@ public final class ProceduralSfxSynthesizer {
                     ? Math.sin(TWO_PI * 1568.0 * t2) * attackDecayEnv(t2, 0.004, 0.038) * 0.48
                     : 0.0;
             out[i] = first + second;
+        }
+        return out;
+    }
+
+    private static double[] synthImpactBoom() {
+        int n = (int) Math.round(SAMPLE_RATE * 0.64);
+        double[] out = new double[n];
+        Random rng = new Random(0xB00A2026L);
+        SvfFilter rumbleFilter = new SvfFilter();
+        SvfFilter crackFilter = new SvfFilter();
+        double subPhase = 0.0;
+        double punchPhase = 0.0;
+
+        for (int i = 0; i < n; i++) {
+            double t = (double) i / SAMPLE_RATE;
+            double p = (double) i / n;
+
+            // 深沉电影级低频冲击下潜（130Hz -> 28Hz）
+            double subFreq = expSweep(130.0, 28.0, Math.min(1.0, p * 1.25));
+            subPhase += TWO_PI * subFreq / SAMPLE_RATE;
+            double sub = Math.sin(subPhase) * attackDecayEnv(t, 0.003, 0.22) * 1.15;
+
+            // 中低频胸腔压迫感重击（260Hz -> 62Hz）
+            double punchFreq = expSweep(260.0, 62.0, Math.min(1.0, p * 1.8));
+            punchPhase += TWO_PI * punchFreq / SAMPLE_RATE;
+            double punch = Math.sin(punchPhase) * attackDecayEnv(t, 0.002, 0.09) * 0.65;
+
+            // 宽频冲击气浪与瞬态撕裂噪声
+            double noise = rng.nextDouble() * 2.0 - 1.0;
+            double rumble = rumbleFilter.processBandpass(noise, expSweep(460.0, 120.0, p), 1.4)
+                    * attackDecayEnv(t, 0.006, 0.24) * 0.85;
+            double crack = (t <= 0.075)
+                    ? crackFilter.processBandpass(noise, expSweep(3400.0, 900.0, t / 0.075), 1.8)
+                    * Math.exp(-t * 52.0) * 0.72
+                    : 0.0;
+
+            out[i] = (sub + punch + rumble + crack) * 1.1;
+        }
+        return out;
+    }
+
+    private static double[] synthSwordSheathe() {
+        int n = (int) Math.round(SAMPLE_RATE * 0.28);
+        double[] out = new double[n];
+        Random rng = new Random(0x54EA74EL);
+        SvfFilter hissFilter = new SvfFilter();
+        double ringPhase = 0.0;
+
+        for (int i = 0; i < n; i++) {
+            double t = (double) i / SAMPLE_RATE;
+            double p = (double) i / n;
+
+            // 清冽高频拔刀/归鞘金属刃鸣（2450Hz -> 4200Hz 微扬泛音）
+            double ringFreq = expSweep(2450.0, 4200.0, Math.min(1.0, p * 1.4));
+            ringPhase += TWO_PI * ringFreq / SAMPLE_RATE;
+            double ring = (Math.sin(ringPhase) * 0.45
+                    + Math.sin(ringPhase * 1.498) * 0.24) * attackDecayEnv(t, 0.004, 0.085);
+
+            // 高频空气破风划过声
+            double noise = rng.nextDouble() * 2.0 - 1.0;
+            double hiss = hissFilter.processBandpass(noise, expSweep(5600.0, 1900.0, p), 3.0)
+                    * attackDecayEnv(t, 0.006, 0.072) * 0.75;
+
+            // 0.13s 归鞘清脆金属卡榫声
+            double clickT = t - 0.13;
+            double click = 0.0;
+            if (clickT > 0.0) {
+                double clickEnv = Math.min(1.0, clickT / 0.0012) * Math.exp(-clickT * 38.0);
+                click = (Math.sin(TWO_PI * 3120.0 * clickT) * 0.55
+                        + Math.sin(TWO_PI * 4680.0 * clickT) * 0.35) * clickEnv * 0.68;
+            }
+
+            out[i] = (ring + hiss + click) * 1.15;
         }
         return out;
     }

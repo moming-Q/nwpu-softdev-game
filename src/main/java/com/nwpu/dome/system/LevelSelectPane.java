@@ -46,11 +46,13 @@ public final class LevelSelectPane extends BorderPane {
                            Runnable onBack,
                            Map<Integer, Integer> bestScoresByLevel) {
         getStyleClass().add("m4-root");
+        setMinSize(0, 0);
         Map<Integer, Integer> safeBestScores = bestScoresByLevel == null ? Map.of() : bestScoresByLevel;
 
         this.backdrop = new CoverBackdropCanvas(CoverBackdropCanvas.ScrimMode.LEVEL_SHOWCASE);
         this.backdrop.setManaged(false);
         getChildren().add(0, backdrop);
+        this.backdrop.toBack();
 
         List<ConfigRepository.LevelDef> levels = configRepository.loadLevels();
         Set<Integer> bossEnemyIds = new HashSet<>();
@@ -76,7 +78,9 @@ public final class LevelSelectPane extends BorderPane {
         identity.getStyleClass().add("m4-muted");
         HBox topStrip = new HBox(18, backBtn, chapterStamp, topSpacer, identity);
         topStrip.setAlignment(Pos.CENTER_LEFT);
-        topStrip.setPadding(new Insets(20, 34, 10, 34));
+        topStrip.setPadding(new Insets(14, 34, 6, 34));
+        topStrip.setMinHeight(Region.USE_PREF_SIZE);
+        topStrip.setMaxHeight(Region.USE_PREF_SIZE);
         setTop(topStrip);
 
         // 右侧紧凑暗黑战术卷宗（380px）
@@ -113,7 +117,7 @@ public final class LevelSelectPane extends BorderPane {
         launchBtn.setPrefHeight(44);
         launchBtn.setDisable(levels.isEmpty());
 
-        VBox dossierPanel = new VBox(10,
+        VBox dossierPanel = new VBox(8,
                 dossierKicker, dossierTitle, dossierMeta, dossierScore, dossierTags,
                 dossierRule,
                 modeHeading, commander, dualSync, upperOnly,
@@ -125,14 +129,18 @@ public final class LevelSelectPane extends BorderPane {
 
         VBox rightWrap = new VBox(dossierPanel);
         rightWrap.setAlignment(Pos.CENTER_RIGHT);
-        rightWrap.setPadding(new Insets(12, 34, 16, 12));
+        rightWrap.setMinHeight(0);
+        rightWrap.setPadding(new Insets(6, 34, 8, 12));
         setRight(rightWrap);
 
         // 底部水平蚀刻暗铜金远征路线节点（I · 灰井出口 ━━ II · 玻璃化公路 ━━ III · 潮喉沙渊 [BOSS]）
         ToggleGroup levelGroup = new ToggleGroup();
         HBox routeRow = new HBox(0);
         routeRow.setAlignment(Pos.CENTER);
-        routeRow.setPadding(new Insets(12, 42, 30, 42));
+        routeRow.setFillHeight(false);
+        routeRow.setMinHeight(Region.USE_PREF_SIZE);
+        routeRow.setMaxHeight(Region.USE_PREF_SIZE);
+        routeRow.setPadding(new Insets(8, 42, 22, 42));
 
         Runnable[] updateDossierRef = new Runnable[1];
         for (int i = 0; i < levels.size(); i++) {
@@ -233,8 +241,10 @@ public final class LevelSelectPane extends BorderPane {
         String shortName = stripLevelNumber(level.name());
         Label mainLabel = new Label(roman + " · " + shortName + (hasBoss ? "  [BOSS]" : ""));
         mainLabel.getStyleClass().add("m4-section-title");
+        mainLabel.setWrapText(false);
         Label subLabel = UiSupport.muted(hasBoss ? "终局巨兽 · 声波强打断"
                 : ((bestScore != null && bestScore > 0) ? ("已通关 · " + bestScore) : (level.waves().size() + " 波守备")));
+        subLabel.setWrapText(false);
 
         VBox graphic = new VBox(2, mainLabel, subLabel);
         graphic.setAlignment(Pos.CENTER);
@@ -243,6 +253,9 @@ public final class LevelSelectPane extends BorderPane {
         node.setGraphic(graphic);
         node.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
         node.setMinWidth(210);
+        node.setMinHeight(62);
+        node.setPrefHeight(66);
+        node.setMaxHeight(70);
         node.getStyleClass().add("m4-route-node");
         return node;
     }
@@ -261,8 +274,11 @@ public final class LevelSelectPane extends BorderPane {
                                               boolean selected) {
         Label titleLabel = new Label(title);
         titleLabel.getStyleClass().add("m4-section-title");
+        titleLabel.setWrapText(false);
         Label descLabel = UiSupport.muted(description);
         descLabel.setWrapText(true);
+        descLabel.setPrefWidth(298);
+        descLabel.setMaxWidth(298);
         VBox graphic = new VBox(2, titleLabel, descLabel);
         graphic.setAlignment(Pos.CENTER_LEFT);
         graphic.setMaxWidth(Double.MAX_VALUE);

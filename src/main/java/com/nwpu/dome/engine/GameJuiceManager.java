@@ -59,8 +59,8 @@ public final class GameJuiceManager {
     /** COMBO 连击维持窗口（秒）。 */
     public static final double COMBO_WINDOW_SECONDS = 2.5;
 
-    /** 顶部蓝尘 HUD 图标磁吸终点 X 坐标（逻辑分辨率 1280×720）。 */
-    public static final double HUD_DUST_TARGET_X = 355.0;
+    /** 顶部蓝尘 HUD 图标磁吸终点 X 坐标（逻辑分辨率 1280×720，与 Boss 魂系血条左端保持充裕留白）。 */
+    public static final double HUD_DUST_TARGET_X = 320.0;
     /** 顶部蓝尘 HUD 图标磁吸终点 Y 坐标（逻辑分辨率 1280×720）。 */
     public static final double HUD_DUST_TARGET_Y = 36.0;
 
@@ -123,6 +123,10 @@ public final class GameJuiceManager {
     private static final Color COLOR_SONIC_WAVE = Color.rgb(190, 242, 255, 0.96);
     private static final Color COLOR_GALE_OUTER = Color.rgb(148, 246, 255, 0.76);
     private static final Color COLOR_GALE_GOLD_ACCENT = Color.rgb(255, 228, 140, 0.82);
+    private static final Color COLOR_HEAT_SCORCH_POOL = Color.rgb(22, 10, 6, 0.28);
+    private static final Color COLOR_HEAT_GROUND_GLOW = Color.rgb(255, 140, 42, 0.18);
+    private static final Color COLOR_SPORE_DEEP_POOL = Color.rgb(12, 54, 34, 0.30);
+    private static final Color COLOR_SPORE_MID_POOL = Color.rgb(38, 152, 92, 0.18);
 
     // 四元素差异化刀光预缓存色板（零每帧 Color.web / Color.color，纯 SRC_OVER）
     private static final Color COLOR_SLASH_INK_SMOKE = Color.rgb(14, 32, 41, 0.86);
@@ -422,31 +426,24 @@ public final class GameJuiceManager {
     }
 
     /**
-     * 生成四元素战术法术特效：优先走 {@link VfxFlipbookEngine} 硬件 ADD/SCREEN 序列帧，
+     * 生成四元素战术法术特效：优先走 {@link VfxFlipbookEngine} 硬件 ADD/SCREEN 手绘序列帧，
+     * 命中播放时仅叠加轻量地面压暗/火星/闪核点缀，不再重复绘制大块程序替代图；
      * 缺图时自动回退至预烘焙软光笔触纹理（彻底告别几何六边形与扁平矩形竖条）。
      */
     public void spawnElementalSpellVfx(double x, double y, double radius, Element element) {
         if (element == null) {
             return;
         }
-        double clampedR = Math.max(48.0, Math.min(radius, 420.0));
-        if (vfxFlipbookEngine != null) {
-            String key = switch (element) {
-                case PURIFY_HEAT -> VfxFlipbookEngine.VFX_HEAT_PILLAR;
-                case SPORE_SLOW -> VfxFlipbookEngine.VFX_SPORE_BURST;
-                case SONIC_STUN -> VfxFlipbookEngine.VFX_SONIC_BLAST;
-                case GALE_KNOCKBACK -> VfxFlipbookEngine.VFX_GALE_SLASH;
-            };
-            BlendMode mode = (element == Element.SPORE_SLOW) ? BlendMode.SCREEN : BlendMode.ADD;
-            if (vfxFlipbookEngine.spawn(key, x, y, clampedR * 2.2, 20.0, 0.0, mode)) {
-                return;
-            }
+        if (trySpawnElementalFlipbook(x, y, radius, element)) {
+            return;
         }
+        double clampedR = Math.max(48.0, Math.min(radius, 420.0));
         ElementalSpellVfx vfx = spellVfxPool.acquire();
         vfx.x = x;
         vfx.y = y;
         vfx.radius = clampedR;
         vfx.element = element;
+        vfx.flipbookAccentOnly = false;
         vfx.age = 0.0;
         vfx.life = switch (element) {
             case PURIFY_HEAT -> 0.62;
@@ -456,6 +453,88 @@ public final class GameJuiceManager {
         };
         vfx.seed = visualRandom.nextDouble() * Math.PI * 2.0;
         activeSpellVfx.add(vfx);
+    }
+
+    private boolean trySpawnElementalFlipbook(double x, double y, double radius, Element element) {
+        if (vfxFlipbookEngine == null || element == null) {
+            return false;
+        }
+        double clampedR = Math.max(48.0, Math.min(radius, 420.0));
+        return switch (element) {
+            case PURIFY_HEAT -> {
+                double size = Math.max(210.0, clampedR * 2.1);
+                boolean ok = vfxFlipbookEngine.spawn(
+                        VfxFlipbookEngine.VFX_HEAT_PILLAR, x, y - size * 0.42, size, 18.0, 0.0, BlendMode.ADD);
+                if (ok) {
+                    spawnHitSparks(x, y - 8.0, 0, COLOR_HEAT_MID, 6);
+                    spawnFlipbookAccent(x, y, clampedR, element, 0.56);
+                }
+                yield ok;
+            }
+            case SPORE_SLOW -> {
+                double size = Math.max(195.0, clampedR * 2.0);
+                boolean ok = vfxFlipbookEngine.spawn(
+                        VfxFlipbookEngine.VFX_SPORE_BURST, x, y - 10.0, size, 12.0, 0.0, BlendMode.SRC_OVER);
+                if (ok) {
+                    spawnFlipbookAccent(x, y, clampedR, element, 0.68);
+                }
+                yield ok;
+            }
+            case SONIC_STUN -> {
+                double size = Math.max(210.0, clampedR * 2.1);
+                boolean ok = vfxFlipbookEngine.spawn(
+                        VfxFlipbookEngine.VFX_SONIC_BLAST, x, y, size, 20.0, 0.0, BlendMode.ADD);
+                if (ok) {
+                    spawnFlipbookAccent(x, y, clampedR, element, 0.22);
+                }
+                yield ok;
+            }
+            case GALE_KNOCKBACK -> {
+                double size = Math.max(230.0, clampedR * 2.2);
+                boolean ok = vfxFlipbookEngine.spawn(
+                        VfxFlipbookEngine.VFX_GALE_SLASH, x, y - 6.0, size, 22.0, 0.0, BlendMode.ADD);
+                if (ok) {
+                    spawnHitSparks(x, y, 1, COLOR_GALE_OUTER, 4);
+                }
+                yield ok;
+            }
+        };
+    }
+
+    private void spawnFlipbookAccent(double x, double y, double radius, Element element, double lifeSec) {
+        ElementalSpellVfx accent = spellVfxPool.acquire();
+        accent.x = x;
+        accent.y = y;
+        accent.radius = radius;
+        accent.element = element;
+        accent.flipbookAccentOnly = true;
+        accent.age = 0.0;
+        accent.life = lifeSec;
+        accent.seed = visualRandom.nextDouble() * Math.PI * 2.0;
+        activeSpellVfx.add(accent);
+    }
+
+    /**
+     * 触发近战普通命中斜向斩花序列帧（{@code 110px, 22fps, ±18°, BlendMode.ADD}）。
+     */
+    public boolean spawnHitImpactFlipbook(double x, double y) {
+        if (vfxFlipbookEngine == null) {
+            return false;
+        }
+        double randomRot = visualRandom.nextDouble() * 36.0 - 18.0;
+        return vfxFlipbookEngine.spawn(
+                VfxFlipbookEngine.VFX_HIT_IMPACT, x, y, 110.0, 22.0, randomRot, BlendMode.ADD);
+    }
+
+    /**
+     * 触发破绽暴击 / 铁壁弹反金色星环爆花序列帧（{@code 156px, 18fps, BlendMode.ADD}）。
+     */
+    public boolean spawnBreakImpactFlipbook(double x, double y) {
+        if (vfxFlipbookEngine == null) {
+            return false;
+        }
+        return vfxFlipbookEngine.spawn(
+                VfxFlipbookEngine.VFX_BREAK_IMPACT, x, y, 156.0, 18.0, 0.0, BlendMode.ADD);
     }
 
     /**
@@ -485,9 +564,16 @@ public final class GameJuiceManager {
     }
 
     /**
-     * 生成倾斜交叉的十字斩击星芒（对象池复用，全量 {@link BlendMode#SRC_OVER}）。
+     * 生成受击爆花：存在手绘序列帧时优先走 {@code vfx_hit_impact} / {@code vfx_break_impact}，
+     * 缺图或无头单测环境下安全回退为倾斜交叉十字斩击星芒（对象池复用）。
      */
     public void spawnHitCrossFlash(double x, double y, double size, Color color, boolean crit) {
+        if (vfxFlipbookEngine != null) {
+            boolean played = crit ? spawnBreakImpactFlipbook(x, y) : spawnHitImpactFlipbook(x, y);
+            if (played) {
+                return;
+            }
+        }
         HitCrossFlash flash = crossFlashPool.acquire();
         flash.x = x;
         flash.y = y;
@@ -798,10 +884,14 @@ public final class GameJuiceManager {
 
         bus.subscribe(GameEvent.AreaEffectRequest.class, e -> {
             Color color = colorForElement(e.element());
+            boolean flipbookPlayed = false;
             if (e.element() != null) {
-                spawnElementalSpellVfx(e.centerX(), e.centerY(), e.radius(), e.element());
+                flipbookPlayed = trySpawnElementalFlipbook(e.centerX(), e.centerY(), e.radius(), e.element());
+                if (!flipbookPlayed) {
+                    spawnElementalSpellVfx(e.centerX(), e.centerY(), e.radius(), e.element());
+                }
             }
-            if (e.baseAmount() > 0) {
+            if (e.baseAmount() > 0 && !flipbookPlayed) {
                 spawnHitSparks(e.centerX(), e.centerY(), 0, color, 10);
                 spawnHitCrossFlash(e.centerX(), e.centerY(), 46.0, color, false);
             }
@@ -812,7 +902,9 @@ public final class GameJuiceManager {
                 spawnShockwave(e.centerX(), e.centerY(), 720.0, COLOR_PURE_WHITE);
             } else {
                 addTrauma(0.28);
-                spawnShockwave(e.centerX(), e.centerY(), Math.max(48.0, Math.min(e.radius(), 420.0)), color);
+                if (!flipbookPlayed) {
+                    spawnShockwave(e.centerX(), e.centerY(), Math.max(48.0, Math.min(e.radius(), 420.0)), color);
+                }
             }
         });
 
@@ -825,7 +917,9 @@ public final class GameJuiceManager {
             spawnBreakStamp(e.x(), e.y() - 28.0, true);
             spawnShockwave(e.x(), e.y(), 120.0, COLOR_CYAN_ACCENT);
             spawnHitSparks(e.x(), e.y(), 0, COLOR_CRIT_GOLD, 14);
-            spawnHitCrossFlash(e.x(), e.y(), 64.0, COLOR_CRIT_GOLD, true);
+            if (!spawnBreakImpactFlipbook(e.x(), e.y())) {
+                spawnHitCrossFlash(e.x(), e.y(), 64.0, COLOR_CRIT_GOLD, true);
+            }
         });
 
         bus.subscribe(GameEvent.EnemyKilled.class, e -> {
@@ -1067,10 +1161,10 @@ public final class GameJuiceManager {
         renderShockwaves(g);
         renderResonanceBeams(g);
         renderTurretLasers(g);
+        renderElementalSpellVfx(g);
         if (vfxFlipbookEngine != null) {
             vfxFlipbookEngine.render(g);
         }
-        renderElementalSpellVfx(g);
         renderMeleeSlashes(g);
         renderHitCrossFlashes(g);
         renderHitSparks(g);
@@ -1084,6 +1178,7 @@ public final class GameJuiceManager {
             return;
         }
         Image softGlow = assetManager != null ? assetManager.getSoftGlowOrb() : null;
+        VfxFlipbookEngine.flushCanvasBlendState(g);
         g.save();
         g.setGlobalBlendMode(BlendMode.ADD);
         for (int i = 0; i < activeTurretLasers.size(); i++) {
@@ -1395,6 +1490,10 @@ public final class GameJuiceManager {
                 continue;
             }
             double t = clamp01(v.age / v.life);
+            if (v.flipbookAccentOnly) {
+                drawFlipbookCompanionAccent(g, v, t);
+                continue;
+            }
             switch (v.element) {
                 case PURIFY_HEAT -> drawPurifyHeatVfx(g, v, t);
                 case SPORE_SLOW -> drawSporeSlowVfx(g, v, t);
@@ -1403,6 +1502,56 @@ public final class GameJuiceManager {
             }
         }
         g.restore();
+    }
+
+    /** 序列帧命中播放时的轻量地面衬底与中心闪核点缀（不喧宾夺主，零六边形，零旧块状程序图）。 */
+    private void drawFlipbookCompanionAccent(GraphicsContext g, ElementalSpellVfx v, double t) {
+        double env = (t < 0.14) ? (t / 0.14) : clamp01((1.0 - t) / 0.86);
+        switch (v.element) {
+            case PURIFY_HEAT -> {
+                double rx = v.radius * (0.48 + 0.24 * easeOutCubic(Math.min(1.0, t * 2.4)));
+                double ry = rx * 0.24;
+                g.setGlobalAlpha(env * 0.85);
+                g.setFill(COLOR_HEAT_SCORCH_POOL);
+                g.fillOval(v.x - rx, v.y + 18.0 - ry, rx * 2.0, ry * 2.0);
+                g.setGlobalAlpha(env * 0.72);
+                g.setFill(COLOR_HEAT_GROUND_GLOW);
+                g.fillOval(v.x - rx * 0.60, v.y + 16.0 - ry * 0.60, rx * 1.20, ry * 1.20);
+            }
+            case SPORE_SLOW -> {
+                double expand = easeOutCubic(Math.min(1.0, t * 2.2));
+                double rx = Math.max(66.0, v.radius * (0.62 + 0.28 * expand));
+                double ry = rx * 0.28;
+                g.setGlobalAlpha(env * 0.85);
+                g.setFill(COLOR_SPORE_DEEP_POOL);
+                g.fillOval(v.x - rx, v.y + 14.0 - ry, rx * 2.0, ry * 2.0);
+                g.setGlobalAlpha(env * 0.75);
+                g.setFill(COLOR_SPORE_MID_POOL);
+                g.fillOval(v.x - rx * 0.68, v.y + 12.0 - ry * 0.68, rx * 1.36, ry * 1.36);
+            }
+            case SONIC_STUN -> {
+                double flash = (1.0 - t) * (1.0 - t);
+                Image glow = assetManager != null ? assetManager.getSoftGlowOrb() : null;
+                VfxFlipbookEngine.flushCanvasBlendState(g);
+                g.save();
+                g.setGlobalBlendMode(BlendMode.ADD);
+                if (glow != null) {
+                    double gs = Math.max(72.0, v.radius * 0.82) * (0.55 + 0.60 * easeOutCubic(t));
+                    g.setGlobalAlpha(flash * 0.92);
+                    g.drawImage(glow, v.x - gs * 0.5, v.y - gs * 0.5, gs, gs);
+                }
+                double cr = 18.0 * (1.0 - t * 0.65);
+                g.setGlobalAlpha(flash * 0.96);
+                g.setFill(COLOR_PURE_WHITE);
+                g.fillOval(v.x - cr, v.y - cr, cr * 2.0, cr * 2.0);
+                g.setGlobalBlendMode(BlendMode.SRC_OVER);
+                g.restore();
+            }
+            case GALE_KNOCKBACK -> {
+                // 512px 水墨风刃序列帧本身已具极强主视觉，保留干净画面
+            }
+        }
+        g.setGlobalAlpha(1.0);
     }
 
     /** 高热灼烧：软光垂直烈焰羽流 + 螺旋火云团 + ADD 爆燃核 + 上升火星（彻底告别扁平竖条矩形）。 */
@@ -2290,12 +2439,13 @@ public final class GameJuiceManager {
         }
     }
 
-    /** 池化四元素战术法术标志性几何特效实体。 */
+    /** 池化四元素战术法术标志性特效实体（支持纯序列帧伴随点缀模式与无图回退模式）。 */
     public static final class ElementalSpellVfx {
         double x;
         double y;
         double radius = 96.0;
         Element element = Element.PURIFY_HEAT;
+        boolean flipbookAccentOnly;
         double age;
         double life = 0.62;
         double seed;
@@ -2305,6 +2455,7 @@ public final class GameJuiceManager {
             y = 0.0;
             radius = 96.0;
             element = Element.PURIFY_HEAT;
+            flipbookAccentOnly = false;
             age = 0.0;
             life = 0.62;
             seed = 0.0;

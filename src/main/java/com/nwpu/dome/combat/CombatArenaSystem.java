@@ -1302,6 +1302,7 @@ public final class CombatArenaSystem implements GameSystem {
                             cue.reflected() ? COLOR_RESONANCE_GOLD : COLOR_RESONANCE_CYAN, 6);
                     if (cue.reflected()) {
                         juiceManager.spawnResonanceBeam(cue.x(), cue.y(), CAPTAIN_X, CAPTAIN_HAND_Y, COLOR_RESONANCE_GOLD);
+                        juiceManager.spawnBreakImpactFlipbook(cue.x(), cue.y());
                     }
                 }
             }

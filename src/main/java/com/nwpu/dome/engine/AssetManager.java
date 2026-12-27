@@ -81,6 +81,19 @@ public final class AssetManager {
             SHEET_BOSS_TIDE_THROAT
     );
 
+    /** 9 套高精手绘 RGBA VFX 序列帧预加载清单（启动阶段自动切帧缓存，实战零卡顿）。 */
+    private static final List<String> KNOWN_VFX_FLIPBOOK_KEYS = List.of(
+            VfxFlipbookEngine.VFX_HEAT_PILLAR,
+            VfxFlipbookEngine.VFX_SPORE_BURST,
+            VfxFlipbookEngine.VFX_SONIC_BLAST,
+            VfxFlipbookEngine.VFX_GALE_SLASH,
+            VfxFlipbookEngine.VFX_ARC_WAVE,
+            VfxFlipbookEngine.VFX_HIT_IMPACT,
+            VfxFlipbookEngine.VFX_BREAK_IMPACT,
+            VfxFlipbookEngine.VFX_PROJ_FIRE,
+            VfxFlipbookEngine.VFX_PROJ_ACID
+    );
+
     /** 全部已知场景分层、角色、设施与落灰原怪物/Boss 逻辑贴图键名（共 11 项）。 */
     private static final List<String> KNOWN_SPRITE_KEYS = List.of(
             AssetKeys.BG_ASH_PLAIN_SKY,
@@ -510,6 +523,12 @@ public final class AssetManager {
         for (String key : KNOWN_UI_AND_BG_KEYS) {
             if (getImage(key).isPresent()) {
                 loaded++;
+            }
+        }
+        for (String key : KNOWN_VFX_FLIPBOOK_KEYS) {
+            if (getImage(key).isPresent()) {
+                loaded++;
+                getAutoFlipbookFrames(key);
             }
         }
         return loaded;

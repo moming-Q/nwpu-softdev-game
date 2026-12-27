@@ -7,6 +7,7 @@ import com.nwpu.dome.api.GameEvent;
 import com.nwpu.dome.api.WorldView;
 import com.nwpu.dome.engine.AssetManager;
 import com.nwpu.dome.engine.ObjectPool;
+import com.nwpu.dome.engine.VfxFlipbookEngine;
 import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.effect.BlendMode;
 import javafx.scene.image.Image;
@@ -32,8 +33,9 @@ import java.util.Objects;
  * <p>每消除或反弹 1 颗敌方圆弹，触发 {@link HitCallbacks#onProjectileNeutralized(double, double, boolean)}
  * （由 {@link CombatArenaSystem} 发放 {@code +3} 蓝尘并生成磁吸飞球）。</p>
  *
- * <p>渲染全量使用 {@link BlendMode#SRC_OVER} 与预缓存常量，零 {@code setEffect}、零 {@code BlendMode.ADD}、
- * 零 {@code Math.random()} / {@code System.nanoTime()}。</p>
+ * <p>渲染热路径零 {@code setEffect}、零 {@code Math.random()} / {@code System.nanoTime()}、
+ * 零每帧大对象分配；序列帧弹幕（{@code vfx_arc_wave / vfx_proj_fire / vfx_proj_acid}）使用硬件
+ * {@link BlendMode#ADD} / {@link BlendMode#SCREEN} 并在 {@code save/restore} 内严格恢复 {@link BlendMode#SRC_OVER}。</p>
  */
 public final class ProjectileManager {
 
@@ -220,7 +222,10 @@ public final class ProjectileManager {
     public static final Color COLOR_HOSTILE_RED = Color.web("#E5324B");
     private static final Color COLOR_BULLSEYE_INK = Color.web("#0E2029");
     private static final Color COLOR_BULLSEYE_CREAM = Color.web("#FFF6E8");
-    private static final Color COLOR_HOSTILE_FILL = Color.rgb(229, 50, 75, 0.22);
+    private static final Color COLOR_HOSTILE_FILL = Color.rgb(229, 50, 75, 0.16);
+    private static final Color COLOR_GROUND_SCORCH = Color.rgb(40, 8, 14, 0.44);
+    private static final Color COLOR_WARNING_RIM = Color.rgb(229, 50, 75, 0.64);
+    private static final Color COLOR_HOSTILE_RING_SOFT = Color.rgb(229, 50, 75, 0.76);
     private static final Color COLOR_HOSTILE_GLOW = Color.rgb(229, 50, 75, 0.36);
     private static final Color COLOR_HOSTILE_LINE_CORE = Color.rgb(255, 224, 228, 0.96);
     private static final Color COLOR_WAVE_SPIKE_DARK = Color.rgb(168, 22, 46, 0.95);
@@ -800,30 +805,40 @@ public final class ProjectileManager {
         }
         g.setGlobalAlpha(1.0);
 
-        // 2. 落石预警红圈（内敛暗金红收缩光环 + 中心柔和辉光预警点）
+        // 2. 落石预警红圈（暗红地面灼烧压底 + 1.5px 锐利收缩红环 + 柔光预警点）
         Image softGlow = assetManager != null ? assetManager.getSoftGlowOrb() : null;
         Image cometTex = assetManager != null ? assetManager.getCometStreakTex() : null;
         Image crescentTex = assetManager != null ? assetManager.getCrescentSlashTex() : null;
         Image cloudTex = assetManager != null ? assetManager.getPainterlyCloudPuff() : null;
+        Image[] arcWaveFrames = assetManager != null
+                ? assetManager.getAutoFlipbookFrames(VfxFlipbookEngine.VFX_ARC_WAVE).orElse(null)
+                : null;
+        Image[] projFireFrames = assetManager != null
+                ? assetManager.getAutoFlipbookFrames(VfxFlipbookEngine.VFX_PROJ_FIRE).orElse(null)
+                : null;
+        Image[] projAcidFrames = assetManager != null
+                ? assetManager.getAutoFlipbookFrames(VfxFlipbookEngine.VFX_PROJ_ACID).orElse(null)
+                : null;
 
         for (int i = 0; i < activeMeteors.size(); i++) {
             MeteorStrike m = activeMeteors.get(i);
             double progress = Math.max(0.0, Math.min(1.0, m.elapsed / m.duration));
             double ry = m.radius * 0.42;
-            g.setFill(COLOR_HOSTILE_FILL);
-            g.fillOval(m.x - m.radius, m.y - ry, m.radius * 2.0, ry * 2.0);
-            strokeBullseyeEllipse(g, m.x, m.y, m.radius, ry, 5.0, 2.8, 1.8);
+            strokeBullseyeEllipse(g, m.x, m.y, m.radius, ry, 1.4, 0.0, 1.5);
             double inner = m.radius * (1.0 - progress);
             if (inner > 2.0) {
+                g.setGlobalAlpha(0.90);
                 g.setStroke(COLOR_HOSTILE_RED);
-                g.setLineWidth(1.8);
+                g.setLineWidth(1.5);
                 g.strokeOval(m.x - inner, m.y - inner * 0.42, inner * 2.0, inner * 0.84);
+                g.setGlobalAlpha(1.0);
             }
             if (softGlow != null) {
+                VfxFlipbookEngine.flushCanvasBlendState(g);
                 g.save();
                 g.setGlobalBlendMode(BlendMode.ADD);
-                g.setGlobalAlpha(0.32 + 0.48 * progress);
-                double gs = 26.0 + progress * 24.0;
+                g.setGlobalAlpha(0.28 + 0.44 * progress);
+                double gs = 24.0 + progress * 22.0;
                 g.drawImage(softGlow, m.x - gs * 0.5, m.y - gs * 0.35, gs, gs * 0.7);
                 g.setGlobalBlendMode(BlendMode.SRC_OVER);
                 g.restore();
@@ -839,27 +854,29 @@ public final class ProjectileManager {
             double progress = Math.max(0.0, Math.min(1.0, p.age / p.totalFlightSec));
             double wr = p.warningRadius;
             double wry = wr * 0.36;
-            g.setFill(COLOR_HOSTILE_FILL);
-            g.fillOval(p.landX - wr, p.landY - wry, wr * 2.0, wry * 2.0);
-            strokeBullseyeEllipse(g, p.landX, p.landY, wr, wry, 4.6, 2.4, 1.6);
+            strokeBullseyeEllipse(g, p.landX, p.landY, wr, wry, 1.2, 0.0, 1.5);
             double shrink = wr * (1.0 - progress);
             if (shrink > 2.0) {
+                g.setGlobalAlpha(0.88);
                 g.setStroke(COLOR_HOSTILE_RED);
-                g.setLineWidth(1.6);
+                g.setLineWidth(1.5);
                 g.strokeOval(p.landX - shrink, p.landY - shrink * 0.36, shrink * 2.0, shrink * 0.72);
+                g.setGlobalAlpha(1.0);
             }
             if (softGlow != null) {
+                VfxFlipbookEngine.flushCanvasBlendState(g);
                 g.save();
                 g.setGlobalBlendMode(BlendMode.ADD);
-                g.setGlobalAlpha(0.28 + 0.45 * progress);
-                double gs = 20.0 + progress * 16.0;
+                g.setGlobalAlpha(0.24 + 0.40 * progress);
+                double gs = 18.0 + progress * 14.0;
                 g.drawImage(softGlow, p.landX - gs * 0.5, p.landY - gs * 0.3, gs, gs * 0.6);
                 g.setGlobalBlendMode(BlendMode.SRC_OVER);
                 g.restore();
             }
         }
 
-        // 4. 所有弹幕实体（软光彗尾 + 羽化月牙剑气 + 生物差异化，硬件 BlendMode.ADD 严格 save/restore）
+        // 4. 所有弹幕实体（优先播放手绘 RGBA 序列帧，缺图自动回退软光彗尾/羽化月牙）
+        VfxFlipbookEngine.flushCanvasBlendState(g);
         for (int i = 0; i < activeProjectiles.size(); i++) {
             Projectile p = activeProjectiles.get(i);
             double angleDeg = Math.toDegrees(Math.atan2(p.vy, p.vx));
@@ -868,27 +885,41 @@ public final class ProjectileManager {
             } else if (p.kind == Kind.ENEMY_NEEDLE) {
                 renderSharpNeedle(g, p, angleDeg, cometTex, softGlow);
             } else if (p.kind == Kind.PLAYER_ARC_WAVE) {
-                renderPlayerArcWave(g, p, angleDeg, crescentTex, softGlow);
+                renderPlayerArcWave(g, p, angleDeg, arcWaveFrames, crescentTex, softGlow);
             } else if (p.kind == Kind.REFLECTED_ORB) {
                 renderReflectedOrb(g, p, angleDeg, cometTex, softGlow);
             } else if (p.kind == Kind.ENEMY_ACID) {
-                renderAcidDropProjectile(g, p, angleDeg, cometTex, softGlow);
+                renderAcidDropProjectile(g, p, angleDeg, projAcidFrames, cometTex, softGlow);
             } else if (p.kind == Kind.ENEMY_RING_ORB) {
-                renderRingSporeOrb(g, p, softGlow);
+                renderRingSporeOrb(g, p, angleDeg, projAcidFrames, cometTex, softGlow);
             } else {
-                // ENEMY_SCORCH / BOSS_ASH_FAN：灼热暗红火尾 + 熔岩裂纹岩核
-                renderScorchMeteorProjectile(g, p, angleDeg, cometTex, softGlow);
+                // ENEMY_SCORCH / BOSS_ASH_FAN：优先播放手绘陨火/熔核彗星序列帧
+                renderScorchMeteorProjectile(g, p, angleDeg, projFireFrames, cometTex, softGlow);
             }
         }
         g.restore();
     }
 
     private void renderPlayerArcWave(GraphicsContext g, Projectile p, double angleDeg,
-                                     Image crescentTex, Image softGlow) {
+                                     Image[] arcWaveFrames, Image crescentTex, Image softGlow) {
         g.save();
         g.translate(p.x, p.y);
         g.rotate(angleDeg);
         g.setGlobalBlendMode(BlendMode.ADD);
+        if (arcWaveFrames != null && arcWaveFrames.length > 0) {
+            int idx = Math.floorMod((int) (p.age * 16.0), arcWaveFrames.length);
+            int trailIdx = Math.floorMod(idx - 1, arcWaveFrames.length);
+            double sz = 92.0;
+            double half = sz * 0.5;
+            // 后置残影 + 主月牙序列帧（素材凸面天然朝右，与 0° 对齐）
+            g.setGlobalAlpha(0.35);
+            g.drawImage(arcWaveFrames[trailIdx], -16.0 - half, -half, sz, sz);
+            g.setGlobalAlpha(0.98);
+            g.drawImage(arcWaveFrames[idx], -half, -half, sz, sz);
+            g.setGlobalBlendMode(BlendMode.SRC_OVER);
+            g.restore();
+            return;
+        }
         if (crescentTex != null) {
             // 3 节衰减月牙残影尾迹
             for (int trail = 2; trail >= 0; trail--) {
@@ -942,7 +973,11 @@ public final class ProjectileManager {
     }
 
     private void renderAcidDropProjectile(GraphicsContext g, Projectile p, double angleDeg,
-                                          Image cometTex, Image softGlow) {
+                                          Image[] projAcidFrames, Image cometTex, Image softGlow) {
+        if (projAcidFrames != null && projAcidFrames.length > 0) {
+            renderAcidFlipbookOrb(g, p, angleDeg, projAcidFrames, cometTex);
+            return;
+        }
         double r = p.radius;
         g.save();
         g.translate(p.x, p.y);
@@ -976,7 +1011,12 @@ public final class ProjectileManager {
         g.restore();
     }
 
-    private void renderRingSporeOrb(GraphicsContext g, Projectile p, Image softGlow) {
+    private void renderRingSporeOrb(GraphicsContext g, Projectile p, double angleDeg,
+                                    Image[] projAcidFrames, Image cometTex, Image softGlow) {
+        if (projAcidFrames != null && projAcidFrames.length > 0) {
+            renderAcidFlipbookOrb(g, p, angleDeg, projAcidFrames, cometTex);
+            return;
+        }
         double r = p.radius;
         g.save();
         g.translate(p.x, p.y);
@@ -997,9 +1037,71 @@ public final class ProjectileManager {
         g.restore();
     }
 
+    private void renderAcidFlipbookOrb(GraphicsContext g, Projectile p, double angleDeg,
+                                       Image[] projAcidFrames, Image cometTex) {
+        int idx = Math.floorMod((int) (p.age * 12.0), projAcidFrames.length);
+        double sz = 56.0;
+        double half = sz * 0.5;
+        double warnR = p.radius + 5.5;
+        g.save();
+        g.translate(p.x, p.y);
+        // 1. 后置淡化彗星尾迹（沿速度方向朝后拖曳）
+        if (cometTex != null) {
+            g.save();
+            g.rotate(angleDeg);
+            g.setGlobalBlendMode(BlendMode.ADD);
+            g.setGlobalAlpha(0.34);
+            g.drawImage(cometTex, -40.0, -9.0, 46.0, 18.0);
+            g.setGlobalBlendMode(BlendMode.SRC_OVER);
+            g.restore();
+        }
+        // 2. 轻微敌弹警示红环（纯 globalAlpha=1.0 + 预缓存半透明红，避免触发 Prism Canvas Blend 状态残留）
+        g.setStroke(COLOR_HOSTILE_RING_SOFT);
+        g.setLineWidth(1.6);
+        g.strokeOval(-warnR, -warnR, warnR * 2.0, warnR * 2.0);
+        // 3. 手绘毒液漩涡球 56×56 序列帧（SCREEN 硬件混合，素材朝左故旋转 angleDeg - 180）
+        g.save();
+        g.rotate(angleDeg - 180.0);
+        g.setGlobalBlendMode(BlendMode.SCREEN);
+        g.setGlobalAlpha(0.95);
+        g.drawImage(projAcidFrames[idx], -half, -half, sz, sz);
+        g.setGlobalBlendMode(BlendMode.SRC_OVER);
+        g.restore();
+        g.restore();
+    }
+
     private void renderScorchMeteorProjectile(GraphicsContext g, Projectile p, double angleDeg,
-                                              Image cometTex, Image softGlow) {
+                                              Image[] projFireFrames, Image cometTex, Image softGlow) {
         double r = p.radius;
+        if (projFireFrames != null && projFireFrames.length > 0) {
+            int idx = Math.floorMod((int) (p.age * 14.0), projFireFrames.length);
+            double sz = (p.kind == Kind.BOSS_ASH_FAN) ? 96.0 : 78.0;
+            double half = sz * 0.5;
+            g.save();
+            g.translate(p.x, p.y);
+            // 极小高对比敌弹核心与警示细边（保证火海中的清晰碰撞中心可读性）
+            double coreR = Math.max(4.5, r * 0.58);
+            g.setFill(COLOR_BULLSEYE_INK);
+            g.fillOval(-coreR - 1.5, -coreR - 1.5, (coreR + 1.5) * 2.0, (coreR + 1.5) * 2.0);
+            g.setStroke(COLOR_HOSTILE_RED);
+            g.setLineWidth(1.6);
+            g.strokeOval(-coreR - 0.5, -coreR - 0.5, (coreR + 0.5) * 2.0, (coreR + 0.5) * 2.0);
+            // 手绘陨火彗星序列帧：素材本身朝左（180°）且火球头心位于单帧左起 ~25% 处，
+            // 旋转 angleDeg - 180 并右偏 0.25*sz 使火球头心严格锚定碰撞中心 (0,0)、火焰彗尾自然拖在后方
+            g.save();
+            g.rotate(angleDeg - 180.0);
+            g.setGlobalBlendMode(BlendMode.ADD);
+            g.setGlobalAlpha(0.96);
+            g.drawImage(projFireFrames[idx], -sz * 0.25, -half, sz, sz);
+            g.setGlobalBlendMode(BlendMode.SRC_OVER);
+            g.restore();
+            // 极小高亮内核锚定中心
+            double innerCore = Math.max(2.6, r * 0.30);
+            g.setFill(COLOR_SCORCH_CORE);
+            g.fillOval(-innerCore, -innerCore, innerCore * 2.0, innerCore * 2.0);
+            g.restore();
+            return;
+        }
         g.save();
         g.translate(p.x, p.y);
         g.rotate(angleDeg);
@@ -1033,14 +1135,13 @@ public final class ProjectileManager {
 
     private static void strokeBullseyeEllipse(GraphicsContext g, double cx, double cy, double rx, double ry,
                                               double inkW, double creamW, double redW) {
-        g.setStroke(COLOR_BULLSEYE_INK);
-        g.setLineWidth(inkW);
-        g.strokeOval(cx - rx, cy - ry, rx * 2.0, ry * 2.0);
-        g.setStroke(COLOR_BULLSEYE_CREAM);
-        g.setLineWidth(creamW);
-        g.strokeOval(cx - rx, cy - ry, rx * 2.0, ry * 2.0);
-        g.setStroke(COLOR_HOSTILE_RED);
-        g.setLineWidth(redW);
+        // 柔化地面灼烧预警：暗红半透明地面灼烧压底 + 轻盈细红边，告别厚重红白三层“靶心贴纸”
+        g.setFill(COLOR_GROUND_SCORCH);
+        g.fillOval(cx - rx, cy - ry, rx * 2.0, ry * 2.0);
+        g.setFill(COLOR_HOSTILE_FILL);
+        g.fillOval(cx - rx * 0.86, cy - ry * 0.86, rx * 1.72, ry * 1.72);
+        g.setStroke(COLOR_WARNING_RIM);
+        g.setLineWidth(Math.max(1.0, Math.min(1.5, inkW)));
         g.strokeOval(cx - rx, cy - ry, rx * 2.0, ry * 2.0);
     }
 

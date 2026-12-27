@@ -77,9 +77,9 @@ public final class TacticalHudRenderer {
     public static final double GUIDE_BTN_W = 62.0;
     public static final double GUIDE_BTN_H = 20.0;
 
-    // 蓝尘徽标中心对齐 GameJuiceManager.HUD_DUST_TARGET_X/Y (355, 36)
-    private static final double DUST_CENTER_X = 355.0;
-    private static final double DUST_CENTER_Y = 36.0;
+    // 蓝尘徽标中心严格对齐 GameJuiceManager.HUD_DUST_TARGET_X/Y (320, 36)，与 Boss 魂系血条留出充裕间距
+    private static final double DUST_CENTER_X = GameJuiceManager.HUD_DUST_TARGET_X;
+    private static final double DUST_CENTER_Y = GameJuiceManager.HUD_DUST_TARGET_Y;
 
     // ===== 暗黑曜石典籍色板（零每帧分配） =====
     private static final Color OBSIDIAN_BG = Color.rgb(10, 14, 18, 0.88);
@@ -245,13 +245,13 @@ public final class TacticalHudRenderer {
         Color hpCol = inv ? GOLD_BRIGHT
                 : (hpRatio > 0.55 ? ACCENT_HP : (hpRatio > 0.28 ? ACCENT_AMBER : ACCENT_CRIMSON));
 
-        // 蚀刻暗金金属底板（极简无SaaS圆角块）
+        // 蚀刻暗金金属底板（极简无SaaS圆角块，收窄至 256px 为蓝尘读数与 Boss 血条留足呼吸感）
         g.setFill(OBSIDIAN_BG);
-        g.fillRect(16.0, 12.0, 274.0, 48.0);
+        g.fillRect(16.0, 12.0, 256.0, 48.0);
         g.setStroke(inv ? GOLD_BRIGHT : GOLD_DIM);
         g.setLineWidth(inv ? 1.4 : 1.0);
-        g.strokeRect(16.0, 12.0, 274.0, 48.0);
-        drawCornerRivets(g, 16.0, 12.0, 274.0, 48.0, GOLD_BRASS);
+        g.strokeRect(16.0, 12.0, 256.0, 48.0);
+        drawCornerRivets(g, 16.0, 12.0, 256.0, 48.0, GOLD_BRASS);
 
         // 第一行：信标标签 + 盾微标 + 数值
         g.setTextAlign(TextAlignment.LEFT);
@@ -260,19 +260,19 @@ public final class TacticalHudRenderer {
         g.fillText(inv ? "信标 · 无敌" : "前哨信标", 26.0, 28.0);
 
         if (beaconShieldReady) {
-            drawCompactTag(g, 108.0, 16.0, 34.0, 14.0, BADGE_BG, ACCENT_TEAL, "盾✓", ACCENT_TEAL);
+            drawCompactTag(g, 102.0, 16.0, 34.0, 14.0, BADGE_BG, ACCENT_TEAL, "盾✓", ACCENT_TEAL);
         } else if (beaconShieldCooldown > 0.05) {
-            drawCompactTag(g, 108.0, 16.0, 36.0, 14.0, BADGE_BG, STONE_MUTED,
+            drawCompactTag(g, 102.0, 16.0, 36.0, 14.0, BADGE_BG, STONE_MUTED,
                     formatOneDecimal(beaconShieldCooldown, "", "s"), GOLD_FAINT);
         }
 
         g.setTextAlign(TextAlignment.RIGHT);
         g.setFont(FONT_SMALL);
-        drawOutlinedText(g, hp + " / " + maxHp, 280.0, 28.0, hpCol, 2.2);
+        drawOutlinedText(g, hp + " / " + maxHp, 262.0, 28.0, hpCol, 2.2);
 
         // 信标血槽
         double barX = 26.0;
-        double barW = 254.0;
+        double barW = 236.0;
         g.setFill(TRACK_BG);
         g.fillRect(barX, 34.0, barW, 8.0);
         if (hpRatio > 0.0) {
@@ -311,20 +311,20 @@ public final class TacticalHudRenderer {
             g.setGlobalAlpha(1.0);
         }
 
-        // 蓝尘菱晶数值（精确中心 355,36 承接飞球）
+        // 蓝尘菱晶数值（精确中心 320,36 承接飞球，4~5 位数与 Boss 血条左菱角留足 >=35px 间距）
         g.save();
         g.translate(DUST_CENTER_X, DUST_CENTER_Y);
         g.scale(dustScale, dustScale);
         g.translate(-DUST_CENTER_X, -DUST_CENTER_Y);
         Color dustCol = dustScale > 1.04 ? GOLD_BRIGHT : ACCENT_SKY;
-        drawTinyDiamond(g, 316.0, DUST_CENTER_Y, 8.0, dustCol);
-        drawTinyDiamond(g, 316.0, DUST_CENTER_Y, 4.0, EMBER_WHITE);
+        drawTinyDiamond(g, 294.0, DUST_CENTER_Y, 8.0, dustCol);
+        drawTinyDiamond(g, 294.0, DUST_CENTER_Y, 4.0, EMBER_WHITE);
         g.setTextAlign(TextAlignment.LEFT);
         g.setFont(FONT_MICRO);
         g.setFill(STONE_MUTED);
-        g.fillText("蓝尘", 330.0, 27.0);
+        g.fillText("蓝尘", 308.0, 27.0);
         g.setFont(FONT_NUMERIC_MD);
-        drawOutlinedText(g, String.valueOf(world.blueDust()), 330.0, 46.0, dustCol, 2.8);
+        drawOutlinedText(g, String.valueOf(world.blueDust()), 308.0, 46.0, dustCol, 2.8);
         g.restore();
 
         // ---- 右上无框衬线波次 + 积分 + 低调 [H] / [F3] ----
@@ -336,8 +336,7 @@ public final class TacticalHudRenderer {
         g.setFont(FONT_NUMERIC_LG);
         drawOutlinedText(g, String.valueOf(Math.max(0, world.getScore())), 1134.0, 53.0, GOLD_BRIGHT, 3.0);
         g.setFont(FONT_MICRO);
-        g.setFill(STONE_MUTED);
-        g.fillText(resolveModeLabel(world.mode(), isReplaying) + "  ·  SCORE", 1072.0, 50.0);
+        drawOutlinedText(g, resolveModeLabel(world.mode(), isReplaying) + "  ·  SCORE", 1072.0, 50.0, BONE_TEXT, 2.0);
 
         drawCompactTag(g, GUIDE_BTN_X, GUIDE_BTN_Y, GUIDE_BTN_W, GUIDE_BTN_H,
                 BADGE_BG, GOLD_BRIGHT, "[H]指南", GOLD_DIM);
@@ -358,7 +357,7 @@ public final class TacticalHudRenderer {
         if (g == null || boss == null || boss.hp() <= 0) {
             return;
         }
-        double bw = 520.0;
+        double bw = 480.0;
         double bh = 14.0;
         double bx = (LOGICAL_WIDTH - bw) * 0.5;
         double by = 34.0;
@@ -721,26 +720,26 @@ public final class TacticalHudRenderer {
         boolean parryReady = status.parryCd() <= 0.01 && !status.downed();
         boolean dashReady = status.dashCd() <= 0.01 && !status.downed();
 
-        drawDiamondSkillBadge(g, 34.0, y, "E", arcReady ? "剑气" : formatOneDecimal(status.arcWaveCd(), "", "s"),
+        drawDiamondSkillBadge(g, 30.0, y, "E", arcReady ? "剑气" : formatOneDecimal(status.arcWaveCd(), "", "s"),
                 arcReady ? ACCENT_TEAL : STONE_DIM, arcReady);
-        drawDiamondSkillBadge(g, 92.0, y, "C", status.parrying() ? "弹反!" : (parryReady ? "弹反" : formatOneDecimal(status.parryCd(), "", "s")),
+        drawDiamondSkillBadge(g, 84.0, y, "C", status.parrying() ? "弹反!" : (parryReady ? "弹反" : formatOneDecimal(status.parryCd(), "", "s")),
                 status.parrying() ? GOLD_BRIGHT : (parryReady ? ACCENT_SKY : STONE_DIM), parryReady || status.parrying());
-        drawDiamondSkillBadge(g, 150.0, y, "S", status.guaranteedBreakReady() ? "破!" : (dashReady ? "极闪" : formatOneDecimal(status.dashCd(), "", "s")),
+        drawDiamondSkillBadge(g, 140.0, y, "S", status.guaranteedBreakReady() ? "破!" : (dashReady ? "极闪" : formatOneDecimal(status.dashCd(), "", "s")),
                 status.guaranteedBreakReady() ? GOLD_BRIGHT : (dashReady ? ACCENT_HP : STONE_DIM), dashReady || status.guaranteedBreakReady());
-        drawDiamondSkillBadge(g, 208.0, y, "V", lowerAutoAssistEnabled ? "AI开" : "AI关",
+        drawDiamondSkillBadge(g, 194.0, y, "V", lowerAutoAssistEnabled ? "AI开" : "AI关",
                 lowerAutoAssistEnabled ? ACCENT_HP : STONE_MUTED, lowerAutoAssistEnabled);
 
-        // 右侧附魔/复苏微标
+        // 右侧附魔/复苏微标（左缘 x=244，与 [V] AI开 右缘留出 14px 清晰间隔）
         if (status.downed() && status.revivesExhausted()) {
             boolean canPull = blueDust >= LowerPlayerController.EMERGENCY_REVIVE_DUST_COST;
-            drawCompactTag(g, 238.0, y - 9.0, 82.0, 18.0, OBSIDIAN_DEEP,
+            drawCompactTag(g, 244.0, y - 9.0, 80.0, 18.0, OBSIDIAN_DEEP,
                     canPull ? GOLD_BRIGHT : ACCENT_CRIMSON,
                     canPull ? "[G]35尘复苏" : "复苏耗尽", canPull ? GOLD_BRIGHT : ACCENT_CRIMSON);
         } else if (status.enchantFormName() != null && !status.enchantFormName().isBlank()) {
-            drawCompactTag(g, 238.0, y - 9.0, 84.0, 18.0, OBSIDIAN_DEEP, GOLD_BRIGHT,
+            drawCompactTag(g, 244.0, y - 9.0, 82.0, 18.0, OBSIDIAN_DEEP, GOLD_BRIGHT,
                     status.enchantFormName(), GOLD_BRASS);
         } else {
-            drawCompactTag(g, 238.0, y - 9.0, 80.0, 18.0, OBSIDIAN_BG, STONE_MUTED,
+            drawCompactTag(g, 244.0, y - 9.0, 76.0, 18.0, OBSIDIAN_BG, STONE_MUTED,
                     "复苏 " + status.revivesRemaining() + "/" + status.maxRevives(), GOLD_DIM);
         }
         g.restore();
@@ -748,7 +747,7 @@ public final class TacticalHudRenderer {
 
     private void drawDiamondSkillBadge(GraphicsContext g, double cx, double cy,
                                        String key, String label, Color accent, boolean ready) {
-        double r = 13.0;
+        double r = 12.0;
         g.setFill(ready ? OBSIDIAN_DEEP : OBSIDIAN_DISABLED);
         g.beginPath();
         g.moveTo(cx, cy - r);
@@ -768,7 +767,7 @@ public final class TacticalHudRenderer {
 
         g.setTextAlign(TextAlignment.LEFT);
         g.setFont(FONT_MICRO);
-        drawOutlinedText(g, label, cx + 16.0, cy + 3.5, ready ? BONE_TEXT : STONE_DIM, 2.0);
+        drawOutlinedText(g, label, cx + 14.0, cy + 3.5, ready ? BONE_TEXT : STONE_DIM, 2.0);
     }
 
     public void renderLeftActionDock(GraphicsContext g,
@@ -830,6 +829,7 @@ public final class TacticalHudRenderer {
                 canSupp ? (suppHover ? OBSIDIAN_HOVER : OBSIDIAN_BG) : OBSIDIAN_DISABLED,
                 canSupp ? ACCENT_TEAL : GOLD_FAINT, 1.0);
         drawKeycap(g, SUPP_BTN_X + 10.0, SUPP_BTN_Y + 17.0, "X", canSupp ? ACCENT_TEAL : STONE_DIM);
+        g.setTextAlign(TextAlignment.LEFT);
         g.setFont(FONT_BTN_TITLE);
         g.setFill(canSupp ? BONE_TEXT : STONE_DIM);
         g.fillText("灰纹抑制剂", SUPP_BTN_X + 38.0, SUPP_BTN_Y + 25.0);
@@ -845,6 +845,7 @@ public final class TacticalHudRenderer {
                 canUlt ? GOLD_BRIGHT : GOLD_FAINT,
                 canUlt ? (0.70 + 0.30 * Math.sin(elapsedSeconds * 5.0)) : 1.0);
         drawKeycap(g, ULT_BTN_X + 10.0, ULT_BTN_Y + 17.0, "R", canUlt ? GOLD_BRIGHT : STONE_DIM);
+        g.setTextAlign(TextAlignment.LEFT);
         g.setFont(FONT_BTN_TITLE);
         g.setFill(canUlt ? GOLD_BRIGHT : STONE_DIM);
         g.fillText("灰 纹 共 鸣 爆 发", ULT_BTN_X + 40.0, ULT_BTN_Y + 25.0);
@@ -916,6 +917,7 @@ public final class TacticalHudRenderer {
                 : ("灰纹 " + ash + " · 白垩稳定")));
         drawOrnateButton(g, ASH_CARD_X, ASH_CARD_Y, ASH_CARD_W, ASH_CARD_H, OBSIDIAN_BG,
                 ash >= 100 ? ACCENT_CRIMSON : GOLD_DIM, 1.0);
+        g.setTextAlign(TextAlignment.LEFT);
         g.setFont(FONT_BTN_TITLE);
         g.setFill(ashColor);
         g.fillText(ashLabel, ASH_CARD_X + 14.0, ASH_CARD_Y + 25.0);
@@ -1202,6 +1204,7 @@ public final class TacticalHudRenderer {
 
     private static void drawCompactTag(GraphicsContext g, double x, double y, double w, double h,
                                        Color bg, Color textCol, String text, Color rim) {
+        g.save();
         g.setFill(bg);
         g.fillRect(x, y, w, h);
         g.setStroke(rim);
@@ -1211,9 +1214,11 @@ public final class TacticalHudRenderer {
         g.setFill(textCol);
         g.setTextAlign(TextAlignment.CENTER);
         g.fillText(text, x + w * 0.5, y + h * 0.72);
+        g.restore();
     }
 
     private static void drawKeycap(GraphicsContext g, double x, double y, String key, Color accent) {
+        g.save();
         g.setFill(KEYCAP_BG);
         g.fillRect(x, y, 22.0, 22.0);
         g.setStroke(accent);
@@ -1223,6 +1228,7 @@ public final class TacticalHudRenderer {
         g.setFont(FONT_KEYCAP);
         g.setFill(accent);
         g.fillText(key, x + 11.0, y + 15.0);
+        g.restore();
     }
 
     private static void drawOutlinedText(GraphicsContext g, String text, double x, double y,

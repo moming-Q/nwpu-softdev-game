@@ -554,6 +554,7 @@ public final class SpriteRenderer {
         double spin = (timeSec * 140.0) % 360.0;
         double pulse = 0.65 + 0.35 * Math.sin(timeSec * 5.0);
 
+        VfxFlipbookEngine.flushCanvasBlendState(g);
         g.save();
         g.setGlobalBlendMode(BlendMode.ADD);
         Image glow = assetManager.getSoftGlowOrb();
@@ -835,6 +836,7 @@ public final class SpriteRenderer {
                 g.strokeLine(x, BOSS_FOOT_Y - 2.0, x + Math.cos(ang) * reach * 1.4, BOSS_FOOT_Y - 2.0 + Math.sin(ang) * reach * 0.22);
             }
 
+            VfxFlipbookEngine.flushCanvasBlendState(g);
             g.save();
             g.setGlobalBlendMode(BlendMode.ADD);
             Image glow = assetManager.getSoftGlowOrb();

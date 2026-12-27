@@ -381,7 +381,9 @@ public final class BattleCanvasView extends Pane {
                         ? session.getWorld().lower().facing()
                         : 1;
                 juiceManager.spawnHitSparks(enemy.x(), enemy.y(), slashDir, color, 10);
-                juiceManager.spawnHitCrossFlash(enemy.x(), enemy.y(), 42.0, color, dupBreak);
+                if (!dupBreak) {
+                    juiceManager.spawnHitCrossFlash(enemy.x(), enemy.y(), 42.0, color, false);
+                }
             } else {
                 // 信标自动炮 (UpperAutoTurret) 射出可见青白结晶能量射线
                 PlatformAnchor anchor = resolvePlatformAnchor(session.getLevelId());

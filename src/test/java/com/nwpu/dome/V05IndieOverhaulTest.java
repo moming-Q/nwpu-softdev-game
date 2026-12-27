@@ -185,7 +185,7 @@ class V05IndieOverhaulTest {
 
         // VfxFlipbookEngine 缺图时安全返回 false 供回退，绝不抛异常
         VfxFlipbookEngine engine = new VfxFlipbookEngine(assets);
-        assertFalse(engine.spawn(VfxFlipbookEngine.VFX_HEAT_PILLAR, 400, 400, 180, 20, 0, BlendMode.ADD));
+        assertFalse(engine.spawn("vfx/nonexistent_vfx_sheet.png", 400, 400, 180, 20, 0, BlendMode.ADD));
         assertEquals(0, engine.getActiveCount());
         engine.update(0.05);
         engine.clear();
@@ -194,6 +194,56 @@ class V05IndieOverhaulTest {
         assertEquals(4, assets.getAutoFlipbookFrames(AssetManager.SHEET_VANGUARD_RUN).orElseThrow().length);
         assertEquals(3, assets.getAutoFlipbookFrames(AssetManager.SHEET_VANGUARD_ATTACK).orElseThrow().length);
         assertEquals(3, assets.getAutoFlipbookFrames(AssetManager.SHEET_BOSS_TIDE_THROAT).orElseThrow().length);
+    }
+
+    @Test
+    void allNineVfxFlipbookSheetsSliceWithExpectedFrameCountsAndDriveCombatJuice() {
+        AssetManager assets = new AssetManager();
+        assertFlipbook(assets, VfxFlipbookEngine.VFX_HEAT_PILLAR, 12, 256);
+        assertFlipbook(assets, VfxFlipbookEngine.VFX_SPORE_BURST, 8, 256);
+        assertFlipbook(assets, VfxFlipbookEngine.VFX_SONIC_BLAST, 12, 256);
+        assertFlipbook(assets, VfxFlipbookEngine.VFX_GALE_SLASH, 12, 512);
+        assertFlipbook(assets, VfxFlipbookEngine.VFX_ARC_WAVE, 6, 256);
+        assertFlipbook(assets, VfxFlipbookEngine.VFX_HIT_IMPACT, 6, 256);
+        assertFlipbook(assets, VfxFlipbookEngine.VFX_BREAK_IMPACT, 8, 256);
+        assertFlipbook(assets, VfxFlipbookEngine.VFX_PROJ_FIRE, 8, 256);
+        assertFlipbook(assets, VfxFlipbookEngine.VFX_PROJ_ACID, 8, 256);
+
+        // 验证 GameJuiceManager 全面打通 4 元素法术、普通命中与破绽/弹反序列帧并安全池化回收
+        GameJuiceManager juice = new GameJuiceManager(new Random(20261227L));
+        juice.setAssetManager(assets);
+        VfxFlipbookEngine engine = juice.getVfxFlipbookEngine();
+        assertNotNull(engine);
+
+        juice.spawnElementalSpellVfx(520.0, 480.0, 110.0, Element.PURIFY_HEAT);
+        juice.spawnElementalSpellVfx(560.0, 480.0, 110.0, Element.SPORE_SLOW);
+        juice.spawnElementalSpellVfx(600.0, 480.0, 110.0, Element.SONIC_STUN);
+        juice.spawnElementalSpellVfx(640.0, 480.0, 110.0, Element.GALE_KNOCKBACK);
+        assertTrue(juice.spawnHitImpactFlipbook(500.0, 470.0));
+        assertTrue(juice.spawnBreakImpactFlipbook(540.0, 470.0));
+        assertEquals(6, engine.getActiveCount(), "4 元素法术 + 普通命中 + 破绽爆花均应成功激活 Flipbook 实例");
+
+        for (int i = 0; i < 25; i++) {
+            juice.update(0.05);
+        }
+        assertEquals(0, engine.getActiveCount(), "所有 Flipbook 实例播完后应自动归还对象池");
+        assertTrue(juice.spawnBreakImpactFlipbook(540.0, 470.0));
+        assertTrue(engine.getPoolReusedCount() > 0, "Flipbook 对象池应复用已归还实例");
+        juice.clear();
+
+        // 顶部蓝尘落点坐标与 Boss 魂系血条留白对齐校验
+        assertEquals(320.0, GameJuiceManager.HUD_DUST_TARGET_X, 0.001);
+        assertEquals(36.0, GameJuiceManager.HUD_DUST_TARGET_Y, 0.001);
+    }
+
+    private static void assertFlipbook(AssetManager assets, String key, int expectedFrames, int expectedSidePx) {
+        Image[] frames = assets.getAutoFlipbookFrames(key).orElseThrow(
+                () -> new AssertionError("缺少或无法切帧 VFX 资源: " + key));
+        assertEquals(expectedFrames, frames.length, key + " 切帧数量不符");
+        for (int i = 0; i < frames.length; i++) {
+            assertEquals(expectedSidePx, frames[i].getWidth(), 0.01, key + " frame " + i + " width");
+            assertEquals(expectedSidePx, frames[i].getHeight(), 0.01, key + " frame " + i + " height");
+        }
     }
 
     @Test

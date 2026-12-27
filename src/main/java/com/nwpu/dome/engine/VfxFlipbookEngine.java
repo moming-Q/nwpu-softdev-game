@@ -3,6 +3,7 @@ package com.nwpu.dome.engine;
 import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.effect.BlendMode;
 import javafx.scene.image.Image;
+import javafx.scene.paint.Color;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -11,7 +12,7 @@ import java.util.Optional;
 /**
  * 硬件混合（{@link BlendMode#ADD} / {@link BlendMode#SCREEN}）黑底横排序列帧 VFX 播放器（对象池化）。
  *
- * <p>自动热插拔 {@code src/main/resources/assets/vfx/} 下的 8 类横排序列帧贴图，
+ * <p>自动热插拔 {@code src/main/resources/assets/vfx/} 下的 9 类横排序列帧贴图，
  * 按 {@code frameCount = max(1, round(width / height))} 自动切帧；
  * 缺图时 {@link #spawn} 安全返回 {@code false}，供调用方回退至 {@link AssetManager} 预烘焙软光笔触纹理。</p>
  */
@@ -23,6 +24,7 @@ public final class VfxFlipbookEngine {
     public static final String VFX_GALE_SLASH = "vfx/vfx_gale_slash.png";
     public static final String VFX_ARC_WAVE = "vfx/vfx_arc_wave.png";
     public static final String VFX_HIT_IMPACT = "vfx/vfx_hit_impact.png";
+    public static final String VFX_BREAK_IMPACT = "vfx/vfx_break_impact.png";
     public static final String VFX_PROJ_FIRE = "vfx/vfx_proj_fire.png";
     public static final String VFX_PROJ_ACID = "vfx/vfx_proj_acid.png";
 
@@ -90,10 +92,29 @@ public final class VfxFlipbookEngine {
         }
     }
 
+    /**
+     * 规避 JavaFX 21 Prism D3D {@code NGCanvas} 已知管线状态缺陷：
+     * 当此前在 {@code globalAlpha < 1.0} 下执行过矢量 {@code fill* / stroke*} 后，直接切入
+     * {@link BlendMode#ADD} / {@link BlendMode#SCREEN} 绘制贴图会在贴图外接矩形留下半透明白框。
+     * 在硬件混合绘制前以 {@link Color#TRANSPARENT} 执行一次 1×1 {@code SRC_OVER} 空写即可彻底清空残留状态。
+     */
+    public static void flushCanvasBlendState(GraphicsContext g) {
+        if (g == null) {
+            return;
+        }
+        g.save();
+        g.setGlobalBlendMode(BlendMode.SRC_OVER);
+        g.setGlobalAlpha(1.0);
+        g.setFill(Color.TRANSPARENT);
+        g.fillRect(0.0, 0.0, 1.0, 1.0);
+        g.restore();
+    }
+
     public void render(GraphicsContext g) {
         if (g == null || active.isEmpty()) {
             return;
         }
+        flushCanvasBlendState(g);
         for (int i = 0; i < active.size(); i++) {
             FlipbookInstance inst = active.get(i);
             if (inst.frames == null || inst.frames.length == 0) {

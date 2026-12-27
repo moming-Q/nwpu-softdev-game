@@ -166,10 +166,12 @@ public final class ImpactFrameOverlay {
     private static final Color COLOR_SILHOUETTE_INK = Color.web("#080A0E");
     private static final Color COLOR_SLASH_CYAN = Color.web("#66E0D0");
     private static final Color COLOR_SEAM_AMBER = Color.web("#F3B05A");
-    private static final Color COLOR_SHARD_CHARCOAL = Color.web("#181C22");
-    private static final Color COLOR_SHARD_RUST = Color.web("#E87A3E");
-    private static final Color COLOR_SHARD_FUNGAL = Color.web("#52D6B8");
-    private static final Color COLOR_SHARD_RIM = Color.web("#F4E8D1");
+    private static final Color COLOR_SHARD_IRON = Color.web("#14181E");
+    private static final Color COLOR_SHARD_RUST = Color.web("#3A2319");
+    private static final Color COLOR_SHARD_BRONZE = Color.web("#5C3622");
+    private static final Color COLOR_SHARD_CORE_SLAG = Color.web("#2D6E68");
+    private static final Color COLOR_SHARD_EMBER_RIM = Color.rgb(228, 128, 58, 0.44);
+    private static final Color COLOR_SHARD_TEAL_RIM = Color.rgb(86, 196, 182, 0.36);
     private static final Color COLOR_EMBER_AMBER = Color.web("#F5A64A");
     private static final Color COLOR_EMBER_CYAN = Color.web("#66E0D0");
     private static final Color COLOR_BANNER_GOLD = Color.web("#C8A96E");
@@ -1514,23 +1516,31 @@ public final class ImpactFrameOverlay {
             ArmorShard s = shardPool.acquire();
             double angle = -Math.PI * 0.92 + visualRandom.nextDouble() * Math.PI * 1.15;
             double speed = (220.0 + visualRandom.nextDouble() * 440.0) * powerScale;
-            s.x = originX + (visualRandom.nextDouble() - 0.5) * 90.0;
-            s.y = originY + (visualRandom.nextDouble() - 0.5) * 90.0;
+            s.x = originX + (visualRandom.nextDouble() - 0.5) * 82.0;
+            s.y = originY + (visualRandom.nextDouble() - 0.5) * 82.0;
             s.vx = Math.cos(angle) * speed;
-            s.vy = Math.sin(angle) * speed - 140.0 * powerScale;
+            s.vy = Math.sin(angle) * speed - 135.0 * powerScale;
             s.angleDeg = visualRandom.nextDouble() * 360.0;
-            s.spinDegPerSec = (visualRandom.nextDouble() * 2.0 - 1.0) * 520.0;
-            s.colorIndex = i % 3;
-            s.sides = 3 + (i % 3); // 3-5 边形棱角装甲碎片
-            double baseR = (10.0 + visualRandom.nextDouble() * 14.0) * powerScale;
+            s.spinDegPerSec = (visualRandom.nextDouble() * 2.0 - 1.0) * 560.0;
+            // 暗黑重铁焦渣色板：深铁炭(0) / 焦锈甲片(1) / 炙铜残片(2)，仅极少数暗青炉芯细渣(3)
+            if (i % 7 == 0) {
+                s.colorIndex = 3;
+            } else {
+                s.colorIndex = i % 3;
+            }
+            s.sides = (i % 3 == 0) ? 3 : 4; // 尖锐细长 3-4 边形裂片，告别扁平贴纸感
+            double baseR = (6.5 + visualRandom.nextDouble() * 8.5) * powerScale;
+            double stretchX = 1.45 + visualRandom.nextDouble() * 0.65;
+            double squashY = 0.42 + visualRandom.nextDouble() * 0.26;
             for (int v = 0; v < s.sides; v++) {
-                double va = v * (Math.PI * 2.0 / s.sides) + (visualRandom.nextDouble() - 0.5) * 0.35;
-                double vr = baseR * (0.62 + visualRandom.nextDouble() * 0.55);
-                s.localX[v] = Math.cos(va) * vr;
-                s.localY[v] = Math.sin(va) * vr;
+                double va = v * (Math.PI * 2.0 / s.sides) + (visualRandom.nextDouble() - 0.5) * 0.42;
+                double vr = baseR * (0.65 + visualRandom.nextDouble() * 0.50);
+                s.localX[v] = Math.cos(va) * vr * stretchX;
+                s.localY[v] = Math.sin(va) * vr * squashY;
             }
             s.age = 0.0;
-            s.life = 0.72 + visualRandom.nextDouble() * 0.48;
+            // 收敛生命周期至 0.42–0.74s，确保 1.75s 进入讨伐横幅后仅留干净余烬飘落
+            s.life = 0.42 + visualRandom.nextDouble() * 0.32;
             activeShards.add(s);
         }
     }
@@ -1576,14 +1586,13 @@ public final class ImpactFrameOverlay {
     }
 
     private void renderArmorShards(GraphicsContext g) {
-        if (activeShards.isEmpty()) {
+        if (activeShards.isEmpty() || state == State.BANNER_FADE) {
             return;
         }
-        double stageScale = (state == State.BANNER_FADE) ? 0.36 : 1.0;
         for (int i = 0; i < activeShards.size(); i++) {
             ArmorShard s = activeShards.get(i);
             double t = clamp01(s.age / s.life);
-            double alpha = (t < 0.70 ? 1.0 : clamp01((1.0 - t) / 0.30)) * stageScale;
+            double alpha = t < 0.55 ? 1.0 : clamp01((1.0 - t) / 0.45);
             double rad = Math.toRadians(s.angleDeg);
             double cos = Math.cos(rad);
             double sin = Math.sin(rad);
@@ -1593,15 +1602,22 @@ public final class ImpactFrameOverlay {
             }
             g.setGlobalAlpha(alpha);
             Color fill = switch (s.colorIndex) {
-                case 0 -> COLOR_SHARD_CHARCOAL;
+                case 0 -> COLOR_SHARD_IRON;
                 case 1 -> COLOR_SHARD_RUST;
-                default -> COLOR_SHARD_FUNGAL;
+                case 2 -> COLOR_SHARD_BRONZE;
+                default -> COLOR_SHARD_CORE_SLAG;
             };
             g.setFill(fill);
             g.fillPolygon(shardPolyX, shardPolyY, s.sides);
-            g.setStroke(s.colorIndex == 0 ? COLOR_SHARD_RIM : COLOR_PITCH_BLACK);
-            g.setLineWidth(1.4);
+            // 暗墨外描边（1.2px）+ 单条受热棱边极细炽热微光
+            g.setStroke(COLOR_SILHOUETTE_INK);
+            g.setLineWidth(1.2);
             g.strokePolygon(shardPolyX, shardPolyY, s.sides);
+            if (s.sides >= 2) {
+                g.setStroke(s.colorIndex == 3 ? COLOR_SHARD_TEAL_RIM : COLOR_SHARD_EMBER_RIM);
+                g.setLineWidth(0.9);
+                g.strokeLine(shardPolyX[0], shardPolyY[0], shardPolyX[1], shardPolyY[1]);
+            }
         }
         g.setGlobalAlpha(1.0);
     }

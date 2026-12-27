@@ -175,7 +175,7 @@ public final class CodexPane extends BorderPane {
     private final Label skillTierStatsLabel = new Label();
     private final Label skillMorphLabel = new Label();
     private final Label skillUsageLabel = new Label();
-    private final HBox skillActionBar = new HBox(10);
+    private final HBox skillActionBar = new HBox(8);
     private final List<ToggleButton> skillListButtons = new ArrayList<>();
 
     private int activeTabIndex = TAB_CREATURES;
@@ -686,10 +686,11 @@ public final class CodexPane extends BorderPane {
             exec.setOnAction(e -> triggerBossExecutionDemo());
             skillActionBar.getChildren().addAll(p, r, s, dual, exec);
         }
-        Region spacer = new Region();
-        HBox.setHgrow(spacer, Priority.ALWAYS);
-        Label tip = UiSupport.muted("实时驱动 VfxFlipbookEngine + GameJuiceManager + P5CutInOverlay");
-        skillActionBar.getChildren().addAll(spacer, tip);
+        for (var node : skillActionBar.getChildren()) {
+            if (node instanceof Button btn) {
+                btn.setMinWidth(Region.USE_PREF_SIZE);
+            }
+        }
     }
 
     /** Tab 1 生物舞台：触发受击闪白、受击挤压、斩击爆花与伤害飘字。 */

@@ -2,7 +2,11 @@ package com.nwpu.dome.engine;
 
 import com.nwpu.dome.api.MatchResult;
 import javafx.scene.canvas.GraphicsContext;
+import javafx.scene.effect.BlendMode;
 import javafx.scene.paint.Color;
+import javafx.scene.paint.CycleMethod;
+import javafx.scene.paint.LinearGradient;
+import javafx.scene.paint.Stop;
 import javafx.scene.text.Font;
 import javafx.scene.text.FontWeight;
 import javafx.scene.text.TextAlignment;
@@ -73,6 +77,30 @@ public final class StoryOverlay {
     private static final Font FONT_BODY = Font.font("Microsoft YaHei UI", FontWeight.NORMAL, 19);
     private static final Font FONT_HINT = Font.font("Microsoft YaHei UI", FontWeight.NORMAL, 13);
 
+    /** 魂系无框进关横幅总时长（1.8 秒自动淡入淡出，零弹窗拦截开局操作）。 */
+    public static final double BANNER_DURATION_SECONDS = 1.8;
+    private static final Font FONT_SOULS_TITLE = Font.font("STSong", FontWeight.BOLD, 44);
+    private static final Font FONT_SOULS_SUB = Font.font("STSong", FontWeight.BOLD, 17);
+    private static final Color SOULS_TITLE_BONE = Color.web("#F2ECE0");
+    private static final Color SOULS_SUB_GOLD = Color.web("#D6B575");
+    private static final Color SOULS_TEXT_STROKE = Color.rgb(6, 9, 12, 0.94);
+    private static final LinearGradient SOULS_BAND_MIST = new LinearGradient(
+            0.0, 0.0, 1.0, 0.0, true, CycleMethod.NO_CYCLE,
+            new Stop(0.0, Color.rgb(6, 9, 13, 0.0)),
+            new Stop(0.18, Color.rgb(6, 9, 13, 0.68)),
+            new Stop(0.50, Color.rgb(6, 9, 13, 0.84)),
+            new Stop(0.82, Color.rgb(6, 9, 13, 0.68)),
+            new Stop(1.0, Color.rgb(6, 9, 13, 0.0))
+    );
+    private static final LinearGradient SOULS_GOLD_RULE = new LinearGradient(
+            0.0, 0.0, 1.0, 0.0, true, CycleMethod.NO_CYCLE,
+            new Stop(0.0, Color.rgb(200, 169, 110, 0.0)),
+            new Stop(0.25, Color.rgb(200, 169, 110, 0.68)),
+            new Stop(0.50, Color.rgb(236, 206, 146, 0.96)),
+            new Stop(0.75, Color.rgb(200, 169, 110, 0.68)),
+            new Stop(1.0, Color.rgb(200, 169, 110, 0.0))
+    );
+
     /** 终幕通用开场前缀。 */
     private static final String OUTRO_BASE_PREFIX =
             "沙渊归于寂静，老井用最后一次信标过载替你挡下了余波。‘地面不是死地……只是等太久了。’ ";
@@ -91,6 +119,12 @@ public final class StoryOverlay {
     private StoryEntry currentEntry = null;
     private List<String> wrappedLines = List.of();
     private boolean visible = false;
+
+    // 魂系无框进关横幅状态（绝不拦截开局操作，1.8s 自动淡入淡出）
+    private boolean bannerActive = false;
+    private String bannerTitle = "";
+    private String bannerSubtitle = "";
+    private double bannerElapsed = 0.0;
 
     /**
      * 根据关卡编号返回对应的开场剧情文字。
@@ -161,9 +195,56 @@ public final class StoryOverlay {
             dismiss();
             return;
         }
+        this.bannerActive = false;
         this.currentEntry = entry;
         this.wrappedLines = wrapText(entry.body(), MAX_CHARS_PER_LINE);
         this.visible = true;
+    }
+
+    /**
+     * 触发 1.8 秒魂系无框大字关卡标题横幅（不拦截开局任何操作，零弹窗打断节奏）。
+     */
+    public void showLevelIntroBanner(int levelId) {
+        switch (levelId) {
+            case 1 -> showBanner("第 一 章  ·  灰 井 出 口", "重 返 失 落 三 千 年 的 落 灰 原  ·  随 时 按 [H] 查 阅 战 术 百 科");
+            case 2 -> showBanner("第 一 章  ·  玻 璃 化 公 路", "「先 别 急 着 把 它 们 全 烧 成 灰 …… 它 们 在 害 怕」");
+            case 3 -> showBanner("第 一 章  ·  潮 喉 沙 渊", "沙 渊 霸 主 苏 醒  ·  蓄 力 喷 吐 时 按 [T] 声 波 打 断");
+            default -> showBanner("第 一 章  ·  落 灰 原 远 征", "信 标 链 路 已 建 立  ·  守 护 地 穹 前 哨");
+        }
+    }
+
+    /** 显示自定义魂系无框大字标题横幅（自动淡入淡出 1.8s，不阻塞战斗）。 */
+    public void showBanner(String title, String subtitle) {
+        if (title == null || title.isBlank()) {
+            this.bannerActive = false;
+            return;
+        }
+        this.bannerTitle = title;
+        this.bannerSubtitle = subtitle == null ? "" : subtitle;
+        this.bannerElapsed = 0.0;
+        this.bannerActive = true;
+    }
+
+    /** 推进魂系进关横幅淡入淡出计时器（每帧调用）。 */
+    public void update(double dt) {
+        if (!bannerActive || dt <= 0.0) {
+            return;
+        }
+        bannerElapsed += Math.min(dt, 0.10);
+        if (bannerElapsed >= BANNER_DURATION_SECONDS) {
+            bannerActive = false;
+            bannerElapsed = 0.0;
+        }
+    }
+
+    /** 当前魂系无框进关横幅是否正在淡入淡出显示。 */
+    public boolean isBannerActive() {
+        return bannerActive;
+    }
+
+    /** 返回当前魂系横幅主标题（未激活时返回空串）。 */
+    public String getBannerTitle() {
+        return bannerActive ? bannerTitle : "";
     }
 
     /**
@@ -173,10 +254,11 @@ public final class StoryOverlay {
         this.visible = false;
         this.currentEntry = null;
         this.wrappedLines = List.of();
+        this.bannerActive = false;
     }
 
     /**
-     * 返回当前剧情浮层是否可见。
+     * 返回当前剧情浮层是否可见（仅模态剧情框返回 {@code true}，魂系无框进关横幅不阻塞操作）。
      */
     public boolean isVisible() {
         return visible && currentEntry != null;
@@ -190,13 +272,19 @@ public final class StoryOverlay {
     }
 
     /**
-     * 在固定 1280×720 逻辑画布上绘制静态剧情文字框。
-     * 若当前不可见或 {@code g} 为 {@code null}，立即返回。
+     * 在固定 1280×720 逻辑画布上绘制静态剧情文字框或魂系无框进关大字横幅。
+     * 若均不可见或 {@code g} 为 {@code null}，立即返回。
      *
      * @param g JavaFX Canvas 绘图上下文
      */
     public void render(GraphicsContext g) {
-        if (!isVisible() || g == null) {
+        if (g == null) {
+            return;
+        }
+        if (!isVisible()) {
+            if (bannerActive) {
+                renderSoulsIntroBanner(g);
+            }
             return;
         }
 
@@ -272,6 +360,55 @@ public final class StoryOverlay {
         g.setFill(gold ? ACCENT_GOLD : TEXT_HINT);
         g.setTextAlign(TextAlignment.RIGHT);
         g.fillText(safeText(entry.hint()), rightX, CARD_Y + CARD_H - 18.0);
+
+        g.restore();
+    }
+
+    private void renderSoulsIntroBanner(GraphicsContext g) {
+        double p = Math.max(0.0, Math.min(1.0, bannerElapsed / BANNER_DURATION_SECONDS));
+        double alpha;
+        if (p < 0.18) {
+            alpha = p / 0.18;
+        } else if (p > 0.72) {
+            alpha = Math.max(0.0, (1.0 - p) / 0.28);
+        } else {
+            alpha = 1.0;
+        }
+        double driftY = (1.0 - Math.min(1.0, p / 0.22)) * 8.0;
+        double centerX = LOGICAL_WIDTH * 0.5;
+        double bandY = 186.0 + driftY;
+
+        g.save();
+        g.setGlobalBlendMode(BlendMode.SRC_OVER);
+        g.setGlobalAlpha(alpha);
+
+        // 无框魂系淡雾底带（两端渐透明，零硬框、零阻塞）
+        g.setFill(SOULS_BAND_MIST);
+        g.fillRect(140.0, bandY, LOGICAL_WIDTH - 280.0, 108.0);
+
+        // 上下两道鎏金细丝分隔线
+        g.setFill(SOULS_GOLD_RULE);
+        g.fillRect(240.0, bandY + 10.0, LOGICAL_WIDTH - 480.0, 1.6);
+        g.fillRect(280.0, bandY + 96.0, LOGICAL_WIDTH - 560.0, 1.2);
+
+        // 衬线大字主标题
+        g.setTextAlign(TextAlignment.CENTER);
+        g.setFont(FONT_SOULS_TITLE);
+        g.setStroke(SOULS_TEXT_STROKE);
+        g.setLineWidth(5.0);
+        g.strokeText(bannerTitle, centerX, bandY + 60.0);
+        g.setFill(SOULS_TITLE_BONE);
+        g.fillText(bannerTitle, centerX, bandY + 60.0);
+
+        // 暗金副标
+        if (!bannerSubtitle.isBlank()) {
+            g.setFont(FONT_SOULS_SUB);
+            g.setStroke(SOULS_TEXT_STROKE);
+            g.setLineWidth(3.0);
+            g.strokeText(bannerSubtitle, centerX, bandY + 86.0);
+            g.setFill(SOULS_SUB_GOLD);
+            g.fillText(bannerSubtitle, centerX, bandY + 86.0);
+        }
 
         g.restore();
     }

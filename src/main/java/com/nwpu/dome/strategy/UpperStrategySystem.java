@@ -76,7 +76,12 @@ public final class UpperStrategySystem implements GameSystem {
     private boolean lowerAi;
     private boolean autoSortEnabled;
     private boolean enhancedPacingEnabled;
+    private boolean enhancedCombatMode;
     private int breakChargeProgress;
+    private int activeCastCardLevel;
+    private String activeCastCardName = "";
+    private int lastCastCardLevel = 1;
+    private String lastCastCardName = "";
     private String statusMessage = "";
     private double statusRemainingSeconds;
 
@@ -203,8 +208,17 @@ public final class UpperStrategySystem implements GameSystem {
             return;
         }
         boolean lowerActive = world != null && world.lower() != null && world.lower().active();
-        effectDispatcher.dispatchCard(card, cast.targetX(), cast.targetY(),
-                cast.enchantLower(), lowerActive);
+        this.activeCastCardLevel = card.level();
+        this.activeCastCardName = card.name() != null ? card.name() : "";
+        this.lastCastCardLevel = card.level();
+        this.lastCastCardName = this.activeCastCardName;
+        try {
+            effectDispatcher.dispatchCard(card, cast.targetX(), cast.targetY(),
+                    cast.enchantLower(), lowerActive);
+        } finally {
+            this.activeCastCardLevel = 0;
+            this.activeCastCardName = "";
+        }
         ashSystem.addAshMark(card.ashMarkDelta(), card.faction());
         if (autoSortEnabled) {
             hand.sortAndCompact();
@@ -295,6 +309,41 @@ public final class UpperStrategySystem implements GameSystem {
 
     public boolean isEnhancedPacingEnabled() {
         return enhancedPacingEnabled;
+    }
+
+    /** 开启/关闭 v0.6 实战三阶数值质变开关（默认 false 保持旧单测兼容，EngineBattleStarter 实战置 true）。 */
+    public void setEnhancedCombatMode(boolean enabled) {
+        this.enhancedCombatMode = enabled;
+        this.effectDispatcher.setEnhancedCombatMode(enabled);
+    }
+
+    public boolean isEnhancedCombatMode() {
+        return enhancedCombatMode;
+    }
+
+    /** 仅在同步派发当前手牌 {@code AreaEffectRequest} 的调用栈内返回非零等级（1/2/3），外部调用返回 0 防止串台。 */
+    public int getActiveCastCardLevel() {
+        return activeCastCardLevel;
+    }
+
+    public String getActiveCastCardName() {
+        return activeCastCardName;
+    }
+
+    public int getLastCastCardLevel() {
+        return lastCastCardLevel;
+    }
+
+    public String getLastCastCardName() {
+        return lastCastCardName;
+    }
+
+    /** 查询指定手牌在当前模式下的真实有效半径（与瞄准圈 100% 同步）。 */
+    public double resolveEffectiveRadius(CardView card) {
+        if (card == null) {
+            return 150.0;
+        }
+        return CardEffectDispatcher.resolveEffectiveRadius(card.element(), card.level(), enhancedCombatMode);
     }
 
     /**

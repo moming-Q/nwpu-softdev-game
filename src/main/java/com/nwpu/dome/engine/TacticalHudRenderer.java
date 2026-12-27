@@ -111,6 +111,10 @@ public final class TacticalHudRenderer {
     private static final Color CURSOR_RING_BG = Color.rgb(10, 14, 18, 0.78);
     private static final Color PURE_WHITE_SOFT = Color.rgb(255, 250, 240, 0.22);
     private static final Color EMBER_WHITE = Color.rgb(255, 248, 224, 0.96);
+    private static final Color SHEEN_GOLD_OUTER = Color.rgb(236, 202, 132, 0.26);
+    private static final Color SHEEN_GOLD_CORE = Color.rgb(255, 246, 214, 0.56);
+    private static final Color DRAG_SHADOW_COLOR = Color.rgb(4, 7, 11, 0.52);
+    private static final Color ENCHANT_HALO_GOLD = Color.rgb(248, 214, 130, 0.52);
 
     private static final Color WASH_HEAT = Color.rgb(232, 155, 76, 0.22);
     private static final Color WASH_SPORE = Color.rgb(82, 214, 184, 0.20);
@@ -538,15 +542,20 @@ public final class TacticalHudRenderer {
             if (selected) {
                 lift = Math.min(lift, -10.0);
             }
-            double scale = (!isReplaying && juiceManager != null) ? juiceManager.getHandSlotScale(slot) : 1.0;
-            renderTarotCard(g, card, slot, lift, scale, mergeable, mergePulse, elapsedSeconds, selected, false);
+            double baseScale = (!isReplaying && juiceManager != null) ? juiceManager.getHandSlotScale(slot) : 1.0;
+            double mergePop = (!isReplaying && juiceManager != null) ? juiceManager.getHandSlotMergePop(slot) : 1.0;
+            double sheen = (!isReplaying && juiceManager != null) ? juiceManager.getHandSlotSheenProgress(slot) : 1.0;
+            renderTarotCard(g, card, slot, lift, baseScale * mergePop, sheen,
+                    mergeable, mergePulse, elapsedSeconds, selected, false);
         }
         if (topSlot >= 0) {
             CardView topCard = findCardBySlot(hand, topSlot);
             if (topCard != null) {
-                double lift = juiceManager != null ? Math.min(-18.0, juiceManager.getHandSlotLift(topSlot)) : -18.0;
-                double scale = juiceManager != null ? Math.max(1.06, juiceManager.getHandSlotScale(topSlot)) : 1.06;
-                renderTarotCard(g, topCard, topSlot, lift, scale,
+                double lift = juiceManager != null ? Math.min(-24.0, juiceManager.getHandSlotLift(topSlot)) : -24.0;
+                double baseScale = juiceManager != null ? Math.max(1.16, juiceManager.getHandSlotScale(topSlot)) : 1.16;
+                double mergePop = juiceManager != null ? juiceManager.getHandSlotMergePop(topSlot) : 1.0;
+                double sheen = juiceManager != null ? juiceManager.getHandSlotSheenProgress(topSlot) : 1.0;
+                renderTarotCard(g, topCard, topSlot, lift, baseScale * mergePop, sheen,
                         isCardMergeable(hand, topCard), mergePulse, elapsedSeconds, true, true);
             }
         }
@@ -559,6 +568,7 @@ public final class TacticalHudRenderer {
                                  int slot,
                                  double lift,
                                  double scale,
+                                 double sheenProgress,
                                  boolean mergeable,
                                  double mergePulse,
                                  double elapsedSeconds,
@@ -566,17 +576,12 @@ public final class TacticalHudRenderer {
                                  boolean hovered) {
         double baseX = CARD_START_X + slot * (CARD_WIDTH + CARD_GAP);
         double offsetFromCenter = slot - 2.5;
-        // 轻微扇形弧度：悬停或选中时自动摆正抬升
+        // 轻微扇形弧度：悬停或选中时自动摆正抬升（+24px，放大 1.16×）
         double fanY = (selected || hovered) ? 0.0 : (offsetFromCenter * offsetFromCenter * 1.4 - 3.0);
         double fanAngle = (selected || hovered) ? 0.0 : (offsetFromCenter * 1.15);
 
         double cx = baseX + CARD_WIDTH * 0.5;
         double cy = CARD_Y + CARD_HEIGHT * 0.5 + fanY + lift;
-        double halfW = CARD_WIDTH * 0.5;
-        double halfH = CARD_HEIGHT * 0.5;
-
-        Color elemCol = elementColor(card.element());
-        Color wash = elementWash(card.element());
 
         g.save();
         g.translate(cx, cy);
@@ -585,8 +590,38 @@ public final class TacticalHudRenderer {
         }
         g.scale(scale, scale);
 
-        // 可合成呼吸金光（纯 SRC_OVER 柔和双层外晕，严禁 BlendMode.ADD 防 Windows D3D 黑方块）
-        if (mergeable || card.awaitingBranchChoice()) {
+        drawTarotCardBody(g, card, slot, mergeable, mergePulse, selected, hovered, false, sheenProgress);
+
+        g.restore();
+    }
+
+    /**
+     * 绘制完整塔罗卡面本体（手牌槽与物理拖拽卡面共用，100% 纯 {@code SRC_OVER}、零 {@code setEffect}）。
+     */
+    private void drawTarotCardBody(GraphicsContext g,
+                                   CardView card,
+                                   int slot,
+                                   boolean mergeable,
+                                   double mergePulse,
+                                   boolean selected,
+                                   boolean hovered,
+                                   boolean enchantHighlight,
+                                   double sheenProgress) {
+        double halfW = CARD_WIDTH * 0.5;
+        double halfH = CARD_HEIGHT * 0.5;
+        Color elemCol = elementColor(card.element());
+        Color wash = elementWash(card.element());
+
+        // 可合成呼吸金光或附魔吸附鎏金外晕（纯 SRC_OVER，严禁 BlendMode.ADD 防黑框）
+        if (enchantHighlight) {
+            g.save();
+            g.setGlobalBlendMode(BlendMode.SRC_OVER);
+            g.setGlobalAlpha(0.55 + 0.35 * mergePulse);
+            g.setStroke(ENCHANT_HALO_GOLD);
+            g.setLineWidth(7.5);
+            g.strokeRoundRect(-halfW - 2.5, -halfH - 2.5, CARD_WIDTH + 5.0, CARD_HEIGHT + 5.0, 7.0, 7.0);
+            g.restore();
+        } else if (mergeable || card.awaitingBranchChoice()) {
             g.save();
             g.setGlobalBlendMode(BlendMode.SRC_OVER);
             g.setGlobalAlpha(0.28 + 0.34 * mergePulse);
@@ -623,6 +658,23 @@ public final class TacticalHudRenderer {
         g.setLineWidth(0.8);
         g.strokeLine(-halfW + 6.0, halfH - 30.0, halfW - 6.0, halfH - 30.0);
 
+        // 30° 斜向鎏金高光扫过动画（严格裁剪在卡框内，纯 SRC_OVER 塔罗高级质感）
+        if (sheenProgress >= 0.0 && sheenProgress < 0.995) {
+            g.save();
+            g.beginPath();
+            g.rect(-halfW + 1.0, -halfH + 1.0, CARD_WIDTH - 2.0, CARD_HEIGHT - 2.0);
+            g.clip();
+            double sweepX = -CARD_WIDTH * 1.15 + sheenProgress * (CARD_WIDTH * 2.30);
+            g.translate(sweepX, 0.0);
+            g.rotate(30.0);
+            g.setGlobalBlendMode(BlendMode.SRC_OVER);
+            g.setFill(SHEEN_GOLD_OUTER);
+            g.fillRect(-16.0, -CARD_HEIGHT, 32.0, CARD_HEIGHT * 2.0);
+            g.setFill(SHEEN_GOLD_CORE);
+            g.fillRect(-4.5, -CARD_HEIGHT, 9.0, CARD_HEIGHT * 2.0);
+            g.restore();
+        }
+
         // 雕花金框（优先热插拔 assets/cards/card_frame_ornate.png）
         Optional<Image> frameOpt = assetManager != null
                 ? assetManager.getImage(AssetManager.CARD_FRAME_ORNATE)
@@ -630,9 +682,10 @@ public final class TacticalHudRenderer {
         if (frameOpt.isPresent()) {
             g.drawImage(frameOpt.get(), -halfW, -halfH, CARD_WIDTH, CARD_HEIGHT);
         } else {
-            Color rim = (card.awaitingBranchChoice() || mergeable || selected || hovered) ? GOLD_BRIGHT : GOLD_BRASS;
+            Color rim = (enchantHighlight || card.awaitingBranchChoice() || mergeable || selected || hovered)
+                    ? GOLD_BRIGHT : GOLD_BRASS;
             g.setStroke(rim);
-            g.setLineWidth((selected || hovered || mergeable) ? 2.0 : 1.3);
+            g.setLineWidth((enchantHighlight || selected || hovered || mergeable) ? 2.2 : 1.3);
             g.strokeRoundRect(-halfW, -halfH, CARD_WIDTH, CARD_HEIGHT, 5.0, 5.0);
             g.setStroke(GOLD_DIM);
             g.setLineWidth(0.8);
@@ -657,7 +710,7 @@ public final class TacticalHudRenderer {
             drawCompactTag(g, halfW - 32.0, -halfH + 6.0, 27.0, 14.0, OBSIDIAN_DEEP, GOLD_BRIGHT, "分支", GOLD_BRIGHT);
         } else if (mergeable) {
             drawCompactTag(g, halfW - 32.0, -halfH + 6.0, 27.0, 14.0, OBSIDIAN_DEEP, GOLD_BRIGHT, "可合", GOLD_BRIGHT);
-        } else {
+        } else if (slot >= 0) {
             g.setTextAlign(TextAlignment.RIGHT);
             g.setFont(FONT_MICRO);
             g.setFill(STONE_MUTED);
@@ -681,8 +734,6 @@ public final class TacticalHudRenderer {
         // 底部派系色细线
         g.setFill(factionColor(card.faction()));
         g.fillRect(-halfW + 14.0, halfH - 3.5, CARD_WIDTH - 28.0, 2.0);
-
-        g.restore();
     }
 
     private void renderElementEmblem(GraphicsContext g, Element element, double cx, double cy, double radius) {
@@ -945,27 +996,70 @@ public final class TacticalHudRenderer {
         g.restore();
     }
 
+    /** 返回元素对应的下层阿锈右键附魔变形武器名。 */
+    public static String resolveEnchantWeaponName(Element element) {
+        if (element == null) {
+            return "高频钻刃";
+        }
+        return switch (element) {
+            case PURIFY_HEAT -> "烈焰宽刃";
+            case SPORE_SLOW -> "菌丝吸血刃";
+            case SONIC_STUN -> "音波共振刃";
+            case GALE_KNOCKBACK -> "旋风突刺枪";
+        };
+    }
+
+    /** 兼容旧版 4 参拖拽卡面绘制调用（直接升级为真实塔罗卡面本体）。 */
     public void renderDragGhostCard(GraphicsContext g, CardView card, double mouseX, double mouseY) {
+        renderDragTarotCard(g, card, mouseX, mouseY, 0.0, false, 0.0);
+    }
+
+    /**
+     * 拖拽拎起真实塔罗卡面本体（0.92× 缩放 + ±12° 物理惯性偏转 + 靠近阿锈亮起鎏金边并弹出附魔变形提示）。
+     */
+    public void renderDragTarotCard(GraphicsContext g,
+                                    CardView card,
+                                    double mouseX,
+                                    double mouseY,
+                                    double tiltDeg,
+                                    boolean enchantHighlight,
+                                    double elapsedSeconds) {
         if (g == null || card == null) {
             return;
         }
-        String[] lines = wrapCardNameLines(card.name());
-        double w = Math.max(114.0, estimateVisualUnits(lines[0]) * 12.0 + 36.0);
-        double h = lines.length == 1 ? 40.0 : 52.0;
-        double x = mouseX - w * 0.5;
-        double y = mouseY - h * 0.5;
+        double clampedTilt = Math.max(-12.0, Math.min(12.0, tiltDeg));
+        double pulse = 0.55 + 0.45 * Math.sin(elapsedSeconds * 9.0);
+        double drawScale = enchantHighlight ? 0.96 : 0.92;
+        double halfW = CARD_WIDTH * 0.5;
+        double halfH = CARD_HEIGHT * 0.5;
+
         g.save();
-        drawOrnateButton(g, x, y, w, h, OBSIDIAN_DEEP, GOLD_BRIGHT, 1.0);
-        g.setTextAlign(TextAlignment.LEFT);
-        g.setFont(FONT_SERIF_CARD);
-        g.setFill(BONE_TEXT);
-        g.fillText(lines[0], x + 12.0, y + (lines.length == 1 ? 24.0 : 20.0));
-        if (lines.length > 1) {
-            g.setFont(FONT_CARD_NAME_95);
-            g.setFill(GOLD_BRIGHT);
-            g.fillText(lines[1], x + 12.0, y + 36.0);
-        }
+        g.setGlobalBlendMode(BlendMode.SRC_OVER);
+        g.translate(mouseX, mouseY);
+        g.rotate(clampedTilt);
+        g.scale(drawScale, drawScale);
+
+        // 轻量离地阴影（纯 SRC_OVER 半透圆角底，零 DropShadow Effect）
+        g.setFill(DRAG_SHADOW_COLOR);
+        g.fillRoundRect(-halfW + 7.0, -halfH + 10.0, CARD_WIDTH, CARD_HEIGHT, 6.0, 6.0);
+
+        double sheen = (elapsedSeconds * 0.85) % 1.8;
+        drawTarotCardBody(g, card, card.slotIndex(), false, pulse, true, true,
+                enchantHighlight, sheen < 1.0 ? sheen : 1.0);
         g.restore();
+
+        if (enchantHighlight) {
+            String tip = "松手附魔 → " + resolveEnchantWeaponName(card.element());
+            double bw = Math.max(156.0, estimateVisualUnits(tip) * 11.2 + 28.0);
+            double bx = mouseX - bw * 0.5;
+            double by = mouseY - CARD_HEIGHT * 0.52 - 34.0;
+            g.save();
+            drawOrnateButton(g, bx, by, bw, 24.0, OBSIDIAN_DEEP, GOLD_BRIGHT, 0.80 + 0.20 * pulse);
+            g.setTextAlign(TextAlignment.CENTER);
+            g.setFont(FONT_SERIF_CARD);
+            drawOutlinedText(g, tip, mouseX, by + 16.0, GOLD_BRIGHT, 2.2);
+            g.restore();
+        }
     }
 
     public void renderSlowMotionVignette(GraphicsContext g, double timeScale, double elapsedSeconds) {

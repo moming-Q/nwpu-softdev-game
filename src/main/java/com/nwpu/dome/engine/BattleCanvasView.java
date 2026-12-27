@@ -5,6 +5,7 @@ import com.nwpu.dome.combat.CombatArenaSystem;
 import com.nwpu.dome.combat.LowerPlayerController;
 import com.nwpu.dome.combat.TacticalAugmentSystem;
 import com.nwpu.dome.replay.ReplayCommandSource;
+import com.nwpu.dome.strategy.CardEffectDispatcher;
 import com.nwpu.dome.strategy.UpperStrategySystem;
 import javafx.animation.AnimationTimer;
 import javafx.scene.canvas.Canvas;
@@ -174,6 +175,8 @@ public final class BattleCanvasView extends Pane {
 
     private double lastMouseX = 640.0;
     private double lastMouseY = 480.0;
+    private double prevFrameMouseX = 640.0;
+    private double smoothedMouseVx = 0.0;
     private boolean leftDraggingCard = false;
     private int draggingSlotIndex = -1;
     private CardView draggingCardView = null;
@@ -182,6 +185,14 @@ public final class BattleCanvasView extends Pane {
     private CardView aimCastingCardView = null;
     private boolean rightDragging = false;
     private double cachedScale = 1.0;
+
+    // 高台拓荒者 07 施法动作联动 + 阿锈受击检测 + 手牌合成爆花追踪
+    private static final double CAPTAIN_CAST_DURATION = 0.45;
+    private double captainCastAnimRemaining = 0.0;
+    private Element captainCastElement = Element.SONIC_STUN;
+    private int lastLowerHp = -1;
+    private int lastKnownUltimatePoints = 0;
+    private final int[] prevSlotCardLevels = new int[MAX_HAND_SLOTS];
 
     // 附魔 < 2.0s 低余量蜂鸣提醒、纯视觉阿锈动作状态切帧与 0.9s 紧凑换波/精英/Boss 横幅状态
     private boolean enchantLowWarnPlayed = false;
@@ -254,13 +265,21 @@ public final class BattleCanvasView extends Pane {
         this.cutInOverlay = new P5CutInOverlay(this.assetManager);
         this.juiceManager = new GameJuiceManager(session.getVisualRandom());
         this.juiceManager.setAssetManager(this.assetManager);
+        if (this.strategySystem != null) {
+            this.juiceManager.setActiveSpellTierSupplier(this.strategySystem::getActiveCastCardLevel);
+        }
         if (session.getEventBus() != null) {
             this.juiceManager.bindToEventBus(session.getEventBus());
             if (this.combatSystem != null) {
                 bindCombatSystemJuice(session.getEventBus());
             }
             session.getEventBus().subscribe(GameEvent.AreaEffectRequest.class, e -> {
+                PlatformAnchor anchor = resolvePlatformAnchor(session.getLevelId());
+                double palmX = anchor.captainX() + 18.0;
+                double palmY = anchor.captainY() - 58.0;
                 if (e.radius() >= 1500.0 && Math.abs(e.centerY() - 360.0) < 1.0) {
+                    captainCastAnimRemaining = CAPTAIN_CAST_DURATION;
+                    captainCastElement = e.element() != null ? e.element() : Element.SONIC_STUN;
                     cutInOverlay.trigger(session.getWorld().ashMark(), () -> {
                         juiceManager.addTrauma(0.85);
                         juiceManager.spawnShockwave(LOGICAL_WIDTH * 0.5, LOGICAL_HEIGHT * 0.5, 920.0, ACCENT_SYMBIOSIS);
@@ -269,6 +288,12 @@ public final class BattleCanvasView extends Pane {
                     if (this.audioEngine != null) {
                         this.audioEngine.playUltimateCutInSfx();
                     }
+                } else {
+                    // 高台拓荒者 07 施法动作联动 + 从 07 掌心飞向目标点的元素流光弧
+                    captainCastAnimRemaining = CAPTAIN_CAST_DURATION;
+                    captainCastElement = e.element() != null ? e.element() : Element.SONIC_STUN;
+                    juiceManager.spawnResonanceBeam(palmX, palmY, e.centerX(), e.centerY(),
+                            colorForJuiceElement(e.element()));
                 }
             });
             session.getEventBus().subscribe(GameEvent.WaveOrBossChanged.class, e -> {
@@ -278,10 +303,12 @@ public final class BattleCanvasView extends Pane {
             });
             session.getEventBus().subscribe(GameEvent.WeaponEnchanted.class, e -> {
                 enchantLowWarnPlayed = false;
+                captainCastAnimRemaining = CAPTAIN_CAST_DURATION;
+                captainCastElement = e.element() != null ? e.element() : Element.PURIFY_HEAT;
                 PlayerView lower = session.getWorld().lower();
                 if (lower != null && lower.active()) {
                     PlatformAnchor anchor = resolvePlatformAnchor(session.getLevelId());
-                    juiceManager.spawnResonanceBeam(anchor.captainX(), anchor.captainY() - 52.0,
+                    juiceManager.spawnResonanceBeam(anchor.captainX() + 18.0, anchor.captainY() - 58.0,
                             lower.x(), lower.y() - 12.0, ACCENT_GOLD);
                 }
             });
@@ -1009,6 +1036,17 @@ public final class BattleCanvasView extends Pane {
                 boolean overlayBlocking = (storyOverlay != null && storyOverlay.isVisible())
                         || guideOverlay.isVisible();
                 long logicStart = System.nanoTime();
+                if (storyOverlay != null) {
+                    storyOverlay.update(clampedDt);
+                }
+                // 计算平滑鼠标水平速度，驱动拖拽真实塔罗卡 ±12° 物理惯性倾斜
+                double instVx = lastRenderDt > 1e-4 ? ((lastMouseX - prevFrameMouseX) / lastRenderDt) : 0.0;
+                double vxBlend = 1.0 - Math.exp(-18.0 * lastRenderDt);
+                smoothedMouseVx += (instVx - smoothedMouseVx) * vxBlend;
+                prevFrameMouseX = lastMouseX;
+                if (captainCastAnimRemaining > 0.0) {
+                    captainCastAnimRemaining = Math.max(0.0, captainCastAnimRemaining - clampedDt);
+                }
                 if (!activeBannerTitle.isEmpty()) {
                     activeBannerElapsed += clampedDt;
                     if (activeBannerElapsed >= BANNER_DURATION_SECONDS) {
@@ -1027,10 +1065,12 @@ public final class BattleCanvasView extends Pane {
                 }
                 if (session.isAnyTacticalFreezeActive() && !overlayBlocking && !session.isReplaying()) {
                     session.flushTacticalPauseCommands();
+                    detectHandMergeBurst(session.getWorld());
                     if (combatSystem != null) {
                         combatSystem.drainVisualCues(juiceManager);
                     }
                     juiceManager.update(clampedDt);
+                    juiceManager.updateHandHover(findHandSlotAt(lastMouseX, lastMouseY), clampedDt);
                 } else if (!session.getLoop().isPaused() && !overlayBlocking) {
                     cutInOverlay.update(clampedDt);
                     juiceManager.update(clampedDt);
@@ -1047,6 +1087,7 @@ public final class BattleCanvasView extends Pane {
                         }
                         updateAshOverloadWarning(scaledDt);
                         session.advance(rawDt);
+                        detectHandMergeBurst(session.getWorld());
                         boolean triggeredSlash = false;
                         if (combatSystem != null) {
                             int slashesBefore = juiceManager.getActiveSlashCount();
@@ -1087,6 +1128,14 @@ public final class BattleCanvasView extends Pane {
                             lowerLandingSquashRemaining = Math.max(0.0, lowerLandingSquashRemaining - scaledDt);
                         }
                         PlayerView lowerSnap = session.getWorld().lower();
+                        if (lowerSnap != null && lowerSnap.active()) {
+                            if (lastLowerHp >= 0 && lowerSnap.hp() < lastLowerHp) {
+                                juiceManager.triggerPlayerHurtFeedback();
+                            }
+                            lastLowerHp = lowerSnap.hp();
+                        } else {
+                            lastLowerHp = -1;
+                        }
                         if (lowerSnap != null && lowerSnap.active() && !lowerSnap.downed()) {
                             double dxMove = Double.isNaN(prevLowerVisualX) ? 0.0 : Math.abs(lowerSnap.x() - prevLowerVisualX);
                             if (dxMove > 0.35) {
@@ -1197,6 +1246,53 @@ public final class BattleCanvasView extends Pane {
     }
 
     /**
+     * 检测手牌是否刚完成一次 1→2 / 2→3 合成（含 [F] 快捷键与拖牌合成），在升级槽位中心触发金色炼金星环爆花。
+     */
+    private void detectHandMergeBurst(BattleWorld world) {
+        if (world == null) {
+            return;
+        }
+        int curUltPts = world.ultimatePoints();
+        List<CardView> hand = world.handCards();
+        int mergedSlot = -1;
+        int[] currentLevels = new int[MAX_HAND_SLOTS];
+        for (int i = 0; i < hand.size(); i++) {
+            CardView c = hand.get(i);
+            int s = c.slotIndex();
+            if (s >= 0 && s < MAX_HAND_SLOTS) {
+                currentLevels[s] = c.level();
+                if (curUltPts > lastKnownUltimatePoints && c.level() > prevSlotCardLevels[s]) {
+                    mergedSlot = s;
+                }
+            }
+        }
+        if (curUltPts > lastKnownUltimatePoints) {
+            if (mergedSlot < 0) {
+                for (int i = 0; i < hand.size(); i++) {
+                    CardView c = hand.get(i);
+                    if (c.level() >= 2 && c.slotIndex() >= 0 && c.slotIndex() < MAX_HAND_SLOTS) {
+                        mergedSlot = c.slotIndex();
+                        break;
+                    }
+                }
+            }
+            if (mergedSlot >= 0) {
+                juiceManager.triggerHandMergeBurst(mergedSlot);
+            }
+        }
+        lastKnownUltimatePoints = curUltPts;
+        System.arraycopy(currentLevels, 0, prevSlotCardLevels, 0, MAX_HAND_SLOTS);
+    }
+
+    /** 根据鼠标水平拖拽速度映射平滑 ±12° 物理惯性倾斜角。 */
+    public static double computeDragTiltDeg(double horizontalMouseVelocity) {
+        if (!Double.isFinite(horizontalMouseVelocity)) {
+            return 0.0;
+        }
+        return clamp(horizontalMouseVelocity * 0.018, -12.0, 12.0);
+    }
+
+    /**
      * 连续平滑的滞空目标倾角映射（{@code clamp(vy * 0.012, -5°, +5°)}），彻底消除旧版 {@code vy = -10} 处 9° 跳变抽搐。
      */
     public static double computeTargetAirTiltDeg(double verticalVelocity) {
@@ -1243,14 +1339,18 @@ public final class BattleCanvasView extends Pane {
         double beaconShieldCd = combatSystem != null ? combatSystem.getBeaconProjectileShieldCooldown() : 0.0;
         spriteRenderer.renderBeaconTower(g, anchor.beaconX(), anchor.beaconY(),
                 world.beaconHp(), world.beaconMaxHp(), world.isBeaconInvincible(), beaconShieldReady, elapsedSeconds);
-        spriteRenderer.renderUpperCaptain(g, anchor.captainX(), anchor.captainY(), elapsedSeconds);
+        double captainCastProgress = captainCastAnimRemaining > 0.0
+                ? clamp(1.0 - captainCastAnimRemaining / CAPTAIN_CAST_DURATION, 0.0, 1.0)
+                : 0.0;
+        spriteRenderer.renderUpperCaptain(g, anchor.captainX(), anchor.captainY(),
+                captainCastProgress, captainCastElement, elapsedSeconds);
         PlayerView lv = world.lower();
         boolean lowerAirborne = lv != null && lv.active() && !lv.downed() && lv.y() < 502.0;
-        // 空中非攻击态锁定 IDLE（不播地面奔跑蹬腿帧），避免 1-1 上升气流滞空时 RUN↔IDLE 抽搐
+        // 空中非攻击态切换 JUMP（有跳跃表按 vy < -20 取起跳帧、其余取下落帧；无图自动优雅回退 IDLE！）
         SpriteRenderer.VanguardAnimState vanguardAnim = lowerAttackAnimRemaining > 0.0
                 ? SpriteRenderer.VanguardAnimState.ATTACK
                 : (lowerAirborne
-                ? SpriteRenderer.VanguardAnimState.IDLE
+                ? SpriteRenderer.VanguardAnimState.JUMP
                 : (lowerRunAnimHold > 0.0 ? SpriteRenderer.VanguardAnimState.RUN : SpriteRenderer.VanguardAnimState.IDLE));
         double targetTiltDeg = 0.0;
         double lowerScaleX = 1.0;
@@ -1276,6 +1376,7 @@ public final class BattleCanvasView extends Pane {
             smoothedAirTiltDeg = 0.0;
         }
         spriteRenderer.renderLowerVanguard(g, lv, vanguardAnim, lowerAttackAnimElapsed, lowerRunPhase,
+                lowerVisualVy, juiceManager.isPlayerHitWhiteFlashing(),
                 smoothedAirTiltDeg, lowerScaleX, lowerScaleY, elapsedSeconds);
         boolean enemyFlash = targetBridge != null && targetBridge.getLastHitFlashRemaining() > 0.0;
         boolean bossCharging = combatSystem != null && combatSystem.isBossCharging();
@@ -1515,6 +1616,7 @@ public final class BattleCanvasView extends Pane {
                                             double mx,
                                             double my) {
         int hoverSlot = findHandSlotAt(mx, my);
+        boolean enchantHighlight = false;
         if (hoverSlot >= 0 && hoverSlot != card.slotIndex()) {
             CardView target = findCardBySlot(world, hoverSlot);
             double tx = CARD_START_X + hoverSlot * (CARD_WIDTH + CARD_GAP);
@@ -1532,24 +1634,19 @@ public final class BattleCanvasView extends Pane {
             g.setFill(canMerge ? ACCENT_GOLD : ACCENT_DANGER);
             g.fillText(canMerge ? ("松手合成→L" + (card.level() + 1)) : "不可合成", tx + 6, CARD_Y - 8);
         } else if (my < BATTLEFIELD_DROP_MAX_Y) {
-            double r = switch (card.element()) {
-                case PURIFY_HEAT -> 150.0;
-                case SPORE_SLOW -> 180.0;
-                case SONIC_STUN -> 130.0;
-                case GALE_KNOCKBACK -> 230.0;
-            } + Math.max(0, card.level() - 1) * 15.0;
-            double startX = CARD_START_X + card.slotIndex() * (CARD_WIDTH + CARD_GAP) + CARD_WIDTH * 0.5;
-            double startY = CARD_Y + CARD_HEIGHT * 0.5;
+            boolean enhancedCards = strategySystem != null && strategySystem.isEnhancedCombatMode();
+            double r = CardEffectDispatcher.resolveEffectiveRadius(card.element(), card.level(), enhancedCards);
+            PlatformAnchor anchor = resolvePlatformAnchor(session.getLevelId());
+            // 从高台拓荒者 07 掌心 (captainX + 18, captainY - 58) 到鼠标瞄准圈绘制流光贝塞尔施法弧线
+            double startX = anchor.captainX() + 18.0;
+            double startY = anchor.captainY() - 58.0;
             juiceManager.renderCardDragAimArc(g, startX, startY, mx, my, r, card.element(), world.enemies(), elapsedSeconds);
-            if (isEnchantingLower(mx, my)) {
-                g.setFont(FONT_HUD_SMALL);
-                g.setFill(ACCENT_GOLD);
-                g.fillText("松手施放 + 附魔阿锈钻刃", mx - 68, my - 34);
-            }
+            enchantHighlight = isEnchantingLower(mx, my);
         }
 
-        // 跟随光标的完整卡名幽灵卡（零截断）
-        tacticalHudRenderer.renderDragGhostCard(g, card, mx, my);
+        // 拎起真实塔罗卡面本体（0.92× 缩放 + ±12° 物理惯性倾斜 + 附魔吸附鎏金提示）
+        tacticalHudRenderer.renderDragTarotCard(
+                g, card, mx, my, computeDragTiltDeg(smoothedMouseVx), enchantHighlight, elapsedSeconds);
     }
 
     private void renderInteractiveBranchModal(GraphicsContext g, CardView pending) {

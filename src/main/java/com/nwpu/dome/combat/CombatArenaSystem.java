@@ -86,7 +86,10 @@ public final class CombatArenaSystem implements GameSystem {
     private static final Color COLOR_WARN_TEXT = Color.web("#ffd166");
     private static final Color COLOR_ELITE_AURA = Color.rgb(255, 196, 61, 0.78);
     private static final Color COLOR_ELITE_TAG = Color.web("#ffd166");
-    private static final Color COLOR_WINDUP_RED = Color.web("#E5324B");
+    private static final Color COLOR_WINDUP_RED = Color.web("#FF3B57");
+    private static final Color COLOR_WINDUP_FILL = Color.rgb(255, 59, 87, 0.24);
+    private static final Color COLOR_WINDUP_CORE = Color.web("#FFE08A");
+    private static final Color COLOR_WINDUP_INK = Color.rgb(8, 10, 14, 0.94);
     private static final Color COLOR_PARRY_ARC = Color.rgb(255, 224, 102, 0.88);
     private static final Color COLOR_PARRY_FILL = Color.rgb(255, 224, 102, 0.10);
     private static final Color COLOR_BEACON_SHIELD = Color.rgb(102, 224, 208, 0.72);
@@ -1153,14 +1156,28 @@ public final class CombatArenaSystem implements GameSystem {
             if (enemyWindupTimers.containsKey(enemy.getId())) {
                 double windupDenom = getEffectiveWindupSeconds(world);
                 double wp = Math.min(1.0, enemyWindupTimers.get(enemy.getId()) / windupDenom);
-                double wr = WaveSpawner.radiusFor(enemy.getEnemyDefId()) + 8.0 + wp * 14.0;
+                double wr = WaveSpawner.radiusFor(enemy.getEnemyDefId()) + 10.0 + wp * 16.0;
+                double pulse = 0.72 + 0.28 * Math.sin(elapsedSeconds * 26.0);
+                // 更醒目的 0.45s 红光蓄力预警圈（暗红透底 + 亮红双环 + 描边感叹号，全量纯 SRC_OVER）
+                g.setFill(COLOR_WINDUP_FILL);
+                g.setGlobalAlpha(0.65 + 0.35 * wp);
+                g.fillOval(enemy.getX() - wr, enemy.getY() - wr, wr * 2.0, wr * 2.0);
+                g.setGlobalAlpha(pulse);
                 g.setStroke(COLOR_WINDUP_RED);
-                g.setLineWidth(2.8);
+                g.setLineWidth(3.8);
                 g.strokeOval(enemy.getX() - wr, enemy.getY() - wr, wr * 2.0, wr * 2.0);
+                g.setStroke(COLOR_WINDUP_CORE);
+                g.setLineWidth(1.6);
+                double innerR = wr * (0.42 + 0.50 * wp);
+                g.strokeOval(enemy.getX() - innerR, enemy.getY() - innerR, innerR * 2.0, innerR * 2.0);
+                g.setGlobalAlpha(1.0);
                 g.setFont(FONT_WARN_TINY);
                 g.setTextAlign(TextAlignment.CENTER);
-                g.setFill(COLOR_WINDUP_RED);
-                g.fillText("!", enemy.getX(), enemy.getY() - wr - 4.0);
+                g.setStroke(COLOR_WINDUP_INK);
+                g.setLineWidth(3.0);
+                g.strokeText("!", enemy.getX(), enemy.getY() - wr - 5.0);
+                g.setFill(COLOR_WINDUP_CORE);
+                g.fillText("!", enemy.getX(), enemy.getY() - wr - 5.0);
             }
             if (enemy.getState() == EnemyState.EXPLODING && rushExplosionFuses.containsKey(enemy.getId())) {
                 double remaining = rushExplosionFuses.get(enemy.getId());

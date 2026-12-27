@@ -53,13 +53,16 @@ public final class P5CutInOverlay {
     private static final double SLIDE_IN_END = 0.10;
     private static final double MAX_DT_STEP = 0.10;
     private static final double BANNER_CENTER_Y = 360.0;
-    private static final double BANNER_HALF_HEIGHT = 136.0;
+    /** v0.6 霸屏半身特写条幅半高（由 136 扩至 162，总高 324px）。 */
+    public static final double BANNER_HALF_HEIGHT = 162.0;
+    /** v0.6 霸屏特写立绘尺寸（480×480 动态裁切构图，占满左中 50% 视觉权重）。 */
+    public static final double PORTRAIT_DRAW_SIZE = 480.0;
     private static final double BANNER_SLANT_DEG = -12.0;
-    private static final double BANNER_WIDTH_EXT = 160.0;
+    private static final double BANNER_WIDTH_EXT = 180.0;
     private static final double BANNER_HALF_SPAN_X = LOGICAL_WIDTH * 0.5 + BANNER_WIDTH_EXT;
     private static final double SLIDE_START_OFFSET_X = 1480.0;
-    private static final double PORTRAIT_SLIDE_DIST = 260.0;
-    private static final double SHAKE_AMPLITUDE_PX = 2.0;
+    private static final double PORTRAIT_SLIDE_DIST = 280.0;
+    private static final double SHAKE_AMPLITUDE_PX = 2.4;
 
     /** 拓荒者 07 Cut-in 立绘资源逻辑键名。 */
     private static final String CUTIN_SPRITE_KEY = AssetManager.SPRITE_CAPTAIN_CUTIN;
@@ -111,30 +114,35 @@ public final class P5CutInOverlay {
     private static final String SUB_RESONANCE = "BEACON PULSE // EQUILIBRIUM DRIVE";
 
     // 预缓存字体常量
-    private static final Font FONT_TITLE = Font.font("Microsoft YaHei UI", FontWeight.EXTRA_BOLD, 56);
-    private static final Font FONT_SUBTITLE = Font.font("Consolas", FontWeight.BOLD, 16);
-    private static final Font FONT_TAG = Font.font("Consolas", FontWeight.BOLD, 13);
+    private static final Font FONT_TITLE = Font.font("Microsoft YaHei UI", FontWeight.EXTRA_BOLD, 62);
+    private static final Font FONT_SUBTITLE = Font.font("Consolas", FontWeight.BOLD, 17);
+    private static final Font FONT_TAG = Font.font("Consolas", FontWeight.BOLD, 14);
 
-    // 预缓存 14 条高速斜向速度线参数（基准 Y、线宽、速度倍率、长度、透明度系数）
-    private static final int SPEED_LINE_COUNT = 14;
+    // 预缓存 22 条高速斜向速度线参数（基准 Y、线宽、速度倍率、长度、透明度系数）
+    private static final int SPEED_LINE_COUNT = 22;
     private static final double[] SPEED_LINE_Y = {
-            -118, -96, -78, -58, -42, -24, -6, 12, 30, 48, 66, 84, 102, 118
+            -148, -134, -120, -106, -92, -78, -64, -50, -36, -22, -8,
+            6, 20, 34, 48, 62, 76, 90, 104, 118, 132, 148
     };
     private static final double[] SPEED_LINE_WIDTH = {
-            2.6, 1.4, 3.2, 1.6, 2.0, 4.0, 1.5, 2.4, 1.3, 3.4, 1.8, 2.8, 1.4, 2.2
+            3.2, 1.4, 2.8, 1.8, 3.8, 1.5, 2.6, 4.4, 1.6, 2.2, 3.6,
+            1.4, 2.9, 1.7, 4.2, 1.5, 2.5, 3.4, 1.6, 2.8, 1.5, 3.2
     };
     private static final double[] SPEED_LINE_SPEED = {
-            3400, 2600, 4100, 2900, 3600, 4600, 2500, 3900, 2800, 4300, 3100, 3700, 2700, 4000
+            3800, 2700, 4400, 3100, 4800, 2900, 3900, 5100, 2600, 4100, 3400,
+            2800, 4500, 3200, 4900, 2700, 4000, 4600, 3000, 4200, 2900, 3700
     };
     private static final double[] SPEED_LINE_LEN = {
-            290, 190, 380, 230, 270, 440, 180, 320, 210, 400, 250, 340, 200, 310
+            340, 210, 420, 260, 480, 200, 330, 520, 220, 370, 290,
+            210, 430, 250, 490, 200, 350, 410, 240, 380, 220, 360
     };
     private static final double[] SPEED_LINE_ALPHA = {
-            0.62, 0.36, 0.72, 0.42, 0.50, 0.80, 0.32, 0.58, 0.38, 0.74, 0.46, 0.64, 0.34, 0.56
+            0.72, 0.36, 0.68, 0.44, 0.84, 0.34, 0.56, 0.88, 0.38, 0.62, 0.74,
+            0.36, 0.66, 0.46, 0.86, 0.34, 0.58, 0.76, 0.42, 0.64, 0.38, 0.70
     };
 
     // 预缓存平行四边形条幅锯齿边顶点（局部坐标，以条幅中心 (0,0) 为原点，先旋转 -12° 绘制）
-    private static final int SAWTOOTH_SEGMENTS = 28;
+    private static final int SAWTOOTH_SEGMENTS = 32;
     private static final double SAWTOOTH_STEP_X = (BANNER_HALF_SPAN_X * 2.0) / SAWTOOTH_SEGMENTS;
     private static final double[] TOP_EDGE_X = new double[SAWTOOTH_SEGMENTS * 2 + 1];
     private static final double[] TOP_EDGE_Y = new double[SAWTOOTH_SEGMENTS * 2 + 1];
@@ -175,10 +183,16 @@ public final class P5CutInOverlay {
             -28, -22, -8, -14
     };
     private static final double[] VISOR_FLARE_X = {
-            -155, 220, 212, -160
+            -290, 440, 430, -300
     };
     private static final double[] VISOR_FLARE_Y = {
-            -64, -58, -53, -59
+            -84, -76, -66, -74
+    };
+    private static final double[] VISOR_NEEDLE_X = {
+            -250, 470, 466, -254
+    };
+    private static final double[] VISOR_NEEDLE_Y = {
+            -78, -73, -70, -75
     };
 
     static {
@@ -191,7 +205,7 @@ public final class P5CutInOverlay {
             BOTTOM_EDGE_Y[idx] = BANNER_HALF_HEIGHT;
             if (i < SAWTOOTH_SEGMENTS) {
                 double midX = x + SAWTOOTH_STEP_X * 0.5;
-                double toothH = (i % 2 == 0) ? 14.0 : 8.5;
+                double toothH = (i % 2 == 0) ? 18.0 : 11.0;
                 TOP_EDGE_X[idx + 1] = midX;
                 TOP_EDGE_Y[idx + 1] = -BANNER_HALF_HEIGHT - toothH;
                 BOTTOM_EDGE_X[idx + 1] = midX;
@@ -348,10 +362,10 @@ public final class P5CutInOverlay {
         g.setFill(tint);
         g.fillPolygon(BANNER_FILL_X, BANNER_FILL_Y, 4);
 
-        // 4. 14 条高速斜向速度线
+        // 4. 22 条高速斜向速度线
         drawSpeedLines(g, accent, elapsed);
 
-        // 5. 条幅内立绘与大字（0.10~0.48s 激活）
+        // 5. 条幅内霸屏半身特写立绘（480×480 占满左中 50% 视觉权重）与大字（0.10~0.48s 激活）
         if (elapsed >= SLIDE_IN_END) {
             double holdTime = elapsed - SLIDE_IN_END;
             double portraitT = clamp01(holdTime / 0.16);
@@ -361,21 +375,25 @@ public final class P5CutInOverlay {
             g.beginPath();
             g.rect(-BANNER_HALF_SPAN_X, -BANNER_HALF_HEIGHT, BANNER_HALF_SPAN_X * 2.0, BANNER_HALF_HEIGHT * 2.0);
             g.clip();
-            renderPortrait(g, -305.0 + portraitShiftX, 12.0, accent);
+            renderPortrait(g, -260.0 + portraitShiftX, 16.0, accent);
             g.restore();
 
-            // 右侧大字弹性缩放砸出（1.4x -> 1.0x）
+            // 右侧大字弹性缩放砸出（1.48x -> 1.0x）
             double textT = clamp01(holdTime / 0.14);
-            double textScale = 1.40 - 0.40 * easeOutBack(textT);
+            double textScale = 1.48 - 0.48 * easeOutBack(textT);
             double textAlpha = clamp01(holdTime / 0.06);
-            renderArtHeadline(g, 195.0, 12.0, textScale, textAlpha, accent, title, subtitle);
+            renderArtHeadline(g, 245.0, 14.0, textScale, textAlpha, accent, title, subtitle);
         }
 
-        // 6. 上下锐利主亮线收边
+        // 6. 上下双层锐利主亮线收边（主题色 + 纯白内锋）
         g.setStroke(accent);
-        g.setLineWidth(4.5);
+        g.setLineWidth(5.5);
         g.strokeLine(-BANNER_HALF_SPAN_X, -BANNER_HALF_HEIGHT, BANNER_HALF_SPAN_X, -BANNER_HALF_HEIGHT);
         g.strokeLine(-BANNER_HALF_SPAN_X, BANNER_HALF_HEIGHT, BANNER_HALF_SPAN_X, BANNER_HALF_HEIGHT);
+        g.setStroke(COLOR_PURE_WHITE);
+        g.setLineWidth(1.8);
+        g.strokeLine(-BANNER_HALF_SPAN_X, -BANNER_HALF_HEIGHT + 4.0, BANNER_HALF_SPAN_X, -BANNER_HALF_HEIGHT + 4.0);
+        g.strokeLine(-BANNER_HALF_SPAN_X, BANNER_HALF_HEIGHT - 4.0, BANNER_HALF_SPAN_X, BANNER_HALF_HEIGHT - 4.0);
 
         g.restore();
     }
@@ -412,10 +430,10 @@ public final class P5CutInOverlay {
         g.setFill(tint);
         g.fillPolygon(BANNER_FILL_X, BANNER_FILL_Y, 4);
         drawSpeedLines(g, accent, elapsed);
-        renderPortrait(g, -305.0, 12.0, accent);
-        renderArtHeadline(g, 195.0, 12.0, 1.0 + tearEase * 0.14, 1.0, accent, title, subtitle);
+        renderPortrait(g, -260.0, 16.0, accent);
+        renderArtHeadline(g, 245.0, 14.0, 1.0 + tearEase * 0.14, 1.0, accent, title, subtitle);
         g.setStroke(accent);
-        g.setLineWidth(4.5);
+        g.setLineWidth(5.5);
         g.strokeLine(-BANNER_HALF_SPAN_X, -BANNER_HALF_HEIGHT, BANNER_HALF_SPAN_X, -BANNER_HALF_HEIGHT);
         g.setStroke(COLOR_BANNER_SPLIT_EDGE);
         g.setLineWidth(2.6);
@@ -436,10 +454,10 @@ public final class P5CutInOverlay {
         g.setFill(tint);
         g.fillPolygon(BANNER_FILL_X, BANNER_FILL_Y, 4);
         drawSpeedLines(g, accent, elapsed);
-        renderPortrait(g, -305.0, 12.0, accent);
-        renderArtHeadline(g, 195.0, 12.0, 1.0 + tearEase * 0.14, 1.0, accent, title, subtitle);
+        renderPortrait(g, -260.0, 16.0, accent);
+        renderArtHeadline(g, 245.0, 14.0, 1.0 + tearEase * 0.14, 1.0, accent, title, subtitle);
         g.setStroke(accent);
-        g.setLineWidth(4.5);
+        g.setLineWidth(5.5);
         g.strokeLine(-BANNER_HALF_SPAN_X, BANNER_HALF_HEIGHT, BANNER_HALF_SPAN_X, BANNER_HALF_HEIGHT);
         g.setStroke(COLOR_BANNER_SPLIT_EDGE);
         g.setLineWidth(2.6);
@@ -501,14 +519,19 @@ public final class P5CutInOverlay {
         g.rotate(-BANNER_SLANT_DEG * 0.45);
 
         if (portrait != null) {
-            double targetH = 296.0;
+            // 480×480 霸屏半身特写：人脸双目护目镜与抬手星盘占满左中 50% 视觉权重（全量纯 SRC_OVER）
+            double targetH = PORTRAIT_DRAW_SIZE;
             double aspect = portrait.getHeight() > 0.0 ? (portrait.getWidth() / portrait.getHeight()) : 1.0;
             double targetW = targetH * aspect;
-            g.drawImage(portrait, -targetW * 0.5, -targetH * 0.49, targetW, targetH);
-            // 叠加一道贴合眼罩位置的柔和荧光青高光锋芒，强化 P5 切镜冲击
+            g.drawImage(portrait, -targetW * 0.50, -218.0, targetW, targetH);
+
+            // 贯穿双目护目镜的锐利青白水平光闪拉丝（外层荧光青 + 内芯纯白锋芒）
             g.setFill(COLOR_VISOR_CYAN);
-            g.setGlobalAlpha(0.36);
+            g.setGlobalAlpha(0.50);
             g.fillPolygon(VISOR_FLARE_X, VISOR_FLARE_Y, 4);
+            g.setFill(COLOR_VISOR_CORE);
+            g.setGlobalAlpha(0.95);
+            g.fillPolygon(VISOR_NEEDLE_X, VISOR_NEEDLE_Y, 4);
             g.setGlobalAlpha(1.0);
         } else {
             // 高对比矢量剪影兜底：兜帽深色剪影 + 琥珀呼吸面罩 + 荧光青目横贯高光条
@@ -570,26 +593,35 @@ public final class P5CutInOverlay {
         g.setFont(FONT_TAG);
         g.fillText("PIONEER-07 // OVERDRIVE", -161.0, -52.0);
 
-        // P5 式双层硬阴影艺术大字（先深黑偏移底，再主题色微偏描边层，最后纯白核心）
+        // P5 式双层描边 + 硬阴影艺术大字（厚黑描边 -> 深黑偏移底 -> 主题色偏移 -> 纯白核心）
         g.setFont(FONT_TITLE);
+        g.setStroke(COLOR_BANNER_BLACK);
+        g.setLineWidth(9.0);
+        g.strokeText(title, 4.0, 4.0);
         g.setFill(COLOR_SHADOW_TEXT);
-        g.fillText(title, 6.0, 6.0);
+        g.fillText(title, 8.0, 8.0);
 
+        g.setStroke(accent);
+        g.setLineWidth(4.0);
+        g.strokeText(title, 2.5, 2.5);
         g.setFill(accent);
-        g.fillText(title, 2.5, 2.5);
+        g.fillText(title, 3.0, 3.0);
 
         g.setFill(COLOR_PURE_WHITE);
         g.fillText(title, 0.0, 0.0);
 
         // 主题色动能下划线与副标题
         g.setFill(accent);
-        g.fillRect(-270.0, 20.0, 540.0, 5.0);
+        g.fillRect(-290.0, 24.0, 580.0, 6.0);
         g.setFill(COLOR_PURE_WHITE);
-        g.fillRect(-270.0, 20.0, 145.0, 5.0);
+        g.fillRect(-290.0, 24.0, 175.0, 6.0);
 
         g.setFont(FONT_SUBTITLE);
+        g.setStroke(COLOR_BANNER_BLACK);
+        g.setLineWidth(3.5);
+        g.strokeText(subtitle, 0.0, 54.0);
         g.setFill(accent);
-        g.fillText(subtitle, 0.0, 48.0);
+        g.fillText(subtitle, 0.0, 54.0);
 
         g.restore();
     }

@@ -9,6 +9,9 @@ import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.effect.BlendMode;
 import javafx.scene.image.Image;
 import javafx.scene.paint.Color;
+import javafx.scene.paint.CycleMethod;
+import javafx.scene.paint.LinearGradient;
+import javafx.scene.paint.Stop;
 import javafx.scene.shape.ArcType;
 import javafx.scene.text.Font;
 import javafx.scene.text.FontWeight;
@@ -21,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Random;
+import java.util.function.IntSupplier;
 
 /**
  * 《地穹之上》PC 键鼠端打击感与视觉爆发统一管理器（Game Juice Manager）。
@@ -56,6 +60,14 @@ public final class GameJuiceManager {
     public static final double HITSTOP_HEAVY = 4.0 / 60.0;
     /** 触发「破！」双倍重击顿帧时长（6 帧 @ 60Hz）。 */
     public static final double HITSTOP_BREAK = 6.0 / 60.0;
+    /** L3 满级法术爆发顿帧时长（0.06s）。 */
+    public static final double HITSTOP_L3_BURST = 0.06;
+    /** L3 满级真名宣召微特写横幅时长（0.34s）。 */
+    public static final double L3_BANNER_DURATION = 0.34;
+    /** 阿锈受击屏幕四周暗红微闪时长（0.24s）。 */
+    public static final double PLAYER_HURT_FLASH_DURATION = 0.24;
+    /** 阿锈受击纯白闪帧时长（0.10s）。 */
+    public static final double PLAYER_HIT_WHITE_DURATION = 0.10;
     /** COMBO 连击维持窗口（秒）。 */
     public static final double COMBO_WINDOW_SECONDS = 2.5;
 
@@ -77,8 +89,9 @@ public final class GameJuiceManager {
     private static final double DUST_HUD_POP_SCALE = 1.28;
     private static final double AFTERIMAGE_LIFE = 0.22;
     private static final int HAND_SLOT_COUNT = 6;
-    private static final double HAND_HOVER_LIFT = -14.0;
-    private static final double HAND_HOVER_SCALE = 1.14;
+    private static final double HAND_HOVER_LIFT = -24.0;
+    private static final double HAND_HOVER_SCALE = 1.16;
+    private static final double HAND_SHEEN_DURATION = 0.48;
     private static final double SQUASH_INIT_X = 0.80;
     private static final double SQUASH_INIT_Y = 1.22;
     private static final double SQUASH_FLASH_SEC = 0.07;
@@ -150,6 +163,35 @@ public final class GameJuiceManager {
     private static final Font FONT_BREAK_STAMP = Font.font("Microsoft YaHei UI", FontWeight.EXTRA_BOLD, 34);
     private static final Font FONT_COMBO_LABEL = Font.font("Consolas", FontWeight.BOLD, 11);
     private static final Font FONT_COMBO_NUM = Font.font("Consolas", FontWeight.EXTRA_BOLD, 28);
+    private static final Font FONT_L3_BADGE = Font.font("Consolas", FontWeight.BOLD, 12);
+    private static final Font FONT_L3_TITLE = Font.font("STSong", FontWeight.EXTRA_BOLD, 38);
+    private static final Color COLOR_L3_BAND_BG = Color.rgb(8, 10, 15, 0.94);
+    private static final Color COLOR_L3_TINT_HEAT = Color.rgb(243, 155, 68, 0.24);
+    private static final Color COLOR_L3_TINT_SPORE = Color.rgb(82, 214, 184, 0.24);
+    private static final Color COLOR_L3_TINT_SONIC = Color.rgb(125, 211, 252, 0.24);
+    private static final Color COLOR_L3_TINT_GALE = Color.rgb(255, 209, 102, 0.24);
+    private static final double[] L3_SPEED_Y = {-42, -31, -20, -9, 2, 13, 24, 35, -15, 19};
+    private static final double[] L3_SPEED_LEN = {220, 160, 260, 140, 290, 175, 240, 150, 200, 185};
+    private static final LinearGradient HURT_VIG_TOP = new LinearGradient(
+            0, 0, 0, 1, true, CycleMethod.NO_CYCLE,
+            new Stop(0.0, Color.rgb(198, 28, 48, 0.56)),
+            new Stop(1.0, Color.rgb(198, 28, 48, 0.0))
+    );
+    private static final LinearGradient HURT_VIG_BOTTOM = new LinearGradient(
+            0, 0, 0, 1, true, CycleMethod.NO_CYCLE,
+            new Stop(0.0, Color.rgb(198, 28, 48, 0.0)),
+            new Stop(1.0, Color.rgb(198, 28, 48, 0.56))
+    );
+    private static final LinearGradient HURT_VIG_LEFT = new LinearGradient(
+            0, 0, 1, 0, true, CycleMethod.NO_CYCLE,
+            new Stop(0.0, Color.rgb(198, 28, 48, 0.52)),
+            new Stop(1.0, Color.rgb(198, 28, 48, 0.0))
+    );
+    private static final LinearGradient HURT_VIG_RIGHT = new LinearGradient(
+            0, 0, 1, 0, true, CycleMethod.NO_CYCLE,
+            new Stop(0.0, Color.rgb(198, 28, 48, 0.0)),
+            new Stop(1.0, Color.rgb(198, 28, 48, 0.52))
+    );
     private static final Color COLOR_COMBO_BG = Color.rgb(10, 22, 32, 0.88);
     private static final Color COLOR_COMBO_TRACK = Color.rgb(255, 255, 255, 0.16);
     private static final Color COLOR_COMBO_HIGH = Color.web("#FF8844");
@@ -189,9 +231,21 @@ public final class GameJuiceManager {
     private int maxComboAchieved = 0;
     private double comboPopScale = 1.0;
 
-    // 3. 弹簧手牌悬停插值状态（6 槽）
+    // 3. 弹簧手牌悬停插值状态（6 槽）+ 斜向鎏金扫光进度 + 合成微弹跳
     private final double[] handSlotLift = new double[HAND_SLOT_COUNT];
     private final double[] handSlotScale = new double[HAND_SLOT_COUNT];
+    private final double[] handSlotSheenProgress = new double[HAND_SLOT_COUNT];
+    private final double[] handSlotMergePop = new double[HAND_SLOT_COUNT];
+    private int lastHoveredHandSlot = -1;
+
+    // 3.5 L3 满级真名宣召微特写横幅 + 阿锈受击屏幕暗红边闪与受击白闪帧
+    private IntSupplier activeSpellTierSupplier;
+    private double level3BannerRemaining = 0.0;
+    private double level3BannerElapsed = 0.0;
+    private Element level3BannerElement = Element.PURIFY_HEAT;
+    private String level3BannerTitle = "";
+    private double playerHurtFlashRemaining = 0.0;
+    private double playerHitWhiteRemaining = 0.0;
 
     // 4. 受击挤压拉伸 + 闪白计时表（经对象池复用 SquashState）
     private final Map<Integer, SquashState> enemySquashes = new HashMap<>();
@@ -233,6 +287,9 @@ public final class GameJuiceManager {
     private final ObjectPool<BeaconLaserBeam> turretLaserPool = new ObjectPool<>(
             BeaconLaserBeam::new, BeaconLaserBeam::reset, 8, 32
     );
+    private final ObjectPool<HandMergeBurst> mergeBurstPool = new ObjectPool<>(
+            HandMergeBurst::new, HandMergeBurst::reset, 4, 16
+    );
 
     private final List<DamagePopup> activePopups = new ArrayList<>(32);
     private final List<BreakStamp> activeStamps = new ArrayList<>(8);
@@ -245,6 +302,7 @@ public final class GameJuiceManager {
     private final List<HitCrossFlash> activeCrossFlashes = new ArrayList<>(16);
     private final List<ResonanceBeam> activeBeams = new ArrayList<>(8);
     private final List<BeaconLaserBeam> activeTurretLasers = new ArrayList<>(8);
+    private final List<HandMergeBurst> activeMergeBursts = new ArrayList<>(8);
 
     /**
      * 构造打击感与特效管理器。
@@ -256,7 +314,108 @@ public final class GameJuiceManager {
         for (int i = 0; i < HAND_SLOT_COUNT; i++) {
             handSlotLift[i] = 0.0;
             handSlotScale[i] = 1.0;
+            handSlotSheenProgress[i] = 1.0;
+            handSlotMergePop[i] = 1.0;
         }
+    }
+
+    /** 注入外部法术等级提供器（如 {@code UpperStrategySystem::getActiveCastCardLevel}），精准识别 L1/L2/L3。 */
+    public void setActiveSpellTierSupplier(IntSupplier supplier) {
+        this.activeSpellTierSupplier = supplier;
+    }
+
+    /** 返回四元素满级（L3）真名宣召艺术文案。 */
+    public static String resolveLevel3TrueName(Element element) {
+        if (element == null) {
+            return "天 穹 极 境 · 真 名 解 放";
+        }
+        return switch (element) {
+            case PURIFY_HEAT -> "白 垩 焚 天 · 熔 炉 倾 覆";
+            case SPORE_SLOW -> "苔 庭 噬 界 · 剧 毒 深 渊";
+            case SONIC_STUN -> "地 穹 震 钟 · 万 籁 俱 寂";
+            case GALE_KNOCKBACK -> "天 穹 狂 澜 · 裂 隙 坠 空";
+        };
+    }
+
+    /** 按元素与有效半径推断本次法术等级（1/2/3），在外部未注入等级提供器或回放时兜底。 */
+    public static int inferSpellTierFromRadius(Element element, double radius) {
+        if (element == null) {
+            return 1;
+        }
+        double base = switch (element) {
+            case PURIFY_HEAT -> 150.0;
+            case SPORE_SLOW -> 180.0;
+            case SONIC_STUN -> 130.0;
+            case GALE_KNOCKBACK -> 230.0;
+        };
+        if (radius >= base + 75.0) {
+            return 3;
+        }
+        if (radius >= base + 30.0) {
+            return 2;
+        }
+        return 1;
+    }
+
+    /** 触发 0.34s L3 满级真名宣召斜切微特写横幅（全量纯 SRC_OVER）。 */
+    public void triggerLevel3TrueNameBanner(Element element, String customTitle) {
+        this.level3BannerElement = element != null ? element : Element.PURIFY_HEAT;
+        this.level3BannerTitle = (customTitle != null && !customTitle.isBlank())
+                ? customTitle
+                : resolveLevel3TrueName(this.level3BannerElement);
+        this.level3BannerRemaining = L3_BANNER_DURATION;
+        this.level3BannerElapsed = 0.0;
+    }
+
+    public boolean isLevel3BannerActive() {
+        return level3BannerRemaining > 0.0;
+    }
+
+    public double getLevel3BannerRemaining() {
+        return level3BannerRemaining;
+    }
+
+    public String getLevel3BannerTitle() {
+        return level3BannerRemaining > 0.0 ? level3BannerTitle : "";
+    }
+
+    /** 触发阿锈受击屏幕暗红微闪（0.24s）+ 角色受击纯白闪帧（0.10s）+ 轻震屏。 */
+    public void triggerPlayerHurtFeedback() {
+        this.playerHurtFlashRemaining = PLAYER_HURT_FLASH_DURATION;
+        this.playerHitWhiteRemaining = PLAYER_HIT_WHITE_DURATION;
+        addTrauma(0.24);
+    }
+
+    public boolean isPlayerHurtFlashing() {
+        return playerHurtFlashRemaining > 0.0;
+    }
+
+    public double getPlayerHurtFlashRemaining() {
+        return playerHurtFlashRemaining;
+    }
+
+    public boolean isPlayerHitWhiteFlashing() {
+        return playerHitWhiteRemaining > 0.0;
+    }
+
+    /** 触发指定手牌槽位合成成功时的金色炼金星环爆花 + 卡槽微弹跳。 */
+    public void triggerHandMergeBurst(int slotIndex) {
+        int clampedSlot = Math.max(0, Math.min(HAND_SLOT_COUNT - 1, slotIndex));
+        handSlotMergePop[clampedSlot] = 1.32;
+        double cx = TacticalHudRenderer.CARD_START_X
+                + clampedSlot * (TacticalHudRenderer.CARD_WIDTH + TacticalHudRenderer.CARD_GAP)
+                + TacticalHudRenderer.CARD_WIDTH * 0.5;
+        double cy = TacticalHudRenderer.CARD_Y + TacticalHudRenderer.CARD_HEIGHT * 0.5;
+        HandMergeBurst burst = mergeBurstPool.acquire();
+        burst.x = cx;
+        burst.y = cy;
+        burst.age = 0.0;
+        burst.life = 0.44;
+        activeMergeBursts.add(burst);
+    }
+
+    public int getActiveHandMergeBurstCount() {
+        return activeMergeBursts.size();
     }
 
     /** 注入资源管理器以启用真实浪客剪影冲刺残影、软光笔触纹理与黑底序列帧 Flipbook 引擎。 */
@@ -426,18 +585,64 @@ public final class GameJuiceManager {
     }
 
     /**
-     * 生成四元素战术法术特效：优先走 {@link VfxFlipbookEngine} 纯 {@link BlendMode#SRC_OVER} 高精透明 RGBA 序列帧，
-     * 命中播放时仅叠加轻量地面压暗/火星/闪核点缀，不再重复绘制大块程序替代图；
-     * 缺图时自动回退至预烘焙软光笔触纹理（彻底告别几何六边形与扁平矩形竖条）。
+     * 生成四元素战术法术特效（L1 标准规格；三阶递进演出请调用 {@link #spawnTieredSpellVfx}）。
      */
     public void spawnElementalSpellVfx(double x, double y, double radius, Element element) {
+        spawnTieredSpellVfx(x, y, radius, element, 1, null);
+    }
+
+    /**
+     * 按法术等级（1 / 2 / 3）触发视觉三阶递进演出：
+     * <ul>
+     *     <li><b>L1</b>：标准尺寸单次 Muse 序列帧；</li>
+     *     <li><b>L2</b>：1.35× 放大序列帧 + 地面冲击环 + 8 粒火星 + 轻震屏（trauma +0.22）；</li>
+     *     <li><b>L3</b>：0.34s 满级真名宣召斜切微特写横幅 + 0.06s 爆发顿帧 + 3 组错位 1.70× 序列帧连环爆轰 + 强震屏（trauma +0.55）。</li>
+     * </ul>
+     */
+    public void spawnTieredSpellVfx(double x, double y, double radius, Element element, int tier, String customTrueName) {
         if (element == null) {
             return;
         }
-        if (trySpawnElementalFlipbook(x, y, radius, element)) {
+        int clampedTier = Math.max(1, Math.min(3, tier));
+        Color elemColor = colorForElement(element);
+        double clampedR = Math.max(48.0, Math.min(radius, 420.0));
+
+        if (clampedTier == 3) {
+            triggerLevel3TrueNameBanner(element, customTrueName);
+            triggerHitstop(HITSTOP_L3_BURST);
+            addTrauma(0.55);
+            double spread = Math.max(54.0, Math.min(110.0, clampedR * 0.36));
+            boolean okCenter = trySpawnElementalFlipbook(x, y, clampedR, element, 1.70, 0.0, 1.0);
+            if (okCenter) {
+                trySpawnElementalFlipbook(x - spread, y - 14.0, clampedR, element, 1.48, -10.0, 0.88);
+                trySpawnElementalFlipbook(x + spread, y + 10.0, clampedR, element, 1.48, 10.0, 0.82);
+            } else {
+                spawnFallbackSpellNode(x, y, clampedR * 1.35, element);
+            }
+            spawnShockwave(x, y, Math.max(120.0, Math.min(clampedR * 1.12, 390.0)), elemColor);
+            spawnShockwave(x, y, Math.max(84.0, Math.min(clampedR * 0.72, 260.0)), COLOR_PURE_WHITE);
+            spawnHitSparks(x, y, 0, elemColor, 16);
             return;
         }
-        double clampedR = Math.max(48.0, Math.min(radius, 420.0));
+
+        if (clampedTier == 2) {
+            addTrauma(0.22);
+            boolean ok = trySpawnElementalFlipbook(x, y, clampedR, element, 1.35, 0.0, 1.0);
+            if (!ok) {
+                spawnFallbackSpellNode(x, y, clampedR * 1.18, element);
+            }
+            spawnShockwave(x, y, Math.max(76.0, Math.min(clampedR, 330.0)), elemColor);
+            spawnHitSparks(x, y, 0, elemColor, 8);
+            return;
+        }
+
+        if (trySpawnElementalFlipbook(x, y, clampedR, element, 1.0, 0.0, 1.0)) {
+            return;
+        }
+        spawnFallbackSpellNode(x, y, clampedR, element);
+    }
+
+    private void spawnFallbackSpellNode(double x, double y, double clampedR, Element element) {
         ElementalSpellVfx vfx = spellVfxPool.acquire();
         vfx.x = x;
         vfx.y = y;
@@ -456,44 +661,55 @@ public final class GameJuiceManager {
     }
 
     private boolean trySpawnElementalFlipbook(double x, double y, double radius, Element element) {
+        return trySpawnElementalFlipbook(x, y, radius, element, 1.0, 0.0, 1.0);
+    }
+
+    private boolean trySpawnElementalFlipbook(double x, double y, double radius, Element element,
+                                              double sizeMultiplier, double rotationDeg, double fpsScale) {
         if (vfxFlipbookEngine == null || element == null) {
             return false;
         }
         double clampedR = Math.max(48.0, Math.min(radius, 420.0));
+        double scale = Math.max(0.5, sizeMultiplier);
+        double fScale = Math.max(0.5, fpsScale);
         return switch (element) {
             case PURIFY_HEAT -> {
-                double size = Math.max(210.0, clampedR * 2.1);
+                double size = Math.max(210.0, clampedR * 2.1) * scale;
                 boolean ok = vfxFlipbookEngine.spawn(
-                        VfxFlipbookEngine.VFX_HEAT_PILLAR, x, y - size * 0.42, size, 18.0, 0.0, BlendMode.SRC_OVER);
-                if (ok) {
+                        VfxFlipbookEngine.VFX_HEAT_PILLAR, x, y - size * 0.40, size,
+                        18.0 * fScale, rotationDeg, BlendMode.SRC_OVER);
+                if (ok && Math.abs(rotationDeg) < 0.1) {
                     spawnHitSparks(x, y - 8.0, 0, COLOR_HEAT_MID, 6);
-                    spawnFlipbookAccent(x, y, clampedR, element, 0.56);
+                    spawnFlipbookAccent(x, y, clampedR * scale, element, 0.56);
                 }
                 yield ok;
             }
             case SPORE_SLOW -> {
-                double size = Math.max(195.0, clampedR * 2.0);
+                double size = Math.max(195.0, clampedR * 2.0) * scale;
                 boolean ok = vfxFlipbookEngine.spawn(
-                        VfxFlipbookEngine.VFX_SPORE_BURST, x, y - 10.0, size, 12.0, 0.0, BlendMode.SRC_OVER);
-                if (ok) {
-                    spawnFlipbookAccent(x, y, clampedR, element, 0.68);
+                        VfxFlipbookEngine.VFX_SPORE_BURST, x, y - 10.0, size,
+                        12.0 * fScale, rotationDeg, BlendMode.SRC_OVER);
+                if (ok && Math.abs(rotationDeg) < 0.1) {
+                    spawnFlipbookAccent(x, y, clampedR * scale, element, 0.68);
                 }
                 yield ok;
             }
             case SONIC_STUN -> {
-                double size = Math.max(210.0, clampedR * 2.1);
+                double size = Math.max(210.0, clampedR * 2.1) * scale;
                 boolean ok = vfxFlipbookEngine.spawn(
-                        VfxFlipbookEngine.VFX_SONIC_BLAST, x, y, size, 20.0, 0.0, BlendMode.SRC_OVER);
-                if (ok) {
-                    spawnFlipbookAccent(x, y, clampedR, element, 0.22);
+                        VfxFlipbookEngine.VFX_SONIC_BLAST, x, y, size,
+                        20.0 * fScale, rotationDeg, BlendMode.SRC_OVER);
+                if (ok && Math.abs(rotationDeg) < 0.1) {
+                    spawnFlipbookAccent(x, y, clampedR * scale, element, 0.22);
                 }
                 yield ok;
             }
             case GALE_KNOCKBACK -> {
-                double size = Math.max(230.0, clampedR * 2.2);
+                double size = Math.max(230.0, clampedR * 2.2) * scale;
                 boolean ok = vfxFlipbookEngine.spawn(
-                        VfxFlipbookEngine.VFX_GALE_SLASH, x, y - 6.0, size, 22.0, 0.0, BlendMode.SRC_OVER);
-                if (ok) {
+                        VfxFlipbookEngine.VFX_GALE_SLASH, x, y - 6.0, size,
+                        22.0 * fScale, rotationDeg, BlendMode.SRC_OVER);
+                if (ok && Math.abs(rotationDeg) < 0.1) {
                     spawnHitSparks(x, y, 1, COLOR_GALE_OUTER, 4);
                 }
                 yield ok;
@@ -744,19 +960,35 @@ public final class GameJuiceManager {
     // ==================== 7. 弹簧手牌悬停 + 拖牌瞄准弧线 ====================
 
     /**
-     * 平滑推进 6 个手牌槽的悬停抬升与放大倍率（{@code lift: 0..-14px, scale: 1.0..1.14}）。
+     * 平滑推进 6 个手牌槽的悬停抬升（+24px）、放大倍率（1.16×）、斜向鎏金流光扫面与合成微弹跳。
      */
     public void updateHandHover(int hoveredSlot, double dt) {
         if (dt <= 0.0) {
             return;
         }
         double step = Math.min(dt, MAX_DT_STEP);
+        if (hoveredSlot != lastHoveredHandSlot) {
+            if (hoveredSlot >= 0 && hoveredSlot < HAND_SLOT_COUNT) {
+                handSlotSheenProgress[hoveredSlot] = 0.0;
+            }
+            lastHoveredHandSlot = hoveredSlot;
+        }
         double blend = 1.0 - Math.exp(-16.0 * step);
+        double popDecay = Math.exp(-14.0 * step);
         for (int i = 0; i < HAND_SLOT_COUNT; i++) {
             double targetLift = (i == hoveredSlot) ? HAND_HOVER_LIFT : 0.0;
             double targetScale = (i == hoveredSlot) ? HAND_HOVER_SCALE : 1.0;
             handSlotLift[i] += (targetLift - handSlotLift[i]) * blend;
             handSlotScale[i] += (targetScale - handSlotScale[i]) * blend;
+            if (handSlotSheenProgress[i] < 1.0) {
+                handSlotSheenProgress[i] = Math.min(1.0, handSlotSheenProgress[i] + step / HAND_SHEEN_DURATION);
+            }
+            if (handSlotMergePop[i] > 1.0) {
+                handSlotMergePop[i] = 1.0 + (handSlotMergePop[i] - 1.0) * popDecay;
+                if (handSlotMergePop[i] < 1.003) {
+                    handSlotMergePop[i] = 1.0;
+                }
+            }
         }
     }
 
@@ -768,6 +1000,16 @@ public final class GameJuiceManager {
     /** 获取指定手牌槽的悬停缩放倍率（越界槽位返回 {@code 1.0}）。 */
     public double getHandSlotScale(int slot) {
         return (slot >= 0 && slot < HAND_SLOT_COUNT) ? handSlotScale[slot] : 1.0;
+    }
+
+    /** 获取指定手牌槽的斜向鎏金流光扫过进度（{@code 0..1}，{@code < 1.0} 时绘制扫光）。 */
+    public double getHandSlotSheenProgress(int slot) {
+        return (slot >= 0 && slot < HAND_SLOT_COUNT) ? handSlotSheenProgress[slot] : 1.0;
+    }
+
+    /** 获取指定手牌槽合成成功后的微缩放弹跳倍率（{@code 1.0..1.32}）。 */
+    public double getHandSlotMergePop(int slot) {
+        return (slot >= 0 && slot < HAND_SLOT_COUNT) ? handSlotMergePop[slot] : 1.0;
     }
 
     /**
@@ -837,11 +1079,9 @@ public final class GameJuiceManager {
         g.fillOval(startX - 5.0, startY - 5.0, 10.0, 10.0);
         g.fillOval(targetX - 4.5, targetY - 4.5, 9.0, 9.0);
 
-        // 4. 为范围内所有存活敌人绘制四角预瞄锁定框
+        // 4. 为范围内所有存活敌人绘制高对比菱形锁定角标
         if (enemies != null && !enemies.isEmpty() && radius >= 0.0) {
-            double pulse = Math.sin(timeSec * 10.0) * 2.5;
-            g.setStroke(COLOR_LOCK_BRACKET);
-            g.setLineWidth(2.6);
+            double pulse = Math.sin(timeSec * 12.0) * 3.0;
             for (int i = 0; i < enemies.size(); i++) {
                 EnemyView enemy = enemies.get(i);
                 if (enemy == null || enemy.hp() <= 0) {
@@ -851,7 +1091,7 @@ public final class GameJuiceManager {
                 double dy = enemy.y() - targetY;
                 double hitRange = radius + enemy.radius();
                 if (dx * dx + dy * dy <= hitRange * hitRange) {
-                    drawCornerLockBox(g, enemy.x(), enemy.y(), enemy.radius() + 10.0 + pulse);
+                    drawDiamondLockReticle(g, enemy.x(), enemy.y(), enemy.radius() + 14.0 + pulse, accent);
                 }
             }
         }
@@ -859,23 +1099,55 @@ public final class GameJuiceManager {
         g.restore();
     }
 
-    private static void drawCornerLockBox(GraphicsContext g, double cx, double cy, double halfSize) {
-        double arm = Math.max(7.0, Math.min(14.0, halfSize * 0.42));
-        double left = cx - halfSize;
-        double right = cx + halfSize;
-        double top = cy - halfSize;
-        double bottom = cy + halfSize;
+    private static void drawDiamondLockReticle(GraphicsContext g, double cx, double cy, double halfSize, Color accent) {
+        double arm = Math.max(8.0, Math.min(16.0, halfSize * 0.44));
+        // 深墨托底 + 高对比鎏金旋转菱形四角框
+        g.save();
+        g.translate(cx, cy);
+        g.rotate(45.0);
+        double left = -halfSize;
+        double right = halfSize;
+        double top = -halfSize;
+        double bottom = halfSize;
 
-        // 左上
+        g.setStroke(COLOR_TEXT_STROKE);
+        g.setLineWidth(5.2);
+        strokeCornerArms(g, left, right, top, bottom, arm);
+
+        g.setStroke(COLOR_LOCK_BRACKET);
+        g.setLineWidth(2.6);
+        strokeCornerArms(g, left, right, top, bottom, arm);
+        g.restore();
+
+        // 顶部中心高亮锁定小菱标
+        double tipY = cy - halfSize * 1.32;
+        double d = 5.0;
+        g.setFill(COLOR_TEXT_STROKE);
+        g.beginPath();
+        g.moveTo(cx, tipY - d - 1.5);
+        g.lineTo(cx + d + 1.5, tipY);
+        g.lineTo(cx, tipY + d + 1.5);
+        g.lineTo(cx - d - 1.5, tipY);
+        g.closePath();
+        g.fill();
+        g.setFill(accent != null ? accent : COLOR_LOCK_BRACKET);
+        g.beginPath();
+        g.moveTo(cx, tipY - d);
+        g.lineTo(cx + d, tipY);
+        g.lineTo(cx, tipY + d);
+        g.lineTo(cx - d, tipY);
+        g.closePath();
+        g.fill();
+    }
+
+    private static void strokeCornerArms(GraphicsContext g,
+                                         double left, double right, double top, double bottom, double arm) {
         g.strokeLine(left, top, left + arm, top);
         g.strokeLine(left, top, left, top + arm);
-        // 右上
         g.strokeLine(right, top, right - arm, top);
         g.strokeLine(right, top, right, top + arm);
-        // 左下
         g.strokeLine(left, bottom, left + arm, bottom);
         g.strokeLine(left, bottom, left, bottom - arm);
-        // 右下
         g.strokeLine(right, bottom, right - arm, bottom);
         g.strokeLine(right, bottom, right, bottom - arm);
     }
@@ -904,25 +1176,34 @@ public final class GameJuiceManager {
 
         bus.subscribe(GameEvent.AreaEffectRequest.class, e -> {
             Color color = colorForElement(e.element());
-            boolean flipbookPlayed = false;
-            if (e.element() != null) {
-                flipbookPlayed = trySpawnElementalFlipbook(e.centerX(), e.centerY(), e.radius(), e.element());
-                if (!flipbookPlayed) {
-                    spawnElementalSpellVfx(e.centerX(), e.centerY(), e.radius(), e.element());
-                }
-            }
-            if (e.baseAmount() > 0 && !flipbookPlayed) {
-                spawnHitSparks(e.centerX(), e.centerY(), 0, color, 10);
-                spawnHitCrossFlash(e.centerX(), e.centerY(), 46.0, color, false);
-            }
             if (e.radius() >= 1500.0) {
+                if (e.element() != null) {
+                    spawnTieredSpellVfx(e.centerX(), e.centerY(), e.radius(), e.element(), 1, null);
+                }
                 triggerHitstop(HITSTOP_HEAVY);
                 addTrauma(0.55);
                 spawnShockwave(e.centerX(), e.centerY(), 460.0, color);
                 spawnShockwave(e.centerX(), e.centerY(), 720.0, COLOR_PURE_WHITE);
-            } else {
-                addTrauma(0.28);
-                if (!flipbookPlayed) {
+                return;
+            }
+            int tier = 0;
+            if (activeSpellTierSupplier != null) {
+                tier = activeSpellTierSupplier.getAsInt();
+            }
+            if (tier <= 0) {
+                tier = inferSpellTierFromRadius(e.element(), e.radius());
+            }
+            if (e.element() != null) {
+                spawnTieredSpellVfx(e.centerX(), e.centerY(), e.radius(), e.element(), tier, null);
+            }
+            if (tier == 1) {
+                boolean hasFlipbook = vfxFlipbookEngine != null && e.element() != null;
+                if (e.baseAmount() > 0 && !hasFlipbook) {
+                    spawnHitSparks(e.centerX(), e.centerY(), 0, color, 10);
+                    spawnHitCrossFlash(e.centerX(), e.centerY(), 46.0, color, false);
+                }
+                addTrauma(0.14);
+                if (!hasFlipbook) {
                     spawnShockwave(e.centerX(), e.centerY(), Math.max(48.0, Math.min(e.radius(), 420.0)), color);
                 }
             }
@@ -1163,6 +1444,25 @@ public final class GameJuiceManager {
             }
         }
 
+        // 16. 更新手牌合成炼金星环爆花、L3 真名横幅与阿锈受击红闪/白闪计时器
+        for (int i = activeMergeBursts.size() - 1; i >= 0; i--) {
+            HandMergeBurst b = activeMergeBursts.get(i);
+            b.age += dt;
+            if (b.age >= b.life) {
+                swapRemove(activeMergeBursts, i, mergeBurstPool);
+            }
+        }
+        if (level3BannerRemaining > 0.0) {
+            level3BannerElapsed += dt;
+            level3BannerRemaining = Math.max(0.0, level3BannerRemaining - dt);
+        }
+        if (playerHurtFlashRemaining > 0.0) {
+            playerHurtFlashRemaining = Math.max(0.0, playerHurtFlashRemaining - dt);
+        }
+        if (playerHitWhiteRemaining > 0.0) {
+            playerHitWhiteRemaining = Math.max(0.0, playerHitWhiteRemaining - dt);
+        }
+
         if (vfxFlipbookEngine != null) {
             vfxFlipbookEngine.update(dt);
         }
@@ -1306,6 +1606,170 @@ public final class GameJuiceManager {
             g.fillOval(o.x - o.radius * 0.72, o.y - o.radius * 0.72, o.radius * 1.44, o.radius * 1.44);
         }
         renderComboBadge(g);
+        renderHandMergeBursts(g);
+        renderPlayerHurtEdgeFlash(g);
+        renderLevel3TrueNameBanner(g);
+        g.restore();
+    }
+
+    private void renderPlayerHurtEdgeFlash(GraphicsContext g) {
+        if (playerHurtFlashRemaining <= 0.0) {
+            return;
+        }
+        double ratio = clamp01(playerHurtFlashRemaining / PLAYER_HURT_FLASH_DURATION);
+        double alpha = ratio * ratio;
+        g.save();
+        g.setGlobalBlendMode(BlendMode.SRC_OVER);
+        g.setGlobalAlpha(alpha);
+        g.setFill(HURT_VIG_TOP);
+        g.fillRect(0.0, 0.0, 1280.0, 88.0);
+        g.setFill(HURT_VIG_BOTTOM);
+        g.fillRect(0.0, 720.0 - 88.0, 1280.0, 88.0);
+        g.setFill(HURT_VIG_LEFT);
+        g.fillRect(0.0, 0.0, 96.0, 720.0);
+        g.setFill(HURT_VIG_RIGHT);
+        g.fillRect(1280.0 - 96.0, 0.0, 96.0, 720.0);
+        g.setStroke(COLOR_DANGER_RED);
+        g.setLineWidth(4.5);
+        g.strokeRect(2.0, 2.0, 1276.0, 716.0);
+        g.restore();
+    }
+
+    private void renderHandMergeBursts(GraphicsContext g) {
+        if (activeMergeBursts.isEmpty()) {
+            return;
+        }
+        Optional<Image[]> breakFramesOpt = assetManager != null
+                ? assetManager.getAutoFlipbookFrames(VfxFlipbookEngine.VFX_BREAK_IMPACT)
+                : Optional.empty();
+        Image[] breakFrames = breakFramesOpt.orElse(null);
+
+        g.save();
+        g.setGlobalBlendMode(BlendMode.SRC_OVER);
+        for (int i = 0; i < activeMergeBursts.size(); i++) {
+            HandMergeBurst b = activeMergeBursts.get(i);
+            double t = clamp01(b.age / b.life);
+            double ease = easeOutCubic(t);
+            double fade = 1.0 - t * t;
+
+            // 优先叠加手绘金色爆花序列帧（纯 SRC_OVER）
+            if (breakFrames != null && breakFrames.length > 0) {
+                int idx = Math.min(breakFrames.length - 1, (int) (t * breakFrames.length));
+                double sz = 132.0 * (0.85 + 0.35 * ease);
+                g.setGlobalAlpha(fade);
+                g.drawImage(breakFrames[idx], b.x - sz * 0.5, b.y - sz * 0.5, sz, sz);
+            }
+
+            // 炼金双层星环 + 8 枚放射金星
+            double r = 24.0 + 52.0 * ease;
+            g.setGlobalAlpha(fade * 0.92);
+            g.setStroke(COLOR_CRIT_GOLD);
+            g.setLineWidth(Math.max(1.5, 4.2 * (1.0 - t)));
+            g.strokeOval(b.x - r, b.y - r, r * 2.0, r * 2.0);
+            g.setStroke(COLOR_PURE_WHITE);
+            g.setLineWidth(1.4);
+            double innerR = r * 0.72;
+            g.strokeOval(b.x - innerR, b.y - innerR, innerR * 2.0, innerR * 2.0);
+
+            for (int s = 0; s < 8; s++) {
+                double ang = s * (Math.PI * 0.25) + t * 0.9;
+                double dist = 16.0 + 58.0 * ease;
+                double sx = b.x + Math.cos(ang) * dist;
+                double sy = b.y + Math.sin(ang) * dist;
+                double d = (4.5 - 2.5 * t);
+                g.setFill(s % 2 == 0 ? COLOR_CRIT_GOLD : COLOR_PURE_WHITE);
+                g.beginPath();
+                g.moveTo(sx, sy - d);
+                g.lineTo(sx + d, sy);
+                g.lineTo(sx, sy + d);
+                g.lineTo(sx - d, sy);
+                g.closePath();
+                g.fill();
+            }
+        }
+        g.restore();
+    }
+
+    /**
+     * 绘制 L3 满级真名宣召 0.34s 极速斜切微特写横幅（全量纯 {@code SRC_OVER}，零黑框、零 {@code setEffect}）。
+     */
+    public void renderLevel3TrueNameBanner(GraphicsContext g) {
+        if (g == null || level3BannerRemaining <= 0.0 || level3BannerTitle.isBlank()) {
+            return;
+        }
+        double p = clamp01(level3BannerElapsed / L3_BANNER_DURATION);
+        double slideIn = p < 0.20 ? easeOutCubic(p / 0.20) : 1.0;
+        double fadeOut = p > 0.72 ? clamp01((1.0 - p) / 0.28) : 1.0;
+        double slideX = (1.0 - slideIn) * 420.0 - (p > 0.72 ? (1.0 - fadeOut) * 160.0 : 0.0);
+
+        Color accent = colorForElement(level3BannerElement);
+        Color tint = switch (level3BannerElement) {
+            case PURIFY_HEAT -> COLOR_L3_TINT_HEAT;
+            case SPORE_SLOW -> COLOR_L3_TINT_SPORE;
+            case SONIC_STUN -> COLOR_L3_TINT_SONIC;
+            case GALE_KNOCKBACK -> COLOR_L3_TINT_GALE;
+        };
+
+        double halfH = 54.0;
+        double halfSpanX = 760.0;
+
+        g.save();
+        g.setGlobalBlendMode(BlendMode.SRC_OVER);
+        g.setGlobalAlpha(fadeOut);
+        g.translate(SCREEN_CENTER_X + slideX, 208.0);
+        g.rotate(-7.0);
+
+        // 主黑金底带 + 元素高对比暗衬
+        g.setFill(COLOR_L3_BAND_BG);
+        g.fillRect(-halfSpanX, -halfH, halfSpanX * 2.0, halfH * 2.0);
+        g.setFill(tint);
+        g.fillRect(-halfSpanX, -halfH, halfSpanX * 2.0, halfH * 2.0);
+
+        // 10 条高速斜切速度线
+        for (int i = 0; i < L3_SPEED_Y.length; i++) {
+            double shift = ((level3BannerElapsed * 3600.0 + i * 197.0) % (halfSpanX * 2.2));
+            double x2 = halfSpanX + 120.0 - shift;
+            double x1 = x2 - L3_SPEED_LEN[i];
+            g.setGlobalAlpha(fadeOut * (i % 3 == 0 ? 0.65 : 0.42));
+            g.setStroke(i % 3 == 0 ? COLOR_PURE_WHITE : accent);
+            g.setLineWidth(i % 2 == 0 ? 2.4 : 1.3);
+            g.strokeLine(x1, L3_SPEED_Y[i], x2, L3_SPEED_Y[i]);
+        }
+
+        // 上下双层锐利亮边
+        g.setGlobalAlpha(fadeOut);
+        g.setStroke(accent);
+        g.setLineWidth(4.0);
+        g.strokeLine(-halfSpanX, -halfH, halfSpanX, -halfH);
+        g.strokeLine(-halfSpanX, halfH, halfSpanX, halfH);
+        g.setStroke(COLOR_PURE_WHITE);
+        g.setLineWidth(1.4);
+        g.strokeLine(-halfSpanX, -halfH + 4.5, halfSpanX, -halfH + 4.5);
+        g.strokeLine(-halfSpanX, halfH - 4.5, halfSpanX, halfH - 4.5);
+
+        // 左侧 TIER III 铭牌
+        g.setFill(accent);
+        g.fillRect(-355.0, -34.0, 174.0, 20.0);
+        g.setTextAlign(TextAlignment.CENTER);
+        g.setFont(FONT_L3_BADGE);
+        g.setFill(COLOR_L3_BAND_BG);
+        g.fillText("TIER III // 真名解放", -268.0, -19.5);
+
+        // 真名大字双层描边砸屏
+        double scale = p < 0.22 ? (1.28 - 0.28 * slideIn) : 1.0;
+        g.save();
+        g.scale(scale, scale);
+        g.setTextAlign(TextAlignment.CENTER);
+        g.setFont(FONT_L3_TITLE);
+        g.setStroke(COLOR_TEXT_STROKE);
+        g.setLineWidth(7.0);
+        g.strokeText(level3BannerTitle, 3.0, 20.0);
+        g.setFill(accent);
+        g.fillText(level3BannerTitle, 2.5, 19.5);
+        g.setFill(COLOR_PURE_WHITE);
+        g.fillText(level3BannerTitle, 0.0, 17.0);
+        g.restore();
+
         g.restore();
     }
 
@@ -2206,6 +2670,18 @@ public final class GameJuiceManager {
         comboRemaining = 0.0;
         maxComboAchieved = 0;
         comboPopScale = 1.0;
+        level3BannerRemaining = 0.0;
+        level3BannerElapsed = 0.0;
+        level3BannerTitle = "";
+        playerHurtFlashRemaining = 0.0;
+        playerHitWhiteRemaining = 0.0;
+        lastHoveredHandSlot = -1;
+        for (int i = 0; i < HAND_SLOT_COUNT; i++) {
+            handSlotLift[i] = 0.0;
+            handSlotScale[i] = 1.0;
+            handSlotSheenProgress[i] = 1.0;
+            handSlotMergePop[i] = 1.0;
+        }
 
         for (SquashState s : enemySquashes.values()) {
             squashPool.release(s);
@@ -2223,6 +2699,7 @@ public final class GameJuiceManager {
         releaseAll(activeCrossFlashes, crossFlashPool);
         releaseAll(activeBeams, beamPool);
         releaseAll(activeTurretLasers, turretLaserPool);
+        releaseAll(activeMergeBursts, mergeBurstPool);
         if (vfxFlipbookEngine != null) {
             vfxFlipbookEngine.clear();
         }
@@ -2557,6 +3034,21 @@ public final class GameJuiceManager {
             color = COLOR_CYAN_ACCENT;
             age = 0.0;
             life = 0.16;
+        }
+    }
+
+    /** 池化手牌合成炼金星环爆花实体（0.44s）。 */
+    private static final class HandMergeBurst {
+        double x;
+        double y;
+        double age;
+        double life = 0.44;
+
+        void reset() {
+            x = 0.0;
+            y = 0.0;
+            age = 0.0;
+            life = 0.44;
         }
     }
 }

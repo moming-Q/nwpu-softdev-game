@@ -102,7 +102,7 @@ class V04RetinaArtAndVfxTest {
         assertFalse(arena.isBossCharging());
         assertEquals(0.0, arena.getBossChargeProgress(), 1e-9);
 
-        assertEquals(3, SpriteRenderer.VanguardAnimState.values().length);
+        assertEquals(4, SpriteRenderer.VanguardAnimState.values().length);
 
         GameJuiceManager juice = new GameJuiceManager(new Random(123L));
         juice.setAssetManager(new AssetManager());

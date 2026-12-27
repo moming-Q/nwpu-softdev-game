@@ -61,6 +61,11 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
         this.assetManager.preloadAllKnownSprites();
     }
 
+    /** 供外壳（如《落灰原博物志》图鉴页）复用已预加载的全套超清贴图与序列帧缓存。 */
+    public AssetManager getAssetManager() {
+        return assetManager;
+    }
+
     /** 切换回主菜单背景音乐。 */
     public void playMenuBgm() {
         audioEngine.setBossIntensity(false);
@@ -116,10 +121,11 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
         audioEngine.bindToEventBus(eventBus);
         audioEngine.playBgm(levelId == 3 ? AssetKeys.BGM_BOSS_TIDE_THROAT : AssetKeys.BGM_ASH_PLAIN_BATTLE);
 
-        // 实时配置源（SQLiteConfigRepository）直接注入 M2 与 M3 正式战斗总控，并启用进阶实战体系与 2 张免费起手牌
+        // 实时配置源（SQLiteConfigRepository）直接注入 M2 与 M3 正式战斗总控，并启用 v0.6 三阶数值质变与 2 张免费起手牌
         UpperStrategySystem strategySystem = new UpperStrategySystem(eventBus, configRepository, seed, levelId);
         strategySystem.setAutoSortEnabled(true);
         strategySystem.setEnhancedPacingEnabled(true);
+        strategySystem.setEnhancedCombatMode(true);
         strategySystem.grantStarterCards(2);
         CombatArenaSystem combatSystem = new CombatArenaSystem(
                 eventBus, configRepository, levelId, gameplayMode, seed);
@@ -209,7 +215,8 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
         FixedSonicSkill fixedSonicSkill = new FixedSonicSkill(configRepository);
         StoryOverlay storyOverlay = new StoryOverlay();
         if (!isReplaying) {
-            StoryOverlay.forLevelIntro(levelId).ifPresent(storyOverlay::show);
+            // v0.6 魂系无框大字进关横幅（1.8s 自动淡入淡出，零弹窗打断节奏）
+            storyOverlay.showLevelIntroBanner(levelId);
         }
 
         StressBenchmarkRunner stressRunner = new StressBenchmarkRunner();

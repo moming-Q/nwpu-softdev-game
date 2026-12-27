@@ -23,6 +23,15 @@ public final class MainMenuPane extends BorderPane {
                         Runnable onStats,
                         Runnable onAdmin,
                         Runnable onLogout) {
+        this(session, onStart, null, onStats, onAdmin, onLogout);
+    }
+
+    public MainMenuPane(UserSession session,
+                        Runnable onStart,
+                        Runnable onCodex,
+                        Runnable onStats,
+                        Runnable onAdmin,
+                        Runnable onLogout) {
         getStyleClass().add("m4-root");
 
         this.backdrop = new CoverBackdropCanvas(CoverBackdropCanvas.ScrimMode.COVER_EXPOSED);
@@ -67,6 +76,17 @@ public final class MainMenuPane extends BorderPane {
             }
         });
 
+        Button codex = new Button("落 灰 原 博 物 志");
+        codex.getStyleClass().add("m4-menu-link");
+        codex.setPrefWidth(260);
+        codex.setVisible(onCodex != null);
+        codex.setManaged(onCodex != null);
+        codex.setOnAction(event -> {
+            if (onCodex != null) {
+                onCodex.run();
+            }
+        });
+
         Button stats = new Button("战 绩 编 年 史");
         stats.getStyleClass().add("m4-menu-link");
         stats.setPrefWidth(260);
@@ -88,7 +108,7 @@ public final class MainMenuPane extends BorderPane {
             }
         });
 
-        VBox menuStack = new VBox(6, start, stats, admin);
+        VBox menuStack = new VBox(6, start, codex, stats, admin);
         menuStack.setAlignment(Pos.CENTER_LEFT);
         menuStack.setPadding(new Insets(8, 0, 4, 0));
 

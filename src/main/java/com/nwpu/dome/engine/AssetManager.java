@@ -62,11 +62,20 @@ public final class AssetManager {
     public static final String SPRITE_CAPTAIN_CUTIN = "sprites/pioneer_07_cutin.png";
     public static final String SHEET_VANGUARD_RUN = "sprites/pioneer_vanguard_run_sheet.png";
     public static final String SHEET_VANGUARD_ATTACK = "sprites/pioneer_vanguard_attack_sheet.png";
+    /** 阿锈跳跃 2 帧动作精灵表热插拔逻辑键名（上升 F0 / 下落 F1，缺图自动回退 IDLE）。 */
+    public static final String SHEET_VANGUARD_JUMP = "sprites/pioneer_vanguard_jump_sheet.png";
+    /** 高台拓荒者 07 出牌施法 3 帧动作精灵表热插拔逻辑键名（缺图自动回退前倾法阵态）。 */
+    public static final String SHEET_CAPTAIN_CAST = "sprites/pioneer_07_cast_sheet.png";
+    /** 落灰原 4 种常规怪动态行走精灵表热插拔逻辑键名（自动适配 3 帧或 4 帧，有图即停用旧版旋转摇摆）。 */
+    public static final String SHEET_ENEMY_ASH_MITE = "sprites/enemy_ash_mite_sheet.png";
+    public static final String SHEET_ENEMY_FLASH_MOTH = "sprites/enemy_flash_moth_sheet.png";
+    public static final String SHEET_ENEMY_SPORE_RAT = "sprites/enemy_spore_rat_sheet.png";
+    public static final String SHEET_ENEMY_RUST_HOUND = "sprites/enemy_rust_hound_sheet.png";
     public static final String SHEET_BOSS_TIDE_THROAT = "sprites/boss_tide_throat_3frame_sheet.png";
     /** 潮喉 Boss 行走多帧精灵表热插拔逻辑键名（缺图时自动回退至重步踏地律动）。 */
     public static final String SHEET_BOSS_TIDE_THROAT_WALK = "sprites/boss_tide_throat_walk_sheet.png";
 
-    /** 图标、背景、Cut-in 立绘与动作表预加载清单（仅缓存原图，不生成无谓的受击闪白帧）。 */
+    /** 图标、背景、Cut-in 立绘与动作表预加载清单（仅缓存原图，缺图静默跳过）。 */
     private static final List<String> KNOWN_UI_AND_BG_KEYS = List.of(
             ICON_CARD_PURIFY_HEAT,
             ICON_CARD_SPORE_SLOW,
@@ -80,6 +89,12 @@ public final class AssetManager {
             SPRITE_CAPTAIN_CUTIN,
             SHEET_VANGUARD_RUN,
             SHEET_VANGUARD_ATTACK,
+            SHEET_VANGUARD_JUMP,
+            SHEET_CAPTAIN_CAST,
+            SHEET_ENEMY_ASH_MITE,
+            SHEET_ENEMY_FLASH_MOTH,
+            SHEET_ENEMY_SPORE_RAT,
+            SHEET_ENEMY_RUST_HOUND,
             SHEET_BOSS_TIDE_THROAT,
             SHEET_BOSS_TIDE_THROAT_WALK
     );
@@ -119,6 +134,7 @@ public final class AssetManager {
     private final Map<String, Image[]> spriteSheetHitFlashCache = new HashMap<>();
     private final Map<String, Image[]> spriteSheetCyanSilhouetteCache = new HashMap<>();
     private final Map<String, Image[]> autoFlipbookCache = new HashMap<>();
+    private final Map<String, Image[]> autoFlipbookHitFlashCache = new HashMap<>();
     private Image softGlowOrb;
     private Image painterlyCloudPuff;
     private Image crescentSlashTex;
@@ -329,6 +345,37 @@ public final class AssetManager {
         } catch (Throwable t) {
             LOGGER.log(Level.FINE, "自动切分 VFX 序列帧失败: " + assetKey, t);
             autoFlipbookCache.put(assetKey, null);
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * 获取自动横排切帧序列对应的预烘焙“受击纯白剪影帧”数组（自动适配 2/3/4 帧精灵表）。
+     * 缺图或无头环境失败时安全返回 {@link Optional#empty()}。
+     */
+    public Optional<Image[]> getAutoFlipbookHitFlashFrames(String assetKey) {
+        if (assetKey == null || assetKey.isBlank()) {
+            return Optional.empty();
+        }
+        if (autoFlipbookHitFlashCache.containsKey(assetKey)) {
+            return Optional.ofNullable(autoFlipbookHitFlashCache.get(assetKey));
+        }
+        Optional<Image[]> framesOpt = getAutoFlipbookFrames(assetKey);
+        if (framesOpt.isEmpty() || framesOpt.get().length == 0) {
+            autoFlipbookHitFlashCache.put(assetKey, null);
+            return Optional.empty();
+        }
+        try {
+            Image[] srcFrames = framesOpt.get();
+            Image[] flashFrames = new Image[srcFrames.length];
+            for (int i = 0; i < srcFrames.length; i++) {
+                flashFrames[i] = buildWhiteSilhouette(srcFrames[i]);
+            }
+            autoFlipbookHitFlashCache.put(assetKey, flashFrames);
+            return Optional.of(flashFrames);
+        } catch (Throwable t) {
+            LOGGER.log(Level.FINE, "预生成自动精灵表受击闪白帧失败: " + assetKey, t);
+            autoFlipbookHitFlashCache.put(assetKey, null);
             return Optional.empty();
         }
     }
@@ -723,5 +770,6 @@ public final class AssetManager {
         spriteSheetHitFlashCache.clear();
         spriteSheetCyanSilhouetteCache.clear();
         autoFlipbookCache.clear();
+        autoFlipbookHitFlashCache.clear();
     }
 }

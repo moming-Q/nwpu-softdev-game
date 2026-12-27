@@ -133,10 +133,22 @@ public final class AppShellNavigator {
         MainMenuPane pane = new MainMenuPane(
                 session,
                 this::showLevelSelect,
+                this::showCodex,
                 this::showDashboard,
                 this::showAdmin,
                 this::logout);
         showPage(pane, "总控台");
+    }
+
+    private void showCodex() {
+        if (session == null) {
+            showLogin();
+            return;
+        }
+        com.nwpu.dome.engine.AssetManager sharedAssets = (battleStarter instanceof EngineBattleStarter engineStarter)
+                ? engineStarter.getAssetManager()
+                : null;
+        showPage(new CodexPane(session, configRepository, sharedAssets, this::showMainMenu), "落灰原博物志");
     }
 
     private void showLevelSelect() {

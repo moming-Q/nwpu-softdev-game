@@ -181,6 +181,7 @@ public final class AppShellNavigator {
         MainMenuPane pane = new MainMenuPane(
                 session,
                 this::showLevelSelect,
+                this::startTutorial,
                 this::showCodex,
                 this::showDashboard,
                 this::showAdmin,
@@ -200,13 +201,42 @@ public final class AppShellNavigator {
     }
 
     private void showLevelSelect() {
+        stopBattleAndPlayMenuBgm();
         if (session == null || !session.canPlay()) {
             showDenied("当前账号没有进入对局的权限");
             return;
         }
         Map<Integer, Integer> bestScores = loadCurrentUserBestScores(session);
-        showPage(new LevelSelectPane(configRepository, session, this::startBattle, this::showMainMenu, bestScores),
-                "关卡选择");
+        showPage(new LevelSelectPane(configRepository, session, this::startBattle, this::showMainMenu,
+                bestScores, this::startTutorial), "关卡选择");
+    }
+
+    /** 启动 0-0 前哨战术演练（答辩版与外部试玩版均可用，不写入 match_record 战绩表）。 */
+    public void startTutorial() {
+        if (PlaytestMode.isEnabled()) {
+            ensurePlaytestSession();
+        } else if (session == null) {
+            showLogin();
+            return;
+        }
+        if (!session.canPlay()) {
+            showDenied("当前账号没有进入演练的权限");
+            return;
+        }
+        if (battleStarter instanceof EngineBattleStarter engineStarter) {
+            try {
+                engineStarter.startTutorial(
+                        stage,
+                        () -> startBattle(new BattleRequest(1, EngineBattleStarter.resolvePostTutorialRecommendedMode())),
+                        this::showLevelSelect
+                );
+            } catch (RuntimeException ex) {
+                UiSupport.error(stage, "演练启动失败", ex.getMessage());
+                showLevelSelect();
+            }
+        } else {
+            showLevelSelect();
+        }
     }
 
     private Map<Integer, Integer> loadCurrentUserBestScores(UserSession current) {

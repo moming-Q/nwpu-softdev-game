@@ -37,7 +37,7 @@ public final class LevelSelectPane extends BorderPane {
                            UserSession session,
                            Consumer<BattleRequest> onLaunch,
                            Runnable onBack) {
-        this(configRepository, session, onLaunch, onBack, Map.of());
+        this(configRepository, session, onLaunch, onBack, Map.of(), null);
     }
 
     public LevelSelectPane(ConfigRepository configRepository,
@@ -45,6 +45,15 @@ public final class LevelSelectPane extends BorderPane {
                            Consumer<BattleRequest> onLaunch,
                            Runnable onBack,
                            Map<Integer, Integer> bestScoresByLevel) {
+        this(configRepository, session, onLaunch, onBack, bestScoresByLevel, null);
+    }
+
+    public LevelSelectPane(ConfigRepository configRepository,
+                           UserSession session,
+                           Consumer<BattleRequest> onLaunch,
+                           Runnable onBack,
+                           Map<Integer, Integer> bestScoresByLevel,
+                           Runnable onTutorial) {
         getStyleClass().add("m4-root");
         setMinSize(0, 0);
         Map<Integer, Integer> safeBestScores = bestScoresByLevel == null ? Map.of() : bestScoresByLevel;
@@ -62,7 +71,7 @@ public final class LevelSelectPane extends BorderPane {
             }
         }
 
-        // 顶部轻盈返回条（无厚重 SaaS topBar）
+        // 顶部轻盈返回条（无厚重 SaaS topBar；右侧保留醒目 0-0 演练按钮，不挤占底部三关节点）
         Button backBtn = new Button("◂  返回主菜单");
         backBtn.getStyleClass().add("m4-ghost-link");
         backBtn.setOnAction(event -> {
@@ -74,9 +83,22 @@ public final class LevelSelectPane extends BorderPane {
         chapterStamp.getStyleClass().add("m4-page-title");
         Region topSpacer = new Region();
         HBox.setHgrow(topSpacer, Priority.ALWAYS);
+
+        Button tutorialBtn = new Button("0-0 新手战术演练（60s）");
+        tutorialBtn.getStyleClass().add("m4-tutorial-pill");
+        tutorialBtn.setMinWidth(Region.USE_PREF_SIZE);
+        boolean showTutorial = onTutorial != null;
+        tutorialBtn.setVisible(showTutorial);
+        tutorialBtn.setManaged(showTutorial);
+        tutorialBtn.setOnAction(event -> {
+            if (onTutorial != null) {
+                onTutorial.run();
+            }
+        });
+
         Label identity = new Label(UiSupport.formatIdentity(session));
         identity.getStyleClass().add("m4-muted");
-        HBox topStrip = new HBox(18, backBtn, chapterStamp, topSpacer, identity);
+        HBox topStrip = new HBox(18, backBtn, chapterStamp, topSpacer, tutorialBtn, identity);
         topStrip.setAlignment(Pos.CENTER_LEFT);
         topStrip.setPadding(new Insets(14, 34, 6, 34));
         topStrip.setMinHeight(Region.USE_PREF_SIZE);

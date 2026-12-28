@@ -153,6 +153,11 @@ public final class CombatArenaSystem implements GameSystem {
     private int pendingParryClangCount;
 
     private boolean enhancedCombatMode;
+    private boolean tutorialMode;
+    private final Set<Integer> tutorialOrbLobberIds = new TreeSet<>();
+    private final Map<Integer, Double> tutorialOrbCooldowns = new TreeMap<>();
+    private static final double TUTORIAL_ORB_INTERVAL_SECONDS = 2.2;
+    private static final int TUTORIAL_LOWER_HP_FLOOR = 40;
     private WorldView lastWorld;
     private boolean lastBeaconInvincible;
     private int lastAshMark = 50;
@@ -310,6 +315,97 @@ public final class CombatArenaSystem implements GameSystem {
         return enhancedCombatMode;
     }
 
+    /**
+     * 开启/关闭 0-0 前哨战术演练模式（零破坏 1-3 关实战）：
+     * 演练模式下关闭自动波次推进与自然胜负判定，信标永久无敌，阿锈自动锁血 >= 40 HP，
+     * 弹反冷却缩至 1.0s 便于反复练习。
+     */
+    public void setTutorialMode(boolean enabled) {
+        this.tutorialMode = enabled;
+        this.beaconManager.setInvincible(enabled);
+        this.lowerPlayerController.setMinHpFloor(enabled ? TUTORIAL_LOWER_HP_FLOOR : 0);
+        this.lowerPlayerController.setParryCooldownOverride(enabled ? 1.0 : -1.0);
+        if (!enabled) {
+            tutorialOrbLobberIds.clear();
+            tutorialOrbCooldowns.clear();
+        }
+    }
+
+    public boolean isTutorialMode() {
+        return tutorialMode;
+    }
+
+    /** 演练模式下按需调整阿锈铁壁弹反冷却上限（<= 1.2s 方便 Step 3 反复练习）。 */
+    public void setTutorialParryCooldown(double seconds) {
+        if (tutorialMode) {
+            this.lowerPlayerController.setParryCooldownOverride(seconds);
+        }
+    }
+
+    /**
+     * 演练场生成单只低攻靶怪（可指定是否每 2.2s 向阿锈方向抛射 1 颗慢速醒目红圈可弹反圆弹）。
+     */
+    public EnemyEntity spawnTutorialDummy(int defId, double x, int hp, boolean lobParryableOrbs) {
+        double clampedX = Math.max(DEFENSE_LINE_X + 60.0, Math.min(KNOCKBACK_MAX_X, x));
+        double y = WaveSpawner.spawnYFor(defId, 0);
+        double radius = WaveSpawner.radiusFor(defId);
+        EnemyEntity enemy = enemyCombatSystem.spawnEnemy(defId, clampedX, y, radius);
+        String dummyName = lobParryableOrbs
+                ? "【演练靶怪】抛弹灰螨"
+                : (defId == WaveSpawner.RUST_HOUND_ID ? "【演练精英】重甲锈犬" : "【演练靶怪】灰螨");
+        enemy.applyRuntimeOverrides(dummyName, Math.max(1, hp), 4, 8, 100);
+        if (RustHoundArmorBehavior.isRustHound(enemy)) {
+            rustHoundArmorBehavior.register(enemy);
+        }
+        if (lobParryableOrbs) {
+            tutorialOrbLobberIds.add(enemy.getId());
+            tutorialOrbCooldowns.put(enemy.getId(), 0.65);
+        }
+        return enemy;
+    }
+
+    /** 清空演练场全部靶怪与在途敌方弹幕。 */
+    public void clearTutorialEnemies() {
+        for (EnemyEntity enemy : enemyCombatSystem.getAliveEnemiesSorted()) {
+            int id = enemy.getId();
+            enemyCombatSystem.removeEnemy(id);
+            rushExplosionFuses.remove(id);
+            rustHoundArmorBehavior.remove(id);
+            enemyWindupTimers.remove(id);
+            enemyFireCooldowns.remove(id);
+            eliteEnemyIds.remove(id);
+            activeAttackTokens.remove(id);
+            beaconManager.clearEnemyCooldown(id);
+        }
+        tutorialOrbLobberIds.clear();
+        tutorialOrbCooldowns.clear();
+        projectileManager.clearAllHostile(null);
+    }
+
+    public int getAliveEnemyCount() {
+        return enemyCombatSystem.getAliveEnemyCount();
+    }
+
+    public int getTotalParryReflected() {
+        return projectileManager.getTotalParryReflected();
+    }
+
+    public int getTotalArcWavesFired() {
+        return lowerPlayerController.getTotalArcWavesFired();
+    }
+
+    public int getTotalMeleeHitsLanded() {
+        return lowerPlayerController.getTotalHitsLanded();
+    }
+
+    public int getTotalDashesPerformed() {
+        return lowerPlayerController.getTotalDashesPerformed();
+    }
+
+    public int getTotalJumpsPerformed() {
+        return lowerPlayerController.getTotalJumpsPerformed();
+    }
+
     public void setBlueDustGrantHandler(IntConsumer handler) {
         this.blueDustGrantHandler = handler == null ? ignored -> { } : handler;
     }
@@ -424,6 +520,8 @@ public final class CombatArenaSystem implements GameSystem {
             enemyWindupTimers.remove(id);
             enemyFireCooldowns.remove(id);
             boolean wasElite = eliteEnemyIds.remove(id);
+            tutorialOrbLobberIds.remove(id);
+            tutorialOrbCooldowns.remove(id);
             activeAttackTokens.remove(id);
             beaconManager.clearEnemyCooldown(id);
             if (bossController.isBoss(enemy)) {
@@ -591,17 +689,19 @@ public final class CombatArenaSystem implements GameSystem {
             this.lastAshMark = world.ashMark();
         }
 
-        // 1. 数据驱动波次生成与新实体注册（锈犬护盾、潮喉 Boss、精英怪与波间词条）
-        int waveBefore = waveSpawner.getCurrentWave();
-        List<EnemyEntity> newlySpawned = waveSpawner.update(dt, enemyCombatSystem);
-        for (EnemyEntity enemy : newlySpawned) {
-            registerSpawnedEntity(enemy);
-        }
-        int waveAfter = waveSpawner.getCurrentWave();
-        if (enhancedCombatMode && waveAfter != waveBefore && waveAfter >= 2) {
-            spawnWaveEliteIfNeeded(waveAfter);
-            if (offeredAugmentWaves.add(waveAfter)) {
-                augmentSystem.offerChoices("第 " + waveAfter + " 波 · 战地增幅三选一");
+        // 1. 数据驱动波次生成与新实体注册（演练模式下关闭自动波次、精英与波间词条）
+        if (!tutorialMode) {
+            int waveBefore = waveSpawner.getCurrentWave();
+            List<EnemyEntity> newlySpawned = waveSpawner.update(dt, enemyCombatSystem);
+            for (EnemyEntity enemy : newlySpawned) {
+                registerSpawnedEntity(enemy);
+            }
+            int waveAfter = waveSpawner.getCurrentWave();
+            if (enhancedCombatMode && waveAfter != waveBefore && waveAfter >= 2) {
+                spawnWaveEliteIfNeeded(waveAfter);
+                if (offeredAugmentWaves.add(waveAfter)) {
+                    augmentSystem.offerChoices("第 " + waveAfter + " 波 · 战地增幅三选一");
+                }
             }
         }
 
@@ -617,7 +717,9 @@ public final class CombatArenaSystem implements GameSystem {
         updateRushExploders(dt, world);
         updateRustHounds(dt);
         updateBoss(dt, world);
-        if (enhancedCombatMode) {
+        if (tutorialMode) {
+            updateTutorialProjectiles(dt, world);
+        } else if (enhancedCombatMode) {
             updateEnhancedProjectilesAndBarrages(dt, world);
         }
         enemyCombatSystem.refreshSpatialIndex();
@@ -638,15 +740,37 @@ public final class CombatArenaSystem implements GameSystem {
         updateEffects(dustExplosions, dt);
         updateEffects(rushExplosionEffects, dt);
 
-        // 7. 自然胜负判定（信标归零判败；全波次清空且 Boss 阵亡判胜）
-        if (beaconManager.isDefeated()) {
-            defeated = true;
-            publishMatchEndedIfNeeded(false, world);
-        } else if (waveSpawner.isAllWavesCleared(enemyCombatSystem.getAliveEnemyCount())
-                && !bossController.isBossAlive()) {
-            victory = true;
-            publishMatchEndedIfNeeded(true, world);
+        // 7. 自然胜负判定（演练模式下永不自动判胜判败，避免写库与打断教学）
+        if (!tutorialMode) {
+            if (beaconManager.isDefeated()) {
+                defeated = true;
+                publishMatchEndedIfNeeded(false, world);
+            } else if (waveSpawner.isAllWavesCleared(enemyCombatSystem.getAliveEnemyCount())
+                    && !bossController.isBossAlive()) {
+                victory = true;
+                publishMatchEndedIfNeeded(true, world);
+            }
         }
+    }
+
+    private void updateTutorialProjectiles(double dt, WorldView world) {
+        double targetX = lowerPlayerController.isActive() ? lowerPlayerController.getX() : 420.0;
+        List<EnemyEntity> alive = enemyCombatSystem.getAliveEnemiesSorted();
+        for (EnemyEntity enemy : alive) {
+            if (!enemy.isAlive() || enemy.isStunned() || !tutorialOrbLobberIds.contains(enemy.getId())) {
+                continue;
+            }
+            int id = enemy.getId();
+            double cd = tutorialOrbCooldowns.getOrDefault(id, 0.65) - dt;
+            if (cd <= 0.0) {
+                projectileManager.spawnTutorialParryOrb(
+                        enemy.getX(), enemy.getY(), targetX, WaveSpawner.GROUND_MITE_Y + 4.0, 6);
+                tutorialOrbCooldowns.put(id, TUTORIAL_ORB_INTERVAL_SECONDS);
+            } else {
+                tutorialOrbCooldowns.put(id, cd);
+            }
+        }
+        projectileManager.update(dt, lowerPlayerController, alive, beaconManager, world, activeHitCallbacks);
     }
 
     private void updateEnhancedProjectilesAndBarrages(double dt, WorldView world) {
@@ -851,6 +975,9 @@ public final class CombatArenaSystem implements GameSystem {
 
         for (EnemyEntity enemy : alive) {
             if (!"SWARM_DUST".equals(enemy.getBehavior()) || enemy.isStunned() || enemy.isHitStaggered()) {
+                continue;
+            }
+            if (tutorialMode && tutorialOrbLobberIds.contains(enemy.getId())) {
                 continue;
             }
             List<EnemyEntity> nearby = new ArrayList<>(enemyCombatSystem.queryEnemies(

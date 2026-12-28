@@ -84,6 +84,21 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
         };
     }
 
+    /** 返回 0-0 前哨战术演练配乐键（沿用主菜单/选关曲 Echoes of the Deep）。 */
+    public static String resolveTutorialBgmKey() {
+        return AssetKeys.BGM_UNDERGROUND_MENU;
+    }
+
+    /** 返回 0-0 前哨战术演练采用的玩法模式（DUAL_SYNC，确保玩家亲手操作阿锈与 07）。 */
+    public static GameMode resolveTutorialGameplayMode() {
+        return GameMode.DUAL_SYNC;
+    }
+
+    /** 返回演练通关后「立即进入 1-1 灰井出口」的默认推荐模式（指挥官模式）。 */
+    public static GameMode resolvePostTutorialRecommendedMode() {
+        return GameMode.AI_ASSIST_LOWER;
+    }
+
     /** 切换回主菜单/选关/博物志通用背景音乐（Echoes of the Deep，同曲不重启）。 */
     public void playMenuBgm() {
         audioEngine.restoreBgmVolume();
@@ -138,6 +153,291 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
         Objects.requireNonNull(request, "request");
         Objects.requireNonNull(onFinished, "onFinished");
         launchBattleSession(stage, request, DEFAULT_SEED, null, onCancelled, onFinished);
+    }
+
+    /**
+     * 启动 0-0 前哨战术演练（约 60 秒 6 步实操打卡教学）：
+     * 复用 1-1 灰井出口场景与 {@link GameMode#DUAL_SYNC} 双层手操，使用 {@link AssetKeys#BGM_UNDERGROUND_MENU} 配乐，
+     * 信标永久无敌、阿锈锁血保底，绝不写入 {@code match_record} 数据库表。
+     */
+    public void startTutorial(Stage stage,
+                              Runnable onStartLevel1,
+                              Runnable onBackToLevelSelect) {
+        Objects.requireNonNull(stage, "stage");
+        stopActiveBattle();
+
+        final int levelId = 1;
+        final GameMode gameplayMode = resolveTutorialGameplayMode();
+        final long seed = DEFAULT_SEED;
+
+        EventBus eventBus = new SimpleEventBus();
+        audioEngine.setBossIntensity(false);
+        audioEngine.bindToEventBus(eventBus);
+        audioEngine.playBgm(resolveTutorialBgmKey());
+
+        UpperStrategySystem strategySystem = new UpperStrategySystem(eventBus, configRepository, seed, levelId);
+        strategySystem.setAutoSortEnabled(true);
+        strategySystem.setEnhancedPacingEnabled(true);
+        strategySystem.setEnhancedCombatMode(true);
+        strategySystem.grantStarterCards(2);
+
+        CombatArenaSystem combatSystem = new CombatArenaSystem(
+                eventBus, configRepository, levelId, gameplayMode, seed);
+        combatSystem.setAssetManager(assetManager);
+        combatSystem.setAutoAssistEnabled(false);
+        combatSystem.enableEnhancedCombatMode();
+        combatSystem.setTutorialMode(true);
+        combatSystem.setBlueDustGrantHandler(strategySystem::grantBonusBlueDust);
+        combatSystem.setUltimatePointGrantHandler(strategySystem::grantUltimatePoints);
+
+        BattleWorld world = new BattleWorld(configRepository, eventBus, levelId, gameplayMode);
+        world.bindEnemies(combatSystem::snapshotEnemies);
+        world.bindLowerPlayer(combatSystem::snapshotLowerPlayer);
+        world.bindBeaconHp(combatSystem::getBeaconHp);
+        world.bindCurrentWave(combatSystem::getCurrentWave);
+        world.bindHandCards(strategySystem::snapshotHandCards);
+        world.bindBlueDust(strategySystem::blueDust);
+        world.bindNextDrawCost(strategySystem::nextDrawCost);
+        world.bindAshMark(strategySystem::ashMark);
+        world.bindUltimatePoints(strategySystem::ultimatePoints);
+        world.bindSuppressorCount(strategySystem::suppressorCount);
+        if (!world.isBeaconInvincible()) {
+            world.toggleBeaconInvincible();
+            world.showToast("", 0.0);
+        }
+
+        LocalInputCommandSource localInput = new LocalInputCommandSource();
+        CommandSource effectiveInput = (w, tick) -> {
+            if (activeBattleView != null && activeBattleView.getSession().isAnyTacticalFreezeActive()) {
+                return localInput.pollTacticalPauseCommands();
+            }
+            return localInput.poll(w, tick);
+        };
+
+        TutorialStageController tutorialController = new TutorialStageController(
+                eventBus, combatSystem, strategySystem);
+        tutorialController.setOnStepClearSfx(() -> audioEngine.playSfx(AssetKeys.SFX_CARD_MERGE));
+
+        // tutorialController 排在 strategySystem 之前，确保在手牌消耗前准确识别放牌与合成动作
+        BattleSession session = new BattleSession(
+                levelId,
+                seed,
+                gameplayMode,
+                false,
+                configRepository,
+                eventBus,
+                world,
+                List.of(tutorialController, combatSystem, strategySystem),
+                effectiveInput
+        );
+        tutorialController.setTacticalFreezeControl(
+                session::isTacticalPaused,
+                () -> session.setTacticalPaused(false));
+        tutorialController.start();
+
+        FixedSonicSkill fixedSonicSkill = new FixedSonicSkill(configRepository);
+        StoryOverlay storyOverlay = new StoryOverlay();
+        StressBenchmarkRunner stressRunner = new StressBenchmarkRunner();
+        final boolean playtest = PlaytestMode.isEnabled();
+
+        BattleCanvasView view = new BattleCanvasView(
+                session,
+                localInput,
+                assetManager,
+                stressRunner,
+                strategySystem,
+                fixedSonicSkill,
+                storyOverlay,
+                audioEngine
+        );
+        this.activeBattleView = view;
+        view.setPlaytestMode(playtest);
+        view.syncUltimateRequirements(strategySystem.ultimatePointsRequired(), strategySystem.ultimateDustCost());
+        view.setTutorialController(tutorialController);
+
+        AtomicBoolean exited = new AtomicBoolean(false);
+        Runnable safeStartLevel1 = () -> {
+            if (exited.compareAndSet(false, true)) {
+                stopActiveBattle();
+                if (onStartLevel1 != null) {
+                    onStartLevel1.run();
+                }
+            }
+        };
+        Runnable safeBackToSelect = () -> {
+            if (exited.compareAndSet(false, true)) {
+                stopActiveBattle();
+                if (onBackToLevelSelect != null) {
+                    onBackToLevelSelect.run();
+                }
+            }
+        };
+        view.setTutorialCallbacks(safeBackToSelect, safeStartLevel1, safeBackToSelect);
+
+        this.boundStage = stage;
+        this.iconifiedListener = (obs, oldVal, minimized) -> view.getLoop().setPaused(
+                minimized || session.isUserPaused() || session.isAnyTacticalFreezeActive());
+        stage.iconifiedProperty().addListener(iconifiedListener);
+        this.focusedListener = (obs, oldVal, focused) -> {
+            if (!focused) {
+                session.setTacticalSlowMotion(false);
+                localInput.releaseHeldKeys();
+            } else {
+                view.requestCanvasFocus();
+            }
+        };
+        stage.focusedProperty().addListener(focusedListener);
+
+        Scene scene = new Scene(view, 1280, 720);
+        SystemStyles.apply(scene);
+        TacticalCursorFactory.applyToScene(scene);
+
+        bindTutorialKeys(scene, session, localInput, tutorialController, view, safeBackToSelect);
+
+        stage.setTitle(playtest
+                ? "地穹之上 · 0-0 前哨战术演练（试玩版）"
+                : "地穹之上 · 0-0 前哨战术演练");
+        stage.setScene(scene);
+        view.start();
+        view.requestCanvasFocus();
+        Platform.runLater(view::requestCanvasFocus);
+    }
+
+    private void bindTutorialKeys(Scene scene,
+                                  BattleSession session,
+                                  LocalInputCommandSource localInput,
+                                  TutorialStageController tutorialController,
+                                  BattleCanvasView view,
+                                  Runnable safeBackToSelect) {
+        scene.addEventFilter(KeyEvent.KEY_PRESSED, e -> {
+            KeyCode code = resolveEffectiveKeyCode(e);
+            boolean isGuideKey = code == KeyCode.H;
+            if (code == KeyCode.TAB || code == KeyCode.SPACE) {
+                e.consume();
+            }
+
+            if (view.getGuideOverlay().isVisible()) {
+                switch (code) {
+                    case DIGIT1 -> view.getGuideOverlay().setActiveTab(0);
+                    case DIGIT2 -> view.getGuideOverlay().setActiveTab(1);
+                    case DIGIT3 -> view.getGuideOverlay().setActiveTab(2);
+                    case H, ESCAPE, SPACE, ENTER -> {
+                        e.consume();
+                        view.getGuideOverlay().dismiss();
+                        view.requestCanvasFocus();
+                    }
+                    default -> {
+                        if (isGuideKey) {
+                            e.consume();
+                            view.getGuideOverlay().dismiss();
+                            view.requestCanvasFocus();
+                        }
+                    }
+                }
+                return;
+            }
+
+            if (isGuideKey) {
+                e.consume();
+                localInput.releaseHeldKeys();
+                view.toggleGuideOverlay();
+                view.requestCanvasFocus();
+                return;
+            }
+
+            if (tutorialController.isCompletionModalVisible()) {
+                if (code == KeyCode.ESCAPE) {
+                    safeBackToSelect.run();
+                }
+                return;
+            }
+
+            switch (code) {
+                case F1 -> {
+                    view.toggleImpactFrameEnabled();
+                    return;
+                }
+                case P -> {
+                    view.togglePause();
+                    return;
+                }
+                case TAB -> {
+                    boolean frozen = session.toggleTacticalPaused();
+                    tutorialController.notifyTacticalFreezeTriggered();
+                    if (frozen) {
+                        localInput.releaseHeldKeys();
+                    }
+                    return;
+                }
+                case ESCAPE -> {
+                    if (session.isTacticalPaused()) {
+                        session.setTacticalPaused(false);
+                    } else {
+                        tutorialController.skip();
+                        safeBackToSelect.run();
+                    }
+                    return;
+                }
+                default -> {
+                    // 继续分发演练键位
+                }
+            }
+
+            int pendingSlot = view.getPendingBranchSlot();
+            if (pendingSlot >= 0) {
+                if (code == KeyCode.DIGIT1) {
+                    localInput.enqueue(new Command.SelectBranch(pendingSlot, 0));
+                    view.requestCanvasFocus();
+                    return;
+                } else if (code == KeyCode.DIGIT2) {
+                    localInput.enqueue(new Command.SelectBranch(pendingSlot, 1));
+                    view.requestCanvasFocus();
+                    return;
+                }
+            }
+
+            switch (code) {
+                case A, LEFT -> localInput.setMoveLeft(true);
+                case D, RIGHT -> localInput.setMoveRight(true);
+                case W, UP -> localInput.enqueue(new Command.Jump());
+                case SPACE -> localInput.setAttackHeld(true);
+                case K, SHIFT -> localInput.enqueue(new Command.Dash());
+                case J -> localInput.enqueue(new Command.Attack());
+                case E, U -> view.triggerLowerArcWaveForward();
+                case C, I -> view.triggerLowerParry();
+                case Q -> {
+                    localInput.enqueue(new Command.DrawCard());
+                    audioEngine.playSfx(AssetKeys.SFX_CARD_DRAW);
+                }
+                case F -> view.triggerSmartMerge();
+                case X -> localInput.enqueue(new Command.UseSuppressor());
+                case R -> localInput.enqueue(new Command.CastUltimate());
+                case DIGIT1 -> localInput.setSelectedCardSlot(0);
+                case DIGIT2 -> localInput.setSelectedCardSlot(1);
+                case DIGIT3 -> localInput.setSelectedCardSlot(2);
+                case DIGIT4 -> localInput.setSelectedCardSlot(3);
+                case DIGIT5 -> localInput.setSelectedCardSlot(4);
+                case DIGIT6 -> localInput.setSelectedCardSlot(5);
+                default -> {
+                    // 忽略未绑定键
+                }
+            }
+        });
+
+        scene.addEventFilter(KeyEvent.KEY_RELEASED, e -> {
+            KeyCode code = resolveEffectiveKeyCode(e);
+            if (code == KeyCode.TAB || code == KeyCode.SPACE) {
+                e.consume();
+            }
+            switch (code) {
+                case A, LEFT -> localInput.setMoveLeft(false);
+                case D, RIGHT -> localInput.setMoveRight(false);
+                case SPACE -> localInput.setAttackHeld(false);
+                default -> {
+                    // 忽略
+                }
+            }
+        });
     }
 
     private void launchBattleSession(Stage stage,

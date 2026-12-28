@@ -169,6 +169,10 @@ public final class BattleCanvasView extends Pane {
 
     private final boolean recordingMode;
     private boolean playtestMode = false;
+    private TutorialStageController tutorialController;
+    private Runnable onTutorialSkip;
+    private Runnable onTutorialStartLevel1;
+    private Runnable onTutorialBackToSelect;
     private BooleanSupplier lowerAutoAssistSupplier = () -> false;
     private AnimationTimer timer;
     private long lastNs = 0L;
@@ -681,6 +685,30 @@ public final class BattleCanvasView extends Pane {
                 guideOverlay.toggle();
                 canvas.requestFocus();
                 return;
+            }
+            // 0-0 互动新手教学：优先处理通关弹框按钮与右上角 [跳过教学] 命中检测
+            if (tutorialController != null && e.getButton() == MouseButton.PRIMARY) {
+                if (tutorialController.isCompletionModalVisible()) {
+                    if (tutorialController.hitTestCompleteStartLevel1(lastMouseX, lastMouseY)) {
+                        if (onTutorialStartLevel1 != null) {
+                            onTutorialStartLevel1.run();
+                        }
+                    } else if (tutorialController.hitTestCompleteBackToSelect(lastMouseX, lastMouseY)) {
+                        if (onTutorialBackToSelect != null) {
+                            onTutorialBackToSelect.run();
+                        }
+                    }
+                    e.consume();
+                    return;
+                }
+                if (tutorialController.hitTestSkipButton(lastMouseX, lastMouseY)) {
+                    tutorialController.skip();
+                    if (onTutorialSkip != null) {
+                        onTutorialSkip.run();
+                    }
+                    e.consume();
+                    return;
+                }
             }
             if (session.isReplaying() || localInput == null) {
                 return;
@@ -1219,11 +1247,23 @@ public final class BattleCanvasView extends Pane {
                     impactFrameOverlay.update(clampedDt);
                     juiceManager.update(clampedDt);
                     juiceManager.updateHandHover(findHandSlotAt(lastMouseX, lastMouseY), clampedDt);
+                    if (tutorialController != null) {
+                        boolean cinematicActive = cutInOverlay.isActive()
+                                || impactFrameOverlay.isFullScreenOverlayActive()
+                                || impactFrameOverlay.isBlockingWorldLogic();
+                        tutorialController.updateRealtime(clampedDt, session.getWorld(), cinematicActive);
+                    }
                 } else if (!session.getLoop().isPaused() && !overlayBlocking) {
                     cutInOverlay.update(clampedDt);
                     impactFrameOverlay.update(clampedDt);
                     juiceManager.update(clampedDt);
                     juiceManager.updateHandHover(findHandSlotAt(lastMouseX, lastMouseY), clampedDt);
+                    if (tutorialController != null) {
+                        boolean cinematicActive = cutInOverlay.isActive()
+                                || impactFrameOverlay.isFullScreenOverlayActive()
+                                || impactFrameOverlay.isBlockingWorldLogic();
+                        tutorialController.updateRealtime(clampedDt, session.getWorld(), cinematicActive);
+                    }
 
                     boolean freezeWorld = cutInOverlay.isWorldFrozen()
                             || juiceManager.isHitstopActive()
@@ -1408,6 +1448,26 @@ public final class BattleCanvasView extends Pane {
 
     public boolean isPlaytestMode() {
         return playtestMode;
+    }
+
+    /** 挂载 0-0 前哨战术演练控制器（同步切换顶栏标题与实时计时器驱动）。 */
+    public void setTutorialController(TutorialStageController controller) {
+        this.tutorialController = controller;
+        this.tacticalHudRenderer.setTutorialMode(controller != null);
+        if (controller != null) {
+            controller.setRealtimeDriven(true);
+        }
+    }
+
+    public TutorialStageController getTutorialController() {
+        return tutorialController;
+    }
+
+    /** 绑定 0-0 演练跳过及通关结算弹框的两个按钮回调。 */
+    public void setTutorialCallbacks(Runnable onSkip, Runnable onStartLevel1, Runnable onBackToSelect) {
+        this.onTutorialSkip = onSkip;
+        this.onTutorialStartLevel1 = onStartLevel1;
+        this.onTutorialBackToSelect = onBackToSelect;
     }
 
     public TacticalHudRenderer getTacticalHudRenderer() {
@@ -1871,9 +1931,19 @@ public final class BattleCanvasView extends Pane {
             hud.render(g, metrics);
         }
 
+        // Layer 6.5: 0-0 演练顶部居中暗黑鎏金引导胶囊与右上角 [跳过教学] 按钮（置于 Cut-in 之下避免遮挡特写）
+        if (tutorialController != null) {
+            tutorialController.renderCapsuleAndSkip(g, lastMouseX, lastMouseY, elapsedSeconds);
+        }
+
         // Layer 7: P5 式大招特写 Cut-in（当全屏冲击帧激活时让位避免覆盖黑白极性帧）
         if (!impactFrameOverlay.isFullScreenOverlayActive()) {
             cutInOverlay.render(g);
+        }
+
+        // Layer 7.5: 0-0 演练通关结算弹框（位于 Cut-in 之上、[H] 指南之下）
+        if (tutorialController != null) {
+            tutorialController.renderCompletionModal(g, lastMouseX, lastMouseY);
         }
 
         // Layer 8: 静态剧情弹窗 & 随时可查战术百科指南（最顶层）
@@ -2086,7 +2156,7 @@ public final class BattleCanvasView extends Pane {
     private void renderToastBanner(GraphicsContext g, String message) {
         double w = Math.max(280, Math.min(720, message.length() * 14.0 + 48.0));
         double x = (LOGICAL_WIDTH - w) / 2.0;
-        double y = session.isTacticalPaused() ? 154.0 : 112.0;
+        double y = (tutorialController != null || session.isTacticalPaused()) ? 156.0 : 112.0;
         g.setFill(TOAST_BG);
         g.fillRoundRect(x, y, w, 34, 8, 8);
         g.setStroke(ACCENT_GOLD);

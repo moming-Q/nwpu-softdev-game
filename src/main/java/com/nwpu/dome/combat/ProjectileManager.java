@@ -332,6 +332,14 @@ public final class ProjectileManager {
                 11.0, 38.0, damage, Element.PURIFY_HEAT);
     }
 
+    /** 演练场慢速醒目红圈可弹反圆弹（轨迹平缓清晰，留足 [C] 弹反反应窗口）。 */
+    public Projectile spawnTutorialParryOrb(double x, double y, double targetX, double groundY, int damage) {
+        double dist = Math.abs(targetX - x);
+        double flight = dist < 180.0 ? 1.15 : 1.65;
+        return spawnArcProjectile(Kind.ENEMY_SCORCH, x - 14.0, y - 18.0, targetX, groundY, flight, 260.0,
+                12.0, 42.0, Math.max(4, damage), Element.PURIFY_HEAT);
+    }
+
     /** 潮喉三连抛物线巨石（圆弹，带收缩红圈预警）。 */
     public void spawnBossBoulderVolley(double x, double y, double targetX, double groundY, int damage, double extraFlightSec) {
         double[] offsets = {-110.0, 0.0, 110.0};

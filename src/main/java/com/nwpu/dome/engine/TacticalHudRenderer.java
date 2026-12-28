@@ -222,6 +222,7 @@ public final class TacticalHudRenderer {
     private int ultimateDustCost;
     private double hudAlphaScale = 1.0;
     private boolean playtestMode = false;
+    private boolean tutorialMode = false;
 
     public TacticalHudRenderer(AssetManager assetManager,
                                int ashResonanceThreshold,
@@ -256,6 +257,15 @@ public final class TacticalHudRenderer {
 
     public boolean isPlaytestMode() {
         return playtestMode;
+    }
+
+    /** 切换 0-0 演练模式顶栏标题展示（避免右上角误显示 1-1 波次）。 */
+    public void setTutorialMode(boolean tutorialMode) {
+        this.tutorialMode = tutorialMode;
+    }
+
+    public boolean isTutorialMode() {
+        return tutorialMode;
     }
 
     public boolean isF3BadgeVisible() {
@@ -383,8 +393,10 @@ public final class TacticalHudRenderer {
         // ---- 右上无框衬线波次 + 积分 + 低调 [H] / [F3] ----
         g.setTextAlign(TextAlignment.RIGHT);
         g.setFont(FONT_SERIF_HUD);
-        drawOutlinedText(g, world.getLevelName() + "  ·  第 " + world.currentWave() + "/" + world.totalWaves() + " 波",
-                1252.0, 26.0, BONE_TEXT, 2.8);
+        String topRightTitle = tutorialMode
+                ? "0-0 前哨战术演练  ·  教学模式"
+                : (world.getLevelName() + "  ·  第 " + world.currentWave() + "/" + world.totalWaves() + " 波");
+        drawOutlinedText(g, topRightTitle, 1252.0, 26.0, BONE_TEXT, 2.8);
 
         double guideBtnX = resolveGuideButtonX();
         double scoreRightX = playtestMode ? 1178.0 : 1134.0;

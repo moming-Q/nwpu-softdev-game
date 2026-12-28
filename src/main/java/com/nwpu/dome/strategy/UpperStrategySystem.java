@@ -82,6 +82,9 @@ public final class UpperStrategySystem implements GameSystem {
     private String activeCastCardName = "";
     private int lastCastCardLevel = 1;
     private String lastCastCardName = "";
+    private int totalCardsCast;
+    private int totalMergeCount;
+    private int totalUltimatesCast;
     private String statusMessage = "";
     private double statusRemainingSeconds;
 
@@ -177,6 +180,7 @@ public final class UpperStrategySystem implements GameSystem {
             return;
         }
         ashSystem.addUltimatePoints(1);
+        totalMergeCount++;
         if (autoSortEnabled) {
             hand.sortAndCompact();
         }
@@ -212,6 +216,7 @@ public final class UpperStrategySystem implements GameSystem {
         this.activeCastCardName = card.name() != null ? card.name() : "";
         this.lastCastCardLevel = card.level();
         this.lastCastCardName = this.activeCastCardName;
+        this.totalCardsCast++;
         try {
             effectDispatcher.dispatchCard(card, cast.targetX(), cast.targetY(),
                     cast.enchantLower(), lowerActive);
@@ -240,6 +245,7 @@ public final class UpperStrategySystem implements GameSystem {
             return;
         }
         blueDust -= ashSystem.ultimateDustCost();
+        totalUltimatesCast++;
         effectDispatcher.dispatchUltimate();
         showStatus("灰纹共鸣·全屏爆发");
     }
@@ -366,6 +372,187 @@ public final class UpperStrategySystem implements GameSystem {
             hand.sortAndCompact();
         }
         return granted;
+    }
+
+    /**
+     * 演练场专属手牌与蓝尘兜底（仅在 0-0 新手教学 Step 4/5/6 按需调用，绝不干预正常实战牌局）：
+     * 保证蓝尘 >= 60、手牌至少 2 张 1 级牌；当 {@code guaranteeMergePair == true} 时，
+     * 额外确保手牌存在至少 1 对同名同级（&lt;3）可合成牌，彻底杜绝打光牌导致的教学卡死。
+     */
+    public void ensureTutorialCards(boolean guaranteeMergePair) {
+        if (blueDust < 60) {
+            blueDust = 60;
+        }
+        CardDef heatL1 = findCardDefById(101);
+        CardDef controlL1 = findCardDefById(102);
+        if (controlL1 == null) {
+            controlL1 = findCardDefById(103);
+        }
+        if (heatL1 == null) {
+            heatL1 = deckManager.drawFreeStarterCard();
+        }
+        if (controlL1 == null) {
+            controlL1 = deckManager.drawFreeStarterCard();
+        }
+
+        if (guaranteeMergePair) {
+            if (!hasAnyMergeablePair()) {
+                CardDef target = findFirstLevel1CardInHand();
+                if (target == null) {
+                    target = heatL1;
+                }
+                int needed = countMatchingCardsInHand(target.id()) >= 1 ? 1 : 2;
+                for (int i = 0; i < needed; i++) {
+                    if (hand.isFull()) {
+                        freeLastNonMatchingSlot(target.id());
+                    }
+                    hand.addCard(target);
+                }
+            }
+        } else {
+            int l1Count = countLevel1CardsInHand();
+            if (l1Count < 2) {
+                boolean hasControl = hasControlCardInHand();
+                if (!hasControl && !hand.isFull()) {
+                    hand.addCard(controlL1);
+                    l1Count++;
+                }
+                while (l1Count < 2 && !hand.isFull()) {
+                    hand.addCard(l1Count == 0 ? controlL1 : heatL1);
+                    l1Count++;
+                }
+            }
+        }
+        if (autoSortEnabled) {
+            hand.sortAndCompact();
+        }
+    }
+
+    /**
+     * 演练场 Step 6 专属补给：补满共鸣点（3/3）、蓝尘 >= {@code minBlueDust}，并保证至少 1 张控场牌在手。
+     */
+    public void ensureTutorialUltimateReady(int minBlueDust) {
+        int dustTarget = Math.max(Math.max(0, minBlueDust), ashSystem.ultimateDustCost());
+        if (blueDust < dustTarget) {
+            blueDust = dustTarget;
+        }
+        int missingPts = ashSystem.ultimatePointsRequired() - ashSystem.ultimatePoints();
+        if (missingPts > 0) {
+            ashSystem.addUltimatePoints(missingPts);
+        }
+        if (!hasControlCardInHand()) {
+            CardDef control = findCardDefById(102);
+            if (control == null) {
+                control = findCardDefById(103);
+            }
+            if (control == null) {
+                control = deckManager.drawFreeStarterCard();
+            }
+            if (hand.isFull()) {
+                freeLastNonMatchingSlot(-1);
+            }
+            hand.addCard(control);
+            if (autoSortEnabled) {
+                hand.sortAndCompact();
+            }
+        }
+    }
+
+    public int getTotalCardsCast() {
+        return totalCardsCast;
+    }
+
+    public int getTotalMergeCount() {
+        return totalMergeCount;
+    }
+
+    public int getTotalUltimatesCast() {
+        return totalUltimatesCast;
+    }
+
+    private CardDef findCardDefById(int cardId) {
+        if (configRepository.loadCards() == null) {
+            return null;
+        }
+        for (CardDef def : configRepository.loadCards()) {
+            if (def != null && def.id() == cardId) {
+                return def;
+            }
+        }
+        return null;
+    }
+
+    private boolean hasAnyMergeablePair() {
+        List<CardView> snap = hand.snapshot();
+        for (int i = 0; i < snap.size(); i++) {
+            CardView a = snap.get(i);
+            if (a.awaitingBranchChoice() || a.level() >= 3) {
+                continue;
+            }
+            for (int j = i + 1; j < snap.size(); j++) {
+                CardView b = snap.get(j);
+                if (!b.awaitingBranchChoice() && b.level() == a.level() && b.cardDefId() == a.cardDefId()) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private CardDef findFirstLevel1CardInHand() {
+        for (int s = 0; s < hand.maxHandSize(); s++) {
+            CardDef c = hand.getCard(s);
+            if (c != null && c.level() == 1) {
+                return c;
+            }
+        }
+        return null;
+    }
+
+    private int countMatchingCardsInHand(int cardId) {
+        int n = 0;
+        for (int s = 0; s < hand.maxHandSize(); s++) {
+            CardDef c = hand.getCard(s);
+            if (c != null && c.id() == cardId) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    private int countLevel1CardsInHand() {
+        int n = 0;
+        for (int s = 0; s < hand.maxHandSize(); s++) {
+            CardDef c = hand.getCard(s);
+            if (c != null && c.level() == 1) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    private boolean hasControlCardInHand() {
+        for (int s = 0; s < hand.maxHandSize(); s++) {
+            CardDef c = hand.getCard(s);
+            if (c != null && (c.element() == Element.SPORE_SLOW || c.element() == Element.SONIC_STUN)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void freeLastNonMatchingSlot(int keepCardId) {
+        for (int s = hand.maxHandSize() - 1; s >= 0; s--) {
+            CardDef c = hand.getCard(s);
+            if (c != null && c.id() != keepCardId && hand.removeCard(s) != null) {
+                return;
+            }
+        }
+        for (int s = hand.maxHandSize() - 1; s >= 0; s--) {
+            if (hand.removeCard(s) != null) {
+                return;
+            }
+        }
     }
 
     /** 发放额外蓝尘奖励（如极闪、弹反或波间词条补给）。 */

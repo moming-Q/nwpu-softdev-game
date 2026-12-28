@@ -211,6 +211,11 @@ public final class LowerPlayerController {
     private int totalAttacksPerformed;
     private int totalHitsLanded;
     private int totalBreakStrikes;
+    private int totalDashesPerformed;
+    private int totalJumpsPerformed;
+    private int totalArcWavesFired;
+    private int minHpFloor;
+    private double parryCooldownOverride = -1.0;
 
     private Element enchantElement;
     private double enchantRemaining;
@@ -408,6 +413,28 @@ public final class LowerPlayerController {
         this.hp = this.maxHp;
     }
 
+    /** 演练模式锁血下限（默认 0 不影响实战；演练设 40 永不倒地）。 */
+    public void setMinHpFloor(int minHpFloor) {
+        this.minHpFloor = Math.max(0, Math.min(this.maxHp, minHpFloor));
+        if (this.minHpFloor > 0 && active) {
+            if (downed) {
+                downed = false;
+                reviveRemaining = 0.0;
+            }
+            if (hp < this.minHpFloor) {
+                hp = this.minHpFloor;
+            }
+        }
+    }
+
+    /** 演练模式自定义铁壁弹反冷却上限（<=0 时恢复默认实战冷却）。 */
+    public void setParryCooldownOverride(double seconds) {
+        this.parryCooldownOverride = (Double.isFinite(seconds) && seconds > 0.0) ? seconds : -1.0;
+        if (this.parryCooldownOverride > 0.0 && parryCooldownRemaining > this.parryCooldownOverride) {
+            parryCooldownRemaining = this.parryCooldownOverride;
+        }
+    }
+
     /**
      * 主动技能 1：【电弧剑气】（穿透中远程波，可风筝打闪蛾/点爆孢鼠/引爆异常连锁）。
      */
@@ -427,6 +454,7 @@ public final class LowerPlayerController {
         int waveDmg = (int) Math.round(Math.max(24, baseWeaponDamage * 1.10) * meleeDamageMultiplier);
         arcWaveSpawner.spawn(x + facing * 18.0, y - 10.0, dirX, dirY, waveDmg, activeEnchant);
         pendingSlashCues.add(new SlashCue(x, y - 8.0, facing, 3, activeEnchant, AttackType.DASH_THRUST, getAshPolarity()));
+        totalArcWavesFired++;
         return true;
     }
 
@@ -438,7 +466,8 @@ public final class LowerPlayerController {
             return false;
         }
         parryActiveRemaining = PARRY_WINDOW_SECONDS;
-        parryCooldownRemaining = PARRY_BASE_COOLDOWN * parryCooldownScale;
+        double baseCd = PARRY_BASE_COOLDOWN * parryCooldownScale;
+        parryCooldownRemaining = parryCooldownOverride > 0.0 ? Math.min(baseCd, parryCooldownOverride) : baseCd;
         return true;
     }
 
@@ -512,11 +541,14 @@ public final class LowerPlayerController {
     }
 
     public LowerHudStatus snapshotHudStatus() {
+        double maxParryCd = parryCooldownOverride > 0.0
+                ? Math.min(PARRY_BASE_COOLDOWN * parryCooldownScale, parryCooldownOverride)
+                : PARRY_BASE_COOLDOWN * parryCooldownScale;
         return new LowerHudStatus(
                 arcWaveCooldownRemaining,
                 ARC_WAVE_BASE_COOLDOWN * skillCooldownScale,
                 parryCooldownRemaining,
-                PARRY_BASE_COOLDOWN * parryCooldownScale,
+                maxParryCd,
                 isParrying(),
                 dashCooldownRemaining,
                 getRevivesRemaining(),
@@ -647,6 +679,7 @@ public final class LowerPlayerController {
             dashInvulnRemaining = DASH_INVULN_DURATION;
             dashCooldownRemaining = getEffectiveDashCooldown(currentAshMark);
             afterimageTimer = 0.0;
+            totalDashesPerformed++;
             pendingDashCues.add(new DashCue(x, y, facing));
         }
 
@@ -678,10 +711,12 @@ public final class LowerPlayerController {
                 jumpBufferRemaining = 0.0;
                 coyoteRemaining = 0.0;
                 vy = JUMP_VELOCITY;
+                totalJumpsPerformed++;
             } else if (airJumpsRemaining > 0) {
                 jumpBufferRemaining = 0.0;
                 airJumpsRemaining--;
                 vy = DOUBLE_JUMP_VELOCITY;
+                totalJumpsPerformed++;
                 pendingDashCues.add(new DashCue(x, y, facing));
             }
         }
@@ -984,7 +1019,7 @@ public final class LowerPlayerController {
         if (!active || downed || isInvincible() || isParrying() || damage <= 0) {
             return false;
         }
-        hp = Math.max(0, hp - damage);
+        hp = Math.max(minHpFloor, hp - damage);
         hurtInvulnRemaining = getEffectiveHurtInvulnSeconds(currentAshMark);
         double pushDir = sourceX >= x ? -1.0 : 1.0;
         x = clampX(x + pushDir * 34.0);
@@ -1165,6 +1200,18 @@ public final class LowerPlayerController {
 
     public int getTotalBreakStrikes() {
         return totalBreakStrikes;
+    }
+
+    public int getTotalDashesPerformed() {
+        return totalDashesPerformed;
+    }
+
+    public int getTotalJumpsPerformed() {
+        return totalJumpsPerformed;
+    }
+
+    public int getTotalArcWavesFired() {
+        return totalArcWavesFired;
     }
 
     public GameMode getGameplayMode() {

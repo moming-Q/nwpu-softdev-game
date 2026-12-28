@@ -23,11 +23,21 @@ public final class MainMenuPane extends BorderPane {
                         Runnable onStats,
                         Runnable onAdmin,
                         Runnable onLogout) {
-        this(session, onStart, null, onStats, onAdmin, onLogout);
+        this(session, onStart, null, null, onStats, onAdmin, onLogout);
     }
 
     public MainMenuPane(UserSession session,
                         Runnable onStart,
+                        Runnable onCodex,
+                        Runnable onStats,
+                        Runnable onAdmin,
+                        Runnable onLogout) {
+        this(session, onStart, null, onCodex, onStats, onAdmin, onLogout);
+    }
+
+    public MainMenuPane(UserSession session,
+                        Runnable onStart,
+                        Runnable onTutorial,
                         Runnable onCodex,
                         Runnable onStats,
                         Runnable onAdmin,
@@ -73,11 +83,11 @@ public final class MainMenuPane extends BorderPane {
 
         Region goldRule = new Region();
         goldRule.getStyleClass().add("m4-gold-rule");
-        goldRule.setMaxWidth(260);
+        goldRule.setMaxWidth(280);
 
         Button start = new Button("▸  踏 入 落 灰 原");
         start.getStyleClass().add("m4-menu-link");
-        start.setPrefWidth(260);
+        start.setPrefWidth(280);
         start.setDisable(session != null && !session.canPlay());
         start.setOnAction(event -> {
             if (onStart != null) {
@@ -85,9 +95,23 @@ public final class MainMenuPane extends BorderPane {
             }
         });
 
+        Button tutorial = new Button("0-0 新手战术演练（推荐首玩 · 60s）");
+        tutorial.getStyleClass().add("m4-menu-link-tutorial");
+        tutorial.setMinWidth(Region.USE_PREF_SIZE);
+        tutorial.setPrefWidth(380);
+        tutorial.setDisable(session != null && !session.canPlay());
+        boolean showTutorial = onTutorial != null;
+        tutorial.setVisible(showTutorial);
+        tutorial.setManaged(showTutorial);
+        tutorial.setOnAction(event -> {
+            if (onTutorial != null) {
+                onTutorial.run();
+            }
+        });
+
         Button codex = new Button("落 灰 原 博 物 志");
         codex.getStyleClass().add("m4-menu-link");
-        codex.setPrefWidth(260);
+        codex.setPrefWidth(280);
         boolean showCodex = playtest || onCodex != null;
         codex.setVisible(showCodex);
         codex.setManaged(showCodex);
@@ -101,17 +125,17 @@ public final class MainMenuPane extends BorderPane {
         if (playtest) {
             Button exitGame = new Button("退 出 游 戏");
             exitGame.getStyleClass().add("m4-menu-link");
-            exitGame.setPrefWidth(260);
+            exitGame.setPrefWidth(280);
             exitGame.setOnAction(event -> {
                 if (onLogout != null) {
                     onLogout.run();
                 }
             });
-            menuStack = new VBox(6, start, codex, exitGame);
+            menuStack = new VBox(6, start, tutorial, codex, exitGame);
         } else {
             Button stats = new Button("战 绩 编 年 史");
             stats.getStyleClass().add("m4-menu-link");
-            stats.setPrefWidth(260);
+            stats.setPrefWidth(280);
             stats.setDisable(!session.hasPermission(Permission.STATS_SELF) && !session.hasPermission(Permission.STATS_ALL));
             stats.setOnAction(event -> {
                 if (onStats != null) {
@@ -121,7 +145,7 @@ public final class MainMenuPane extends BorderPane {
 
             Button admin = new Button("档 案 调 校 台");
             admin.getStyleClass().add("m4-menu-link");
-            admin.setPrefWidth(260);
+            admin.setPrefWidth(280);
             admin.setVisible(session.hasPermission(Permission.CONFIG_MANAGE));
             admin.setManaged(admin.isVisible());
             admin.setOnAction(event -> {
@@ -129,13 +153,13 @@ public final class MainMenuPane extends BorderPane {
                     onAdmin.run();
                 }
             });
-            menuStack = new VBox(6, start, codex, stats, admin);
+            menuStack = new VBox(6, start, tutorial, codex, stats, admin);
         }
         menuStack.setAlignment(Pos.CENTER_LEFT);
         menuStack.setPadding(new Insets(8, 0, 4, 0));
 
         Label footnote = UiSupport.muted(playtest
-                ? "外部试玩测试版 v0.6.5 · 战斗内按 [H] 随时呼出键位与机制指南"
+                ? "外部试玩测试版 v0.7.0 · 战斗内按 [H] 随时呼出键位与机制指南"
                 : "信标链路在线 · 按角色权限自动裁切可见模块");
 
         VBox bottomLeft = new VBox(10, kicker, title, goldRule, menuStack, footnote);

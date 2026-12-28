@@ -74,6 +74,27 @@ public final class AssetManager {
     public static final String SHEET_BOSS_TIDE_THROAT = "sprites/boss_tide_throat_3frame_sheet.png";
     /** 潮喉 Boss 行走多帧精灵表热插拔逻辑键名（缺图时自动回退至重步踏地律动）。 */
     public static final String SHEET_BOSS_TIDE_THROAT_WALK = "sprites/boss_tide_throat_walk_sheet.png";
+    /** 潮喉 Boss 巨剑轰砸插地终结帧（768×768 透明 RGBA，攻击态 0.48..0.84 优先展示）。 */
+    public static final String BOSS_TIDE_THROAT_SLAM = "sprites/boss_tide_throat_slam.png";
+
+    /** 16 张严格对齐 data.sql card_def.id 的 2:3 哥特塔罗进化卡面 ID 清单（101–308）。 */
+    public static final int[] KNOWN_CARD_ART_IDS = {
+            101, 102, 103, 104,
+            201, 202, 203, 204,
+            301, 302, 303, 304,
+            305, 306, 307, 308
+    };
+
+    /** 需在启动期预热切片、闪白与纯黑剪影的多帧动态动作精灵表（共 7 套）。 */
+    private static final List<String> KNOWN_DYNAMIC_SHEET_KEYS = List.of(
+            SHEET_VANGUARD_JUMP,
+            SHEET_CAPTAIN_CAST,
+            SHEET_ENEMY_ASH_MITE,
+            SHEET_ENEMY_FLASH_MOTH,
+            SHEET_ENEMY_SPORE_RAT,
+            SHEET_ENEMY_RUST_HOUND,
+            SHEET_BOSS_TIDE_THROAT_WALK
+    );
 
     /** 图标、背景、Cut-in 立绘与动作表预加载清单（仅缓存原图，缺图静默跳过）。 */
     private static final List<String> KNOWN_UI_AND_BG_KEYS = List.of(
@@ -116,7 +137,7 @@ public final class AssetManager {
             VfxFlipbookEngine.VFX_PROJ_ACID
     );
 
-    /** 全部已知场景分层、角色、设施与落灰原怪物/Boss 逻辑贴图键名（共 11 项）。 */
+    /** 全部已知场景分层、角色、设施、怪物及 Boss 砸地逻辑贴图键名（共 12 项）。 */
     private static final List<String> KNOWN_SPRITE_KEYS = List.of(
             AssetKeys.BG_ASH_PLAIN_SKY,
             AssetKeys.BG_ASH_PLAIN_MID,
@@ -128,7 +149,8 @@ public final class AssetManager {
             AssetKeys.ENEMY_FLASH_MOTH,
             AssetKeys.ENEMY_SPORE_RAT,
             AssetKeys.ENEMY_RUST_HOUND,
-            AssetKeys.BOSS_TIDE_THROAT
+            AssetKeys.BOSS_TIDE_THROAT,
+            BOSS_TIDE_THROAT_SLAM
     );
 
     private final Map<String, Image> imageCache = new HashMap<>();
@@ -358,6 +380,27 @@ public final class AssetManager {
      *
      * @return 本次预加载完成后成功载入的非空贴图数量
      */
+    /**
+     * 解析指定卡牌定义 ID 对应的 2:3 哥特塔罗进化卡面逻辑键名（{@code icons/card_<cardDefId>.png}）。
+     */
+    public static String resolveCardArtKey(int cardDefId) {
+        return "icons/card_" + cardDefId + ".png";
+    }
+
+    /**
+     * 按 {@code cardDefId} 优先懒加载并缓存专属进化塔罗卡面（{@code icons/card_<cardDefId>.png}）；
+     * 找不到时自动回落至元素默认全幅卡面（{@code cards/card_*.png}）；仍缺失时返回 {@link Optional#empty()} 走矢量兜底。
+     */
+    public Optional<Image> getCardArtImage(int cardDefId, Element fallbackElement) {
+        if (cardDefId > 0) {
+            Optional<Image> specific = getImage(resolveCardArtKey(cardDefId));
+            if (specific.isPresent()) {
+                return specific;
+            }
+        }
+        return getCardArtImage(fallbackElement);
+    }
+
     /**
      * 按元素获取极繁塔罗卡面全幅立绘（热插拔槽位 {@code assets/cards/card_*.png}）。
      * 缺图时返回 {@link Optional#empty()}，渲染层自动回退至程序雕花拱框 + 图标。
@@ -694,6 +737,20 @@ public final class AssetManager {
         }
         for (String key : KNOWN_UI_AND_BG_KEYS) {
             if (getImage(key).isPresent()) {
+                loaded++;
+                if (KNOWN_DYNAMIC_SHEET_KEYS.contains(key)) {
+                    try {
+                        getAutoFlipbookFrames(key);
+                        getAutoFlipbookHitFlashFrames(key);
+                        getBlackSilhouetteImage(key);
+                    } catch (Throwable t) {
+                        LOGGER.log(Level.FINE, "预热动态动作精灵表切帧与剪影失败，保留原图: " + key, t);
+                    }
+                }
+            }
+        }
+        for (int cardDefId : KNOWN_CARD_ART_IDS) {
+            if (getImage(resolveCardArtKey(cardDefId)).isPresent()) {
                 loaded++;
             }
         }

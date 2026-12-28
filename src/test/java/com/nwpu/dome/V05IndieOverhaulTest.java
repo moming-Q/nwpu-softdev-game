@@ -204,7 +204,7 @@ class V05IndieOverhaulTest {
     @Test
     void allNineVfxFlipbookSheetsSliceWithExpectedFrameCountsAndDriveCombatJuice() {
         AssetManager assets = new AssetManager();
-        assertFlipbook(assets, VfxFlipbookEngine.VFX_HEAT_PILLAR, 12, 256);
+        assertFlipbook(assets, VfxFlipbookEngine.VFX_HEAT_PILLAR, 4, 512);
         assertFlipbook(assets, VfxFlipbookEngine.VFX_SPORE_BURST, 8, 256);
         assertFlipbook(assets, VfxFlipbookEngine.VFX_SONIC_BLAST, 12, 256);
         assertFlipbook(assets, VfxFlipbookEngine.VFX_GALE_SLASH, 12, 512);

@@ -22,14 +22,20 @@
   - License: **Used under the pack's commercial-use terms with attribution** (non-CC-BY pack license): https://davidkbd.itch.io/eternity-vol3-djentmetal-scfi-horror-music-pack
   - Modifications: Planned/reserved battle BGM slot (edited and looped).
 
-## Sound Effects（音效占位槽，待终版音频补录）
-- *(Reserved)* 15-slot WAV sound effects (`assets/audio/*.wav`) — to be listed with exact author & CC0/CC BY attribution upon final audio drop-in.
+## Sound Effects（写实音效，v0.7.0 终版实装）
+- Sound effects: "Fire impact 1", "Wind effects 5" by **ViRiX Dreamcore (David Mckee)** www.soundcloud.com/virix, via OpenGameArt.org, licensed under **CC BY 3.0** (https://creativecommons.org/licenses/by/3.0/). Trimmed and loudness-normalized.
+- Sound effect: "Rumble/explosion" by **Michel Baradari** (apollo-music.de), via OpenGameArt.org, licensed under **CC BY 3.0** (https://creativecommons.org/licenses/by/3.0/). Layered, trimmed and loudness-normalized.
+- Additional CC0 sound effects by **artisticdude**, **bart**, **qubodup** and **Kenney** (www.kenney.nl) via OpenGameArt.org (**CC0**, no attribution required).
 
-## Visual & Art Assets（美术与 UI 资源占位槽）
+## Original Soundtrack（v0.7.0 实装 5 首 Lyria 4 原创无损配乐）
+- 5 original D-minor gothic-industrial BGM tracks (`bgm_underground_menu.wav` *Echoes of the Deep*, `bgm_ash_plain_battle.wav` *Ashfall Skirmish*, `bgm_glass_highway.wav` *Vitrified Run*, `bgm_boss_tide_throat.wav` *Subterranean Leviathan*, `bgm_victory_ending.wav` *Dawn Over Ruins*) generated via Google Flow Music (Lyria 4, Instrumental) and loudness-normalized to 44.1kHz 16-bit PCM WAV (`-16 LUFS`).
+
+## Visual & Art Assets（美术与 UI 资源）
 - Custom application icon (`src/main/resources/assets/ui/app_icon.ico`) — original procedural vector emblem created by the project team.
-- *(Reserved)* Final level backgrounds (`bg/level_1_ash_well.png`, `bg/level_2_glass_highway.png`, `bg/level_3_tide_abyss.png`), menu cover (`bg/menu_cover.png`), and character/enemy sprite sheets — to be recorded with final generation/author notes upon art lock-in.
+- 16 Gothic Tarot evolution cards (`assets/icons/card_101.png` – `card_308.png`), 3 level backgrounds, menu cover, character/enemy/Boss 6-frame animation sprite sheets, and Boss slam frame — created and post-processed by the project team for *Above the Dome* (`v0.7.0`).
+- Hand-painted RGBA VFX flipbook sheets (`assets/vfx/*.png`) — full per-pack attribution recorded in [docs/VFX-CREDITS.md](docs/VFX-CREDITS.md).
 
 ---
 
 ## 操作手册 / 关于页一行致谢（推荐文案）
-> 本游戏元素图标来自 game-icons.net（Lorc，CC BY 3.0），Boss 音乐《Darkling》与战斗音乐候选来自 Kevin MacLeod（CC BY 4.0），重型科幻战斗音乐来自 DavidKBD（按作者素材包商业授权署名），完整署名见 `CREDITS.md`。
+> 本游戏元素图标来自 game-icons.net（Lorc，CC BY 3.0）；写实音效包含 ViRiX Dreamcore 与 Michel Baradari（CC BY 3.0）及 artisticdude / bart / qubodup / Kenney（CC0，OpenGameArt.org）；VFX 序列帧致谢 nashbde、KanaWorks_AI 等作者；BGM 候选署名含 Kevin MacLeod（CC BY 4.0）与 DavidKBD（按作者素材包商业授权署名），完整署名见 `CREDITS.md` 与 `docs/VFX-CREDITS.md`。

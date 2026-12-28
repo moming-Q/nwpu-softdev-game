@@ -75,8 +75,14 @@ public final class SpriteRenderer {
     private static final Color CAPTAIN_CAST_GOLD = Color.web("#E2C285");
     private static final Color CAPTAIN_CAST_CYAN = Color.web("#52D6B8");
 
+    /** 拓荒者 07 施法 6 帧正方形精灵表校准绘制框边长（确保 76% 躯干占比与站立态 76×96 1:1 零跳变）。 */
+    public static final double CAPTAIN_CAST_DRAW_SIZE = 122.0;
+    /** 6 帧丝滑常规怪动态行走播放帧率（fps）。 */
+    public static final double ENEMY_SHEET_FPS = 8.5;
+    /** 6 帧丝滑潮喉 Boss 行走播放帧率（fps）。 */
+    public static final double BOSS_WALK_SHEET_FPS = 6.5;
+
     private static final double VANGUARD_RUN_FPS = 10.5;
-    private static final double ENEMY_SHEET_FPS = 7.5;
     private static final double BOSS_DRAW_SIZE = 416.0;
     private static final double BOSS_FOOT_Y = 524.0;
     private static final double BOSS_HP_BAR_Y = 264.0;
@@ -380,7 +386,7 @@ public final class SpriteRenderer {
         if (usingCastSheet) {
             Image[] frames = castFramesOpt.get();
             int idx = Math.min(frames.length - 1, Math.max(0, (int) Math.floor(clampedCast * frames.length)));
-            g.drawImage(frames[idx], x - 42.0, y - 98.0, 84.0, 98.0);
+            g.drawImage(frames[idx], x - 61.0, y - 120.0, CAPTAIN_CAST_DRAW_SIZE, CAPTAIN_CAST_DRAW_SIZE);
         } else {
             Optional<Image> spriteOpt = assetManager.getImage(AssetKeys.CHAR_UPPER_CAPTAIN);
             if (spriteOpt.isPresent()) {
@@ -1124,10 +1130,21 @@ public final class SpriteRenderer {
         g.restore();
     }
 
-    private Image resolveEnemyFrame(int defId, int enemyId, boolean hitFlash,
-                                    boolean bossCharging, double bossChargeProgress,
-                                    boolean bossAttacking, double bossAttackProgress, double timeSec) {
+    /**
+     * 解析敌人或 Boss《潮喉》当前应绘制的精灵帧（支持 6 帧丝滑行走、Boss 蓄力抬剑、砸地插地终结帧及受击闪白态）。
+     */
+    public Image resolveEnemyFrame(int defId, int enemyId, boolean hitFlash,
+                                   boolean bossCharging, double bossChargeProgress,
+                                   boolean bossAttacking, double bossAttackProgress, double timeSec) {
         if (defId == 5) {
+            if (bossAttacking && bossAttackProgress >= 0.48 && bossAttackProgress < 0.84) {
+                Optional<Image> slamOpt = hitFlash
+                        ? assetManager.getHitFlashImage(AssetManager.BOSS_TIDE_THROAT_SLAM)
+                        : assetManager.getImage(AssetManager.BOSS_TIDE_THROAT_SLAM);
+                if (slamOpt.isPresent()) {
+                    return slamOpt.get();
+                }
+            }
             if (bossCharging || bossAttacking) {
                 Optional<Image[]> bossSheetOpt = hitFlash
                         ? assetManager.getSpriteSheetHitFlashFrames(SHEET_BOSS_TIDE_THROAT, ENEMY_SHEET_FRAMES)
@@ -1138,21 +1155,21 @@ public final class SpriteRenderer {
                         // 单调抬剑：0..0.22 蹲伏蓄势 -> 0.22..0.50 平举巨剑 -> >=0.50 高举蓄满
                         idx = bossChargeProgress < 0.22 ? 0 : (bossChargeProgress < 0.50 ? 1 : 2);
                     } else {
-                        // 弹幕/砸地起手挥剑联动：0 蓄势 -> 2 高举猛挥 -> 1 收势下压 -> 0 复位
+                        // 弹幕/砸地起手挥剑联动：0..0.22 蓄势 -> 0.22..0.48 高举巨剑 -> 0.48..0.84 轰砸(缺slam图回退帧1) -> >=0.84 收势复位
                         idx = bossAttackProgress < 0.22 ? 0
-                                : (bossAttackProgress < 0.56 ? 2 : (bossAttackProgress < 0.84 ? 1 : 0));
+                                : (bossAttackProgress < 0.48 ? 2 : (bossAttackProgress < 0.84 ? 1 : 0));
                     }
                     return bossSheetOpt.get()[idx];
                 } else if (bossSheetOpt.isPresent() && bossSheetOpt.get().length > 0) {
                     return bossSheetOpt.get()[0];
                 }
             }
-            // 预留 Boss 行走多帧表热插拔位（sprites/boss_tide_throat_walk_sheet.png，自动适配 4 帧）
+            // Boss 行走 6 帧平滑精灵表（6.5 fps）
             Optional<Image[]> walkOpt = hitFlash
                     ? assetManager.getAutoFlipbookHitFlashFrames(AssetManager.SHEET_BOSS_TIDE_THROAT_WALK)
                     : assetManager.getAutoFlipbookFrames(AssetManager.SHEET_BOSS_TIDE_THROAT_WALK);
             if (walkOpt.isPresent() && walkOpt.get().length > 0) {
-                return selectFrame(walkOpt.get(), timeSec, 5.2, enemyId);
+                return selectFrame(walkOpt.get(), timeSec, BOSS_WALK_SHEET_FPS, enemyId);
             }
             return (hitFlash
                     ? assetManager.getHitFlashImage(AssetKeys.BOSS_TIDE_THROAT)

@@ -1,10 +1,13 @@
 package com.nwpu.dome.system;
 
+import javafx.animation.FadeTransition;
+import javafx.animation.Interpolator;
 import javafx.application.Platform;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
 import javafx.scene.layout.StackPane;
 import javafx.stage.Stage;
+import javafx.util.Duration;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -26,6 +29,8 @@ import java.util.logging.Logger;
 public final class AppShellNavigator {
 
     private static final Logger LOGGER = Logger.getLogger(AppShellNavigator.class.getName());
+    /** 界面切换柔和淡入过渡时长（毫秒，纯 Opacity 驱动，严禁 setEffect）。 */
+    public static final double PAGE_FADE_DURATION_MS = 160.0;
 
     private final Stage stage;
     private final DatabaseBootstrap database;
@@ -46,6 +51,7 @@ public final class AppShellNavigator {
     private BattleOutcome pendingOutcome;
     private boolean pendingSaved;
     private String pendingError;
+    private FadeTransition activePageFade;
 
     public AppShellNavigator(Stage stage) throws Exception {
         this(stage, null);
@@ -308,6 +314,13 @@ public final class AppShellNavigator {
             showMainMenu();
             return;
         }
+        if (battleStarter instanceof EngineBattleStarter engineStarter) {
+            if (pendingOutcome.result() != null && pendingOutcome.result().victory()) {
+                engineStarter.playVictoryBgm();
+            } else {
+                engineStarter.playMenuBgm();
+            }
+        }
         ResultPane pane = new ResultPane(
                 pendingOutcome.result(),
                 session,
@@ -351,8 +364,39 @@ public final class AppShellNavigator {
         showLogin();
     }
 
+    /**
+     * 对切入的非战斗页面施加 160ms 纯 {@code Opacity} 驱动柔和淡入过渡（{@code 0.0 -> 1.0, EASE_OUT}，
+     * 严禁 {@code setEffect}，且在无头测试环境安全不阻塞）。
+     */
+    public static FadeTransition applyPageFadeIn(Parent page) {
+        if (page == null) {
+            return null;
+        }
+        page.setOpacity(0.0);
+        FadeTransition fade = new FadeTransition(Duration.millis(PAGE_FADE_DURATION_MS), page);
+        fade.setFromValue(0.0);
+        fade.setToValue(1.0);
+        fade.setInterpolator(Interpolator.EASE_OUT);
+        try {
+            fade.play();
+        } catch (Throwable t) {
+            LOGGER.log(Level.FINE, "无头环境下跳过页面淡入动画并恢复不透明度", t);
+            page.setOpacity(1.0);
+        }
+        return fade;
+    }
+
     private void showPage(Parent page, String title) {
+        if (activePageFade != null) {
+            try {
+                activePageFade.stop();
+            } catch (Throwable t) {
+                LOGGER.log(Level.FINE, "停止上一段页面淡入动画时跳过异常", t);
+            }
+            activePageFade = null;
+        }
         root.getChildren().setAll(page);
+        activePageFade = applyPageFadeIn(page);
         stage.setTitle("地穹之上 · " + title);
         if (stage.getScene() != scene) {
             stage.setScene(scene);

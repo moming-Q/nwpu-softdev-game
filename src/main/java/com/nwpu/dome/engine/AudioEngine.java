@@ -13,6 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
@@ -46,13 +47,55 @@ public final class AudioEngine {
     private static final double BOSS_INTENSITY_FACTOR = 1.00;
     public static final double JITTER_MIN = 0.92;
     public static final double JITTER_MAX = 1.05;
+    /** 真实播放速率微随机范围（±4%，避免挥刀/抽牌/弹反听感机械重复）。 */
+    public static final double SFX_RATE_MIN = 0.96;
+    public static final double SFX_RATE_MAX = 1.04;
+    /** 同槽音效防爆音最小间隔（30ms）。 */
+    public static final long SFX_THROTTLE_WINDOW_NS = 30_000_000L;
+
+    /** 新增 2 首 Lyria 4 关卡与胜利结语配乐逻辑键（不改动冻结的 com.nwpu.dome.api.AssetKeys）。 */
+    public static final String BGM_GLASS_HIGHWAY = "audio/bgm_glass_highway.wav";
+    public static final String BGM_VICTORY_ENDING = "audio/bgm_victory_ending.wav";
+
     public static final String SFX_HIT_IMPACT = "audio/sfx_hit_impact.wav";
     public static final String ULTIMATE_CUTIN_SFX_KEY = "audio/sfx_ultimate_cutin.wav";
     public static final String SFX_ENCHANT_LOW_WARN = "audio/sfx_enchant_low.wav";
     public static final String SFX_IMPACT_BOOM = "audio/sfx_impact_boom.wav";
     public static final String SFX_SWORD_SHEATHE = "audio/sfx_sword_sheathe.wav";
+    public static final String SFX_PARRY_CLANG = "audio/sfx_parry_clang.wav";
+    public static final String SFX_FIRE_BURST = "audio/sfx_fire_burst.wav";
+    public static final String SFX_SPORE_HISS = "audio/sfx_spore_hiss.wav";
+    public static final String SFX_GALE_WHOOSH = "audio/sfx_gale_whoosh.wav";
+
+    /** 全部 5 首 Lyria 4 无损原创配乐键名清单。 */
+    public static final List<String> KNOWN_BGM_KEYS = List.of(
+            AssetKeys.BGM_UNDERGROUND_MENU,
+            AssetKeys.BGM_ASH_PLAIN_BATTLE,
+            BGM_GLASS_HIGHWAY,
+            AssetKeys.BGM_BOSS_TIDE_THROAT,
+            BGM_VICTORY_ENDING
+    );
+
+    /** 全部 14 条写实 SFX 音效键名清单（供启动期预加载至内存池）。 */
+    public static final List<String> KNOWN_SFX_KEYS = List.of(
+            AssetKeys.SFX_CARD_DRAW,
+            AssetKeys.SFX_CARD_MERGE,
+            AssetKeys.SFX_MELEE_SLASH,
+            AssetKeys.SFX_BREAK_STRIKE,
+            AssetKeys.SFX_SONIC_INTERRUPT,
+            SFX_HIT_IMPACT,
+            ULTIMATE_CUTIN_SFX_KEY,
+            SFX_ENCHANT_LOW_WARN,
+            SFX_IMPACT_BOOM,
+            SFX_SWORD_SHEATHE,
+            SFX_PARRY_CLANG,
+            SFX_FIRE_BURST,
+            SFX_SPORE_HISS,
+            SFX_GALE_WHOOSH
+    );
 
     private final Map<String, AudioClip> sfxCache = new HashMap<>();
+    private final Map<String, Long> lastSfxPlayNanos = new HashMap<>();
     private final Set<String> missingAudioKeys = new HashSet<>();
     private final Set<String> proceduralFallbackKeys = new HashSet<>();
     private final Map<String, Path> proceduralWavFiles = new HashMap<>();
@@ -62,6 +105,8 @@ public final class AudioEngine {
     private String currentBgmKey;
     private String lastPlayedSfxKey;
     private int sfxTriggerCount = 0;
+    private int sfxThrottledCount = 0;
+    private double lastEffectiveSfxRate = 1.0;
 
     private double masterVolume = 0.80;
     private double bgmVolume = 0.65;
@@ -97,6 +142,9 @@ public final class AudioEngine {
             missingAudioKeys.add(assetKey);
             return;
         }
+        if (!hardwarePlaybackEnabled) {
+            return;
+        }
         try {
             Media media = new Media(url.toExternalForm());
             MediaPlayer player = new MediaPlayer(media);
@@ -105,6 +153,7 @@ public final class AudioEngine {
             applyBgmVolume();
             player.play();
         } catch (Throwable t) {
+            LOGGER.log(Level.FINE, "无法初始化 BGM MediaPlayer（无声卡或无头环境）: " + assetKey, t);
             missingAudioKeys.add(assetKey);
             activeBgmPlayer = null;
         }
@@ -128,8 +177,35 @@ public final class AudioEngine {
     }
 
     /**
+     * 启动期预载全部 14 条写实 {@link AudioClip} 到内存池，消除实战首击音频解码卡顿。
+     * 仅在 {@code hardwarePlaybackEnabled == true} 时构造底层 {@link AudioClip}，无头单测安全跳过。
+     *
+     * @return 当前缓存池中已就绪的 {@link AudioClip} 数量
+     */
+    public int preloadKnownSfx() {
+        if (!hardwarePlaybackEnabled) {
+            return 0;
+        }
+        for (String key : KNOWN_SFX_KEYS) {
+            if (sfxCache.containsKey(key) || missingAudioKeys.contains(key)) {
+                continue;
+            }
+            URL url = getClass().getResource(ASSET_PREFIX + key);
+            if (url != null) {
+                proceduralFallbackKeys.remove(key);
+                AudioClip clip = tryCreateAudioClip(key, url.toExternalForm());
+                if (clip != null) {
+                    sfxCache.put(key, clip);
+                }
+            }
+        }
+        return sfxCache.size();
+    }
+
+    /**
      * 触发一次低延迟音效。优先加载 {@code /assets/<assetKey>} 外部高质感 WAV 素材；
      * 若缺失外部文件则自动回退到物理质感程序化合成 WAV 并缓存复用。
+     * 真实播放内置 30ms 同槽防爆音限流与 ±4% 播放速率微随机（{@code 0.96..1.04}）。
      */
     public void playSfx(String assetKey) {
         if (assetKey == null || assetKey.isBlank()) {
@@ -139,8 +215,26 @@ public final class AudioEngine {
         lastPlayedSfxKey = assetKey;
         double effective = computeEffectiveSfxVolume();
         lastEffectiveSfxVolume = effective;
+        double rate = computeSfxPlaybackRate();
+        lastEffectiveSfxRate = rate;
 
         if (muted || missingAudioKeys.contains(assetKey)) {
+            return;
+        }
+        if (checkAndRecordThrottle(assetKey, System.nanoTime())) {
+            sfxThrottledCount++;
+            return;
+        }
+        if (!hardwarePlaybackEnabled) {
+            URL url = getClass().getResource(ASSET_PREFIX + assetKey);
+            if (url != null) {
+                proceduralFallbackKeys.remove(assetKey);
+            } else if (ProceduralSfxSynthesizer.supportsKey(assetKey)) {
+                proceduralFallbackKeys.add(assetKey);
+                getOrSynthesizeFallbackWav(assetKey);
+            } else {
+                missingAudioKeys.add(assetKey);
+            }
             return;
         }
         AudioClip clip = sfxCache.get(assetKey);
@@ -152,7 +246,7 @@ public final class AudioEngine {
             } else if (ProceduralSfxSynthesizer.supportsKey(assetKey)) {
                 proceduralFallbackKeys.add(assetKey);
                 Path wavPath = getOrSynthesizeFallbackWav(assetKey);
-                if (wavPath != null && hardwarePlaybackEnabled) {
+                if (wavPath != null) {
                     clip = tryCreateAudioClip(assetKey, wavPath.toUri().toString());
                 }
             } else {
@@ -163,14 +257,30 @@ public final class AudioEngine {
                 sfxCache.put(assetKey, clip);
             }
         }
-        if (clip == null || !hardwarePlaybackEnabled) {
+        if (clip == null) {
             return;
         }
         try {
-            clip.play(effective);
+            clip.play(effective, 0.0, rate, 0.0, 1);
         } catch (Throwable t) {
             LOGGER.log(Level.FINE, "音频播放设备不可用，跳过音效: " + assetKey, t);
         }
+    }
+
+    private boolean checkAndRecordThrottle(String assetKey, long nowNs) {
+        Long prevNs = lastSfxPlayNanos.get(assetKey);
+        if (prevNs != null && (nowNs - prevNs) < SFX_THROTTLE_WINDOW_NS) {
+            return true;
+        }
+        lastSfxPlayNanos.put(assetKey, nowNs);
+        return false;
+    }
+
+    private double computeSfxPlaybackRate() {
+        if (!sfxVolumeJitterEnabled) {
+            return 1.0;
+        }
+        return SFX_RATE_MIN + sfxJitterRandom.nextDouble() * (SFX_RATE_MAX - SFX_RATE_MIN);
     }
 
     /**
@@ -235,6 +345,43 @@ public final class AudioEngine {
      */
     public void playSwordSheatheSfx() {
         playSfx(SFX_SWORD_SHEATHE);
+    }
+
+    /**
+     * 播放阿锈铁壁弹反金属铿锵音效（{@link #SFX_PARRY_CLANG}）。
+     */
+    public void playParryClangSfx() {
+        playSfx(SFX_PARRY_CLANG);
+    }
+
+    /**
+     * 按四元素精准分发战术法术爆发音效：
+     * 热熔 → 火山爆燃（并轻压 BGM 0.35s）、孢子 → 毒雾嘶嘶、声波 → 声波震爆、气浪 → 呼啸冲击。
+     */
+    public void playElementCastSfx(Element element) {
+        if (element == null) {
+            return;
+        }
+        switch (element) {
+            case PURIFY_HEAT -> {
+                playSfx(SFX_FIRE_BURST);
+                duckBgmGently(0.55, 0.35);
+            }
+            case SPORE_SLOW -> playSfx(SFX_SPORE_HISS);
+            case SONIC_STUN -> playSfx(AssetKeys.SFX_SONIC_INTERRUPT);
+            case GALE_KNOCKBACK -> playSfx(SFX_GALE_WHOOSH);
+        }
+    }
+
+    /** 轻度压低 BGM（不覆盖更深或更长的处决/大招静默，到期自动无损恢复）。 */
+    private void duckBgmGently(double relativeScale, double durationSec) {
+        double factor = bossIntensity ? BOSS_INTENSITY_FACTOR : NORMAL_INTENSITY_FACTOR;
+        double base = clampVolume(masterVolume * bgmVolume * factor);
+        double gentleTarget = clampVolume(base * relativeScale);
+        if (bgmDucked && (bgmDuckTargetVolume < gentleTarget || bgmDuckRemainingSeconds > durationSec)) {
+            return;
+        }
+        duckBgm(gentleTarget, durationSec);
     }
 
     /**
@@ -367,6 +514,18 @@ public final class AudioEngine {
         return lastPlayedSfxKey;
     }
 
+    public int getSfxThrottledCount() {
+        return sfxThrottledCount;
+    }
+
+    public double getLastEffectiveSfxRate() {
+        return lastEffectiveSfxRate;
+    }
+
+    public int getPreloadedSfxCount() {
+        return sfxCache.size();
+    }
+
     /**
      * 绑定事件总线，自动驱动 Boss 阶段切歌与关键战斗反馈音效。
      */
@@ -388,8 +547,8 @@ public final class AudioEngine {
             }
         });
         bus.subscribe(GameEvent.AreaEffectRequest.class, event -> {
-            if (event.element() == Element.SONIC_STUN) {
-                playSfx(AssetKeys.SFX_SONIC_INTERRUPT);
+            if (event.element() != null) {
+                playElementCastSfx(event.element());
             } else if (event.baseAmount() > 0) {
                 playSfx(SFX_HIT_IMPACT);
             }
@@ -403,6 +562,7 @@ public final class AudioEngine {
         restoreBgmVolume();
         stopBgm();
         sfxCache.clear();
+        lastSfxPlayNanos.clear();
         missingAudioKeys.clear();
         proceduralFallbackKeys.clear();
     }

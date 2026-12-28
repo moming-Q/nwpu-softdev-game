@@ -354,7 +354,9 @@ class RefactorABControlsAndJuiceTest {
 
         bus.publish(new GameEvent.DamageRequest(1, 24, Element.PURIFY_HEAT, true));
         assertEquals(AudioEngine.SFX_HIT_IMPACT, audio.getLastPlayedSfxKey());
-        assertTrue(audio.isUsingProceduralFallback(AudioEngine.SFX_HIT_IMPACT));
+        boolean hasExternalHitWav = AudioEngine.class.getResource("/assets/" + AudioEngine.SFX_HIT_IMPACT) != null;
+        assertEquals(!hasExternalHitWav, audio.isUsingProceduralFallback(AudioEngine.SFX_HIT_IMPACT),
+                "存在正式 WAV 时应直接选用外部音效，缺失时自动回落程序合成音");
 
         Path cached = audio.getOrSynthesizeFallbackWav(AssetKeys.SFX_MELEE_SLASH);
         assertNotNull(cached);

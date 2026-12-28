@@ -10,6 +10,8 @@ import com.nwpu.dome.strategy.UpperStrategySystem;
 import javafx.animation.AnimationTimer;
 import javafx.scene.canvas.Canvas;
 import javafx.scene.canvas.GraphicsContext;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
 import javafx.scene.input.MouseButton;
 import javafx.scene.input.ScrollEvent;
 import javafx.scene.layout.Pane;
@@ -69,16 +71,12 @@ public final class BattleCanvasView extends Pane {
     private static final double CARD_GAP = TacticalHudRenderer.CARD_GAP;
     private static final double BATTLEFIELD_DROP_MAX_Y = 548.0;
 
-    // 3 级二选一分支可点击弹窗坐标
-    private static final double BRANCH_MODAL_X = 380.0;
-    private static final double BRANCH_MODAL_Y = 280.0;
-    private static final double BRANCH_MODAL_W = 520.0;
-    private static final double BRANCH_MODAL_H = 190.0;
-    private static final double BRANCH_OPT_X = 396.0;
-    private static final double BRANCH_OPT_W = 488.0;
-    private static final double BRANCH_OPT_H = 50.0;
-    private static final double BRANCH_OPT0_Y = 344.0;
-    private static final double BRANCH_OPT1_Y = 404.0;
+    // 3 级二选一分支可点击弹窗坐标（与 TacticalHudRenderer 100% 同步）
+    private static final double BRANCH_OPT0_X = TacticalHudRenderer.BRANCH_OPT0_X;
+    private static final double BRANCH_OPT1_X = TacticalHudRenderer.BRANCH_OPT1_X;
+    private static final double BRANCH_OPT_Y = TacticalHudRenderer.BRANCH_OPT_Y;
+    private static final double BRANCH_OPT_W = TacticalHudRenderer.BRANCH_OPT_W;
+    private static final double BRANCH_OPT_H = TacticalHudRenderer.BRANCH_OPT_H;
 
     // 左下战术操作栏按钮坐标（与 TacticalHudRenderer 100% 同步）
     private static final double DRAW_BTN_X = TacticalHudRenderer.DRAW_BTN_X;
@@ -397,6 +395,79 @@ public final class BattleCanvasView extends Pane {
         canvas.requestFocus();
     }
 
+    /**
+     * Windows 中文输入法（微软拼音/搜狗 IME）防吞键统一键码解析：
+     * 当 {@code KeyEvent.getCode() == KeyCode.UNDEFINED} 时，从 {@code getText()} 单字符无视大小写
+     * （兼容全角字母/数字）安全回退映射到 {@code A..Z}、{@code DIGIT1..DIGIT6} 与 {@code SPACE}。
+     */
+    public static KeyCode resolveEffectiveKeyCode(KeyEvent event) {
+        if (event == null) {
+            return KeyCode.UNDEFINED;
+        }
+        return resolveEffectiveKeyCode(event.getCode(), event.getText());
+    }
+
+    /** 纯值版键码回退解析器（无头可单测）：覆盖全部战斗与指南字母键、数字键 1–6 及空格。 */
+    public static KeyCode resolveEffectiveKeyCode(KeyCode rawCode, String text) {
+        if (rawCode != null && rawCode != KeyCode.UNDEFINED) {
+            return rawCode;
+        }
+        if (text == null || text.isEmpty()) {
+            return KeyCode.UNDEFINED;
+        }
+        if (text.length() == 1 && (text.charAt(0) == ' ' || text.charAt(0) == '\u3000')) {
+            return KeyCode.SPACE;
+        }
+        String trimmed = text.trim();
+        if (trimmed.length() != 1) {
+            return KeyCode.UNDEFINED;
+        }
+        char ch = trimmed.charAt(0);
+        if (ch >= '\uFF21' && ch <= '\uFF3A') {
+            ch = (char) (ch - '\uFF21' + 'A');
+        } else if (ch >= '\uFF41' && ch <= '\uFF5A') {
+            ch = (char) (ch - '\uFF41' + 'a');
+        } else if (ch >= '\uFF10' && ch <= '\uFF19') {
+            ch = (char) (ch - '\uFF10' + '0');
+        }
+        char upper = Character.toUpperCase(ch);
+        return switch (upper) {
+            case 'A' -> KeyCode.A;
+            case 'B' -> KeyCode.B;
+            case 'C' -> KeyCode.C;
+            case 'D' -> KeyCode.D;
+            case 'E' -> KeyCode.E;
+            case 'F' -> KeyCode.F;
+            case 'G' -> KeyCode.G;
+            case 'H' -> KeyCode.H;
+            case 'I' -> KeyCode.I;
+            case 'J' -> KeyCode.J;
+            case 'K' -> KeyCode.K;
+            case 'L' -> KeyCode.L;
+            case 'M' -> KeyCode.M;
+            case 'N' -> KeyCode.N;
+            case 'O' -> KeyCode.O;
+            case 'P' -> KeyCode.P;
+            case 'Q' -> KeyCode.Q;
+            case 'R' -> KeyCode.R;
+            case 'S' -> KeyCode.S;
+            case 'T' -> KeyCode.T;
+            case 'U' -> KeyCode.U;
+            case 'V' -> KeyCode.V;
+            case 'W' -> KeyCode.W;
+            case 'X' -> KeyCode.X;
+            case 'Y' -> KeyCode.Y;
+            case 'Z' -> KeyCode.Z;
+            case '1' -> KeyCode.DIGIT1;
+            case '2' -> KeyCode.DIGIT2;
+            case '3' -> KeyCode.DIGIT3;
+            case '4' -> KeyCode.DIGIT4;
+            case '5' -> KeyCode.DIGIT5;
+            case '6' -> KeyCode.DIGIT6;
+            default -> KeyCode.UNDEFINED;
+        };
+    }
+
     private void showCompactBanner(String title) {
         if (title == null || title.isBlank()) {
             return;
@@ -588,10 +659,13 @@ public final class BattleCanvasView extends Pane {
                 canvas.requestFocus();
                 return;
             }
-            // 次优先：战术百科指南浮层开启时，仅响应指南内部页签/关闭点击
+            // 次优先：战术百科指南浮层开启时，仅响应指南内部页签/关闭点击，关闭后强制交回画布焦点
             if (guideOverlay.isVisible()) {
                 if (e.getButton() == MouseButton.PRIMARY) {
                     guideOverlay.handleClick(lastMouseX, lastMouseY);
+                    if (!guideOverlay.isVisible()) {
+                        canvas.requestFocus();
+                    }
                 }
                 return;
             }
@@ -727,10 +801,12 @@ public final class BattleCanvasView extends Pane {
         // 1. 若存在 3 级二选一分支弹窗，优先处理分支点击
         CardView pending = findPendingBranchCard(world);
         if (pending != null) {
-            if (hitRect(mx, my, BRANCH_OPT_X, BRANCH_OPT0_Y, BRANCH_OPT_W, BRANCH_OPT_H)) {
+            if (hitRect(mx, my, BRANCH_OPT0_X, BRANCH_OPT_Y, BRANCH_OPT_W, BRANCH_OPT_H)) {
                 localInput.enqueue(new Command.SelectBranch(pending.slotIndex(), 0));
-            } else if (hitRect(mx, my, BRANCH_OPT_X, BRANCH_OPT1_Y, BRANCH_OPT_W, BRANCH_OPT_H)) {
+                canvas.requestFocus();
+            } else if (hitRect(mx, my, BRANCH_OPT1_X, BRANCH_OPT_Y, BRANCH_OPT_W, BRANCH_OPT_H)) {
                 localInput.enqueue(new Command.SelectBranch(pending.slotIndex(), 1));
+                canvas.requestFocus();
             }
             return;
         }
@@ -878,9 +954,11 @@ public final class BattleCanvasView extends Pane {
         this.lowerAutoAssistSupplier = supplier != null ? supplier : () -> false;
     }
 
-    /** 供顶栏或 [H] 键切换战术百科与操作指南浮层。 */
+    /** 供顶栏或 [H] 键切换战术百科与操作指南浮层（切换后确保画布焦点稳定）。 */
     public boolean toggleGuideOverlay() {
-        return guideOverlay.toggle();
+        boolean visible = guideOverlay.toggle();
+        canvas.requestFocus();
+        return visible;
     }
 
     public TacticalGuideOverlay getGuideOverlay() {
@@ -999,6 +1077,7 @@ public final class BattleCanvasView extends Pane {
         if (audioEngine != null) {
             audioEngine.playSfx(AssetKeys.SFX_CARD_MERGE);
         }
+        requestCanvasFocus();
         return true;
     }
 
@@ -1133,6 +1212,9 @@ public final class BattleCanvasView extends Pane {
                     detectHandMergeBurst(session.getWorld());
                     if (combatSystem != null) {
                         combatSystem.drainVisualCues(juiceManager, impactFrameOverlay);
+                        if (combatSystem.drainParryClangCueCount() > 0 && audioEngine != null) {
+                            audioEngine.playParryClangSfx();
+                        }
                     }
                     impactFrameOverlay.update(clampedDt);
                     juiceManager.update(clampedDt);
@@ -1163,6 +1245,9 @@ public final class BattleCanvasView extends Pane {
                         if (combatSystem != null) {
                             int slashesBefore = juiceManager.getActiveSlashCount();
                             combatSystem.drainVisualCues(juiceManager, impactFrameOverlay);
+                            if (combatSystem.drainParryClangCueCount() > 0 && audioEngine != null) {
+                                audioEngine.playParryClangSfx();
+                            }
                             if (juiceManager.getActiveSlashCount() > slashesBefore) {
                                 triggeredSlash = true;
                                 if (audioEngine != null) {
@@ -1918,46 +2003,11 @@ public final class BattleCanvasView extends Pane {
     }
 
     private void renderInteractiveBranchModal(GraphicsContext g, CardView pending) {
-        g.setFill(MODAL_BG);
-        g.fillRoundRect(BRANCH_MODAL_X, BRANCH_MODAL_Y, BRANCH_MODAL_W, BRANCH_MODAL_H, 14, 14);
-        g.setStroke(ACCENT_GOLD);
-        g.setLineWidth(2.0);
-        g.strokeRoundRect(BRANCH_MODAL_X, BRANCH_MODAL_Y, BRANCH_MODAL_W, BRANCH_MODAL_H, 14, 14);
-        g.setLineWidth(1.0);
-
-        g.setFont(FONT_HUD_TITLE);
-        g.setFill(ACCENT_GOLD);
-        g.fillText("三级合成 · 二选一分支（点击或按 [1] / [2] 确认）", BRANCH_MODAL_X + 18, BRANCH_MODAL_Y + 30);
-        g.setFont(FONT_HUD_SMALL);
-        g.setFill(TEXT_MUTED);
-        g.fillText("当前槽位 #" + (pending.slotIndex() + 1) + " · 选择最终强化方向", BRANCH_MODAL_X + 18, BRANCH_MODAL_Y + 50);
-
         List<ConfigRepository.CardDef> options = strategySystem != null
                 ? strategySystem.branchOptions(pending.slotIndex())
                 : List.of();
-        for (int i = 0; i < Math.min(2, options.size()); i++) {
-            ConfigRepository.CardDef opt = options.get(i);
-            double oy = i == 0 ? BRANCH_OPT0_Y : BRANCH_OPT1_Y;
-            boolean hovered = hitRect(lastMouseX, lastMouseY, BRANCH_OPT_X, oy, BRANCH_OPT_W, BRANCH_OPT_H);
-            Color accent = i == 0 ? ACCENT_PURIFY : ACCENT_SYMBIOSIS;
-            g.setFill(hovered ? PANEL_BG_HOVER : PANEL_BG);
-            g.fillRoundRect(BRANCH_OPT_X, oy, BRANCH_OPT_W, BRANCH_OPT_H, 8, 8);
-            g.setStroke(accent);
-            g.setLineWidth(hovered ? 2.2 : 1.3);
-            g.strokeRoundRect(BRANCH_OPT_X, oy, BRANCH_OPT_W, BRANCH_OPT_H, 8, 8);
-            g.setLineWidth(1.0);
-
-            g.setFont(FONT_BTN_TITLE);
-            g.setFill(accent);
-            g.fillText("[" + (i + 1) + "] " + opt.name(), BRANCH_OPT_X + 16, oy + 22);
-            g.setFont(FONT_HUD_SMALL);
-            g.setFill(TEXT_MUTED);
-            String factionLabel = opt.faction() == EcologyFaction.CHALK_PURIFY
-                    ? "白垩净化" : (opt.faction() == EcologyFaction.MOSS_SYMBIOSIS ? "苔庭共生" : "通用工业");
-            g.fillText(String.format("%s · 威力 %.0f · 灰纹 %+d",
-                    factionLabel, opt.powerValue(), opt.ashMarkDelta()),
-                    BRANCH_OPT_X + 16, oy + 40);
-        }
+        tacticalHudRenderer.renderBranchChoicePopup(
+                g, pending, options, lastMouseX, lastMouseY, elapsedSeconds);
     }
 
     private void renderAshEdgeWarning(GraphicsContext g, int ashMark) {

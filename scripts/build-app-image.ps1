@@ -6,7 +6,7 @@
 #>
 param(
     [string]$AppName = "AboveTheDome",
-    [string]$Version = "0.1.0",
+    [string]$Version = "0.7.0",
     [string]$JdkBin = ""
 )
 

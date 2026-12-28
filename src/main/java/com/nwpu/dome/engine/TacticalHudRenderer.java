@@ -1,6 +1,7 @@
 package com.nwpu.dome.engine;
 
 import com.nwpu.dome.api.CardView;
+import com.nwpu.dome.api.ConfigRepository;
 import com.nwpu.dome.api.EcologyFaction;
 import com.nwpu.dome.api.Element;
 import com.nwpu.dome.api.EnemyView;
@@ -77,6 +78,21 @@ public final class TacticalHudRenderer {
     public static final double GUIDE_BTN_Y = 38.0;
     public static final double GUIDE_BTN_W = 62.0;
     public static final double GUIDE_BTN_H = 20.0;
+
+    /** 2→3 级二选一分支进化弹窗共享几何坐标（含 strict 2:3 专属 3 级塔罗卡面缩略图）。 */
+    public static final double BRANCH_MODAL_W = 684.0;
+    public static final double BRANCH_MODAL_H = 312.0;
+    public static final double BRANCH_MODAL_X = (LOGICAL_WIDTH - BRANCH_MODAL_W) * 0.5;
+    public static final double BRANCH_MODAL_Y = 192.0;
+    public static final double BRANCH_OPT_W = 310.0;
+    public static final double BRANCH_OPT_H = 216.0;
+    public static final double BRANCH_OPT_GAP = 24.0;
+    public static final double BRANCH_OPT0_X = BRANCH_MODAL_X + 20.0;
+    public static final double BRANCH_OPT1_X = BRANCH_OPT0_X + BRANCH_OPT_W + BRANCH_OPT_GAP;
+    public static final double BRANCH_OPT_Y = BRANCH_MODAL_Y + 76.0;
+    /** 分支弹窗内 3 级专属卡面缩略图尺寸（104×156，严格 2:3 零拉伸）。 */
+    public static final double BRANCH_ART_W = 104.0;
+    public static final double BRANCH_ART_H = 156.0;
 
     // 蓝尘徽标中心严格对齐 GameJuiceManager.HUD_DUST_TARGET_X/Y (320, 36)，与 Boss 魂系血条留出充裕间距
     private static final double DUST_CENTER_X = GameJuiceManager.HUD_DUST_TARGET_X;
@@ -676,8 +692,10 @@ public final class TacticalHudRenderer {
         g.setFill(TAROT_BG_GRADIENT);
         g.fillRoundRect(-halfW, -halfH, CARD_WIDTH, CARD_HEIGHT, 5.0, 5.0);
 
-        // 自动热插拔塔罗全幅立绘（assets/cards/card_*.png）
-        Optional<Image> cardArt = assetManager != null ? assetManager.getCardArtImage(card.element()) : Optional.empty();
+        // 优先按 cardDefId 精准加载 16 张进化哥特塔罗卡面（icons/card_<id>.png），缺图回退至元素默认全幅卡面
+        Optional<Image> cardArt = assetManager != null
+                ? assetManager.getCardArtImage(card.cardDefId(), card.element())
+                : Optional.empty();
         boolean hasCardArt = cardArt.isPresent();
         if (hasCardArt) {
             // 2:3 终版哥特塔罗原画满幅贴合（87×125，几乎零畸变，完整保留原画金丝边框与星盘角标）
@@ -1298,6 +1316,149 @@ public final class TacticalHudRenderer {
             g.fillText(c.awaitingBranchChoice() ? "待选分支!" : "右键直接附魔", cx + 8.0, cy + 99.0);
         }
         g.restore();
+    }
+
+    /**
+     * 渲染 2→3 级二选一进化分支弹窗：在左右两条候选分支面板中清晰绘制对应 3 级专属塔罗卡面
+     * （{@code 301/302, 303/304, 305/306, 307/308}，严格 {@code 104×156} 2:3 居中无拉伸），
+     * 全量纯 {@code BlendMode.SRC_OVER}、零 {@code setEffect}。
+     */
+    public void renderBranchChoicePopup(GraphicsContext g,
+                                        CardView pending,
+                                        List<ConfigRepository.CardDef> options,
+                                        double mouseX,
+                                        double mouseY,
+                                        double elapsedSeconds) {
+        if (g == null || pending == null) {
+            return;
+        }
+        double pulse = 0.65 + 0.35 * Math.sin(elapsedSeconds * 5.2);
+
+        g.save();
+        g.setGlobalBlendMode(BlendMode.SRC_OVER);
+
+        // 轻盈暗色幕布聚焦弹窗
+        g.setFill(FREEZE_SCRIM);
+        g.fillRect(0.0, 0.0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+        // 主框体（曜石典籍底板 + 双层暗铜金框 + 四角铆钉）
+        drawOrnateButton(g, BRANCH_MODAL_X, BRANCH_MODAL_Y, BRANCH_MODAL_W, BRANCH_MODAL_H,
+                OBSIDIAN_DEEP, GOLD_BRIGHT, 0.96);
+        drawCornerRivets(g, BRANCH_MODAL_X, BRANCH_MODAL_Y, BRANCH_MODAL_W, BRANCH_MODAL_H, GOLD_BRIGHT);
+
+        g.setTextAlign(TextAlignment.LEFT);
+        g.setFont(FONT_SERIF_BOSS);
+        drawOutlinedText(g, "三 级 真 名 进 化  ·  二 选 一 分 支",
+                BRANCH_MODAL_X + 22.0, BRANCH_MODAL_Y + 34.0, GOLD_BRIGHT, 2.4);
+
+        g.setFont(FONT_SMALL);
+        g.setFill(STONE_MUTED);
+        g.fillText("槽位 #" + (pending.slotIndex() + 1) + " · 点击任意分支卡片或按 [1] / [2] 确认最终形态（时间已 0.0x 暂停）",
+                BRANCH_MODAL_X + 22.0, BRANCH_MODAL_Y + 56.0);
+
+        int count = options != null ? Math.min(2, options.size()) : 0;
+        for (int i = 0; i < count; i++) {
+            ConfigRepository.CardDef opt = options.get(i);
+            double ox = (i == 0) ? BRANCH_OPT0_X : BRANCH_OPT1_X;
+            double oy = BRANCH_OPT_Y;
+            boolean hovered = hitRect(mouseX, mouseY, ox, oy, BRANCH_OPT_W, BRANCH_OPT_H);
+            Color accent = (i == 0) ? ACCENT_AMBER : ACCENT_TEAL;
+
+            drawOrnateButton(g, ox, oy, BRANCH_OPT_W, BRANCH_OPT_H,
+                    hovered ? OBSIDIAN_HOVER : OBSIDIAN_BG,
+                    hovered ? GOLD_BRIGHT : accent,
+                    hovered ? 1.0 : (0.78 + 0.22 * pulse));
+            drawCornerRivets(g, ox, oy, BRANCH_OPT_W, BRANCH_OPT_H, hovered ? GOLD_BRIGHT : accent);
+
+            // 左侧严格 2:3 比例（104×156）的 3 级专属塔罗卡面缩略图
+            double artX = ox + 14.0;
+            double artY = oy + 30.0;
+            Optional<Image> branchArt = assetManager != null
+                    ? assetManager.getCardArtImage(opt.id(), opt.element())
+                    : Optional.empty();
+            g.setFill(TAROT_BG_GRADIENT);
+            g.fillRoundRect(artX - 1.5, artY - 1.5, BRANCH_ART_W + 3.0, BRANCH_ART_H + 3.0, 5.0, 5.0);
+            if (branchArt.isPresent()) {
+                g.drawImage(branchArt.get(), artX, artY, BRANCH_ART_W, BRANCH_ART_H);
+            } else {
+                g.setFill(elementWash(opt.element()));
+                g.fillRoundRect(artX + 2.0, artY + 2.0, BRANCH_ART_W - 4.0, BRANCH_ART_H - 4.0, 4.0, 4.0);
+                renderElementEmblem(g, opt.element(),
+                        artX + BRANCH_ART_W * 0.5, artY + BRANCH_ART_H * 0.45, 22.0);
+            }
+            g.setStroke(hovered ? GOLD_BRIGHT : GOLD_BRASS);
+            g.setLineWidth(hovered ? 1.8 : 1.2);
+            g.strokeRoundRect(artX - 1.5, artY - 1.5, BRANCH_ART_W + 3.0, BRANCH_ART_H + 3.0, 5.0, 5.0);
+
+            // 左上罗马数字 III 阶徽
+            g.setFill(ROMAN_SEAL_L3_BG);
+            g.fillOval(artX + 4.0, artY + 4.0, 20.0, 20.0);
+            g.setStroke(GOLD_BRIGHT);
+            g.setLineWidth(1.1);
+            g.strokeOval(artX + 4.0, artY + 4.0, 20.0, 20.0);
+            g.setTextAlign(TextAlignment.CENTER);
+            g.setFont(FONT_SERIF_ROMAN);
+            g.setFill(EMBER_WHITE);
+            g.fillText("III", artX + 14.0, artY + 18.0);
+
+            // 右侧文字信息栏（零遮挡、清晰对比机制与灰纹倾向）
+            double textX = artX + BRANCH_ART_W + 14.0;
+            drawKeycap(g, textX, oy + 18.0, String.valueOf(i + 1), hovered ? GOLD_BRIGHT : accent);
+
+            String factionLabel = opt.faction() == EcologyFaction.CHALK_PURIFY
+                    ? "白垩净化" : (opt.faction() == EcologyFaction.MOSS_SYMBIOSIS ? "苔庭共生" : "通用中立");
+            Color factionCol = factionColor(opt.faction());
+            drawCompactTag(g, textX + 30.0, oy + 20.0, 62.0, 18.0,
+                    OBSIDIAN_DEEP, factionCol, factionLabel, factionCol);
+
+            String[] nameLines = wrapCardNameLines(opt.name());
+            g.setTextAlign(TextAlignment.LEFT);
+            g.setFont(FONT_SERIF_HUD);
+            g.setFill(BONE_TEXT);
+            g.fillText(nameLines[0], textX, oy + 66.0);
+            if (nameLines.length > 1) {
+                g.setFont(FONT_BODY);
+                g.setFill(GOLD_BRIGHT);
+                g.fillText(nameLines[1], textX, oy + 86.0);
+            }
+
+            // 机制差异标签
+            g.setFont(FONT_SMALL);
+            g.setFill(accent);
+            g.fillText(describeBranchEffect(opt.effectType()), textX, oy + 114.0);
+
+            // 威力与灰纹变化
+            String ashText = opt.ashMarkDelta() > 0 ? ("+" + opt.ashMarkDelta()) : String.valueOf(opt.ashMarkDelta());
+            g.setFont(FONT_SMALL);
+            g.setFill(BONE_TEXT);
+            g.fillText("基准威力 " + Math.round(opt.powerValue()) + "  ·  灰纹 " + ashText, textX, oy + 138.0);
+            g.setFill(STONE_MUTED);
+            g.fillText("持续 " + formatOneDecimal(opt.durationSeconds(), "", "s") + "  ·  ID #" + opt.id(),
+                    textX, oy + 158.0);
+
+            // 底部行动提示
+            g.setFont(FONT_MICRO);
+            g.setFill(hovered ? GOLD_BRIGHT : STONE_MUTED);
+            g.fillText(hovered ? "▸ 点击立即进化为真名满级" : ("点击或按 [" + (i + 1) + "] 选择"), textX, oy + 194.0);
+        }
+        g.restore();
+    }
+
+    private static String describeBranchEffect(String effectType) {
+        if (effectType == null || effectType.isBlank()) {
+            return "满级真名强化";
+        }
+        return switch (effectType) {
+            case "AOE_NUKE" -> "净化爆发 · 超大范围爆燃";
+            case "SHIELD_BREAKER" -> "破甲专精 · 熔解重盾护甲";
+            case "SOOTHE_ROOT" -> "安抚定身 · 强控滞留花潮";
+            case "DEEP_SLOW_DOT" -> "极寒滞留 · 持久腐孢减速";
+            case "BOSS_INTERRUPT" -> "BOSS强打断 · 巨钟共鸣";
+            case "GLOBAL_BREAK" -> "全员易伤 · 破绽标记增伤";
+            case "GROUND_AIR" -> "全屏击落 · 天穹风暴清场";
+            case "BEACON_SHIELD" -> "信标修复 · 回响护盾风障";
+            default -> "满级真名强化 · " + effectType;
+        };
     }
 
     public void renderWaveAlertBanner(GraphicsContext g, String title, double progress01) {

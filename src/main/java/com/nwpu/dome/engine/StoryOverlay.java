@@ -138,7 +138,7 @@ public final class StoryOverlay {
                     "第一章 · 1-1 灰井出口",
                     "老井 · 观测站向导",
                     "人类在地下地穹躲避灰雾三千年，今天终于由你带队重返地表「落灰原」。右手鼠标控高台【拓荒者07】：抽卡[Q]、合成[F]、左键放牌/右键附魔阿锈；左手键盘控地面【阿锈】：挥砍[Space/J]、穿透剑气[E/U]、铁壁弹反[C]与极闪[Shift]。守住信标，迎战【裂甲母螨】精英并选取战地词条！",
-                    "[点击 / Space / Enter 开战]  ·  随时按 [H] 或点右上【指南】查阅百科",
+                    "[点击 / Space / Enter 开战]  ·  按 [H] 随时查看完整键位与卡牌指南（建议切英文输入法） · [W/↑] 跳跃 · [Space] 按住连斩",
                     false
             ));
             case 2 -> Optional.of(new StoryEntry(
@@ -206,7 +206,7 @@ public final class StoryOverlay {
      */
     public void showLevelIntroBanner(int levelId) {
         switch (levelId) {
-            case 1 -> showBanner("第 一 章  ·  灰 井 出 口", "重 返 失 落 三 千 年 的 落 灰 原  ·  随 时 按 [H] 查 阅 战 术 百 科");
+            case 1 -> showBanner("第 一 章  ·  灰 井 出 口", "按 [H] 随时查看完整键位与卡牌指南（建议切英文输入法） · [W/↑] 跳跃 · [Space] 按住连斩");
             case 2 -> showBanner("第 一 章  ·  玻 璃 化 公 路", "「先 别 急 着 把 它 们 全 烧 成 灰 …… 它 们 在 害 怕」");
             case 3 -> showBanner("第 一 章  ·  潮 喉 沙 渊", "沙 渊 霸 主 苏 醒  ·  蓄 力 喷 吐 时 按 [T] 声 波 打 断");
             default -> showBanner("第 一 章  ·  落 灰 原 远 征", "信 标 链 路 已 建 立  ·  守 护 地 穹 前 哨");

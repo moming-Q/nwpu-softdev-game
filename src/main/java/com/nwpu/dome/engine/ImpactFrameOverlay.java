@@ -607,7 +607,7 @@ public final class ImpactFrameOverlay {
             // 1.25s 总爆裂：火柱 + 声波环 + 孢雾 + 24 块三色装甲碎块 + 顿帧 8 帧 + Trauma 1.0 + 终结轰鸣
             if (!megaExplosionFired && elapsed >= BOSS_MEGA_EXPLODE_START) {
                 megaExplosionFired = true;
-                callbacks.onSpawnFlipbook(VfxFlipbookEngine.VFX_HEAT_PILLAR, bossX, BOSS_FOOT_Y - 165.0, 420.0, 16.0, 0.0);
+                callbacks.onSpawnFlipbook(VfxFlipbookEngine.VFX_HEAT_PILLAR, bossX, BOSS_FOOT_Y - 165.0, 460.0, 11.0, 0.0);
                 callbacks.onSpawnFlipbook(VfxFlipbookEngine.VFX_SONIC_BLAST, bossX, BOSS_CENTER_Y, 440.0, 18.0, 0.0);
                 callbacks.onSpawnFlipbook(VfxFlipbookEngine.VFX_SPORE_BURST, bossX, BOSS_CENTER_Y + 24.0, 390.0, 12.0, 0.0);
                 callbacks.onSpawnShockwave(bossX, BOSS_CENTER_Y, 540.0, COLOR_SEAM_AMBER);
@@ -690,7 +690,7 @@ public final class ImpactFrameOverlay {
             if (!soloBurstFired) {
                 soloBurstFired = true;
                 callbacks.onRestoreBgm();
-                callbacks.onSpawnFlipbook(VfxFlipbookEngine.VFX_HEAT_PILLAR, targetX, targetY - 80.0, 360.0, 18.0, 0.0);
+                callbacks.onSpawnFlipbook(VfxFlipbookEngine.VFX_HEAT_PILLAR, targetX, targetY - 80.0, 400.0, 11.0, 0.0);
                 callbacks.onSpawnFlipbook(VfxFlipbookEngine.VFX_SONIC_BLAST, targetX, targetY, 380.0, 18.0, 0.0);
                 callbacks.onSpawnShockwave(targetX, targetY, 460.0, COLOR_SEAM_AMBER);
                 callbacks.onSpawnBreakStamp(targetX, targetY - 36.0, false);

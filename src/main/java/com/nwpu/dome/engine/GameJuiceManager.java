@@ -674,6 +674,19 @@ public final class GameJuiceManager {
         return trySpawnElementalFlipbook(x, y, radius, element, 1.0, 0.0, 1.0);
     }
 
+    /**
+     * 按火柱序列帧真实帧数自适应播放速率（4 帧火山火柱 {@code <= 6} 帧使用 {@code 11.0 fps} 稳稳持续约 0.36s；
+     * 12 帧旧版保持 {@code 18.0 fps}）。
+     */
+    public static double resolveHeatPillarFps(int frameCount) {
+        return frameCount <= 6 ? 11.0 : 18.0;
+    }
+
+    /** 按火柱序列帧真实帧数自适应缩放倍数（4 帧宽幅火山火柱放大 {@code 1.15×} 增强冲击感）。 */
+    public static double resolveHeatPillarSizeBoost(int frameCount) {
+        return frameCount <= 6 ? 1.15 : 1.0;
+    }
+
     private boolean trySpawnElementalFlipbook(double x, double y, double radius, Element element,
                                               double sizeMultiplier, double rotationDeg, double fpsScale) {
         if (vfxFlipbookEngine == null || element == null) {
@@ -684,10 +697,16 @@ public final class GameJuiceManager {
         double fScale = Math.max(0.5, fpsScale);
         return switch (element) {
             case PURIFY_HEAT -> {
-                double size = Math.max(210.0, clampedR * 2.1) * scale;
+                int heatFrames = assetManager != null
+                        ? assetManager.getAutoFlipbookFrames(VfxFlipbookEngine.VFX_HEAT_PILLAR)
+                        .map(frames -> frames.length).orElse(12)
+                        : 12;
+                double baseFps = resolveHeatPillarFps(heatFrames);
+                double sizeBoost = resolveHeatPillarSizeBoost(heatFrames);
+                double size = Math.max(210.0, clampedR * 2.1) * scale * sizeBoost;
                 boolean ok = vfxFlipbookEngine.spawn(
                         VfxFlipbookEngine.VFX_HEAT_PILLAR, x, y - size * 0.40, size,
-                        18.0 * fScale, rotationDeg, BlendMode.SRC_OVER);
+                        baseFps * fScale, rotationDeg, BlendMode.SRC_OVER);
                 if (ok && Math.abs(rotationDeg) < 0.1) {
                     spawnHitSparks(x, y - 8.0, 0, COLOR_HEAT_MID, 6);
                     spawnFlipbookAccent(x, y, clampedR * scale, element, 0.56);

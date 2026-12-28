@@ -209,7 +209,7 @@ public final class TacticalGuideOverlay {
         g.setTextAlign(TextAlignment.CENTER);
         g.setFont(FONT_SMALL);
         g.setFill(TEXT_MUTED);
-        g.fillText("按 [1]/[2]/[3] 切换页签  ·  按 [H] / [ESC] / [Space] 关闭并返回战斗（打开时自动冻结时间）",
+        g.fillText("按 [1]/[2]/[3] 切换页签 · 建议切英文输入法防吞键 · [W/↑] 跳跃 · [Space] 按住连斩 · 按 [H]/[ESC] 关闭",
                 LOGICAL_WIDTH * 0.5, PANEL_Y + PANEL_H - 18.0);
         g.restore();
     }
@@ -243,7 +243,7 @@ public final class TacticalGuideOverlay {
     private void renderControlsTab(GraphicsContext g) {
         drawInfoBox(g, 148.0, 184.0, 316.0, 398.0, ACCENT_TEAL, "左手键盘 · 下层先锋【阿锈】", new String[]{
                 "[A / D] 或 [←/→] 左右移动",
-                "[W] 或 [↑]       跳跃 / 二段跳",
+                "[W / ↑]          跳跃 / 二段跳",
                 "                 躲贴地波与沙潮",
                 "[Space] 按住     持续三段连斩",
                 "                 1/2段微击退打断",
@@ -253,7 +253,7 @@ public final class TacticalGuideOverlay {
                 "                 穿透+斩碎圆弹+3尘",
                 "[C / I]          铁壁弹反(115px)",
                 "                 3x反圆弹/晕近战2s",
-                "[J]              单次挥砍(兼容)"
+                "[J] 单斩 · 建议切英文输入法防吞键"
         });
         drawInfoBox(g, 482.0, 184.0, 316.0, 398.0, ACCENT_SKY, "右手鼠标 · 上层【拓荒者07】", new String[]{
                 "滚轮 / [1-6]     切换选中手牌",

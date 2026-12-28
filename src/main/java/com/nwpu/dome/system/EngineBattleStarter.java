@@ -59,6 +59,7 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
     public EngineBattleStarter(ConfigRepository configRepository) {
         this.configRepository = Objects.requireNonNull(configRepository, "configRepository");
         this.assetManager.preloadAllKnownSprites();
+        this.audioEngine.preloadKnownSfx();
     }
 
     /** 供外壳（如《落灰原博物志》图鉴页）复用已预加载的全套超清贴图与序列帧缓存。 */
@@ -66,10 +67,45 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
         return assetManager;
     }
 
-    /** 切换回主菜单背景音乐。 */
+    /** 供外壳或单元测试只读查询当前共享音频引擎状态。 */
+    public AudioEngine getAudioEngine() {
+        return audioEngine;
+    }
+
+    /**
+     * 按关卡 ID 精准解析对应战斗配乐逻辑键：
+     * 1-1 灰井出口 → Ashfall Skirmish；1-2 玻璃化公路 → Vitrified Run；1-3 潮喉沙渊 → Subterranean Leviathan。
+     */
+    public static String resolveLevelBgmKey(int levelId) {
+        return switch (levelId) {
+            case 2 -> AudioEngine.BGM_GLASS_HIGHWAY;
+            case 3 -> AssetKeys.BGM_BOSS_TIDE_THROAT;
+            default -> AssetKeys.BGM_ASH_PLAIN_BATTLE;
+        };
+    }
+
+    /** 切换回主菜单/选关/博物志通用背景音乐（Echoes of the Deep，同曲不重启）。 */
     public void playMenuBgm() {
+        audioEngine.restoreBgmVolume();
         audioEngine.setBossIntensity(false);
         audioEngine.playBgm(AssetKeys.BGM_UNDERGROUND_MENU);
+    }
+
+    /** 切换至战斗胜利/三结局结语专属配乐（Dawn Over Ruins）。 */
+    public void playVictoryBgm() {
+        audioEngine.restoreBgmVolume();
+        audioEngine.setBossIntensity(false);
+        audioEngine.playBgm(AudioEngine.BGM_VICTORY_ENDING);
+    }
+
+    /** 统一键码回退解析（兼容 Windows 中文输入法产生 {@link KeyCode#UNDEFINED} 的场景）。 */
+    public static KeyCode resolveEffectiveKeyCode(KeyEvent e) {
+        return BattleCanvasView.resolveEffectiveKeyCode(e);
+    }
+
+    /** 纯值版键码回退解析入口（便于无头单元测试直接验证）。 */
+    public static KeyCode resolveEffectiveKeyCode(KeyCode rawCode, String text) {
+        return BattleCanvasView.resolveEffectiveKeyCode(rawCode, text);
     }
 
     /** 停止当前活跃战斗画布并解绑最小化监听。 */
@@ -118,9 +154,9 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
         final GameMode gameplayMode = requestedMode == GameMode.REPLAY ? GameMode.UPPER_ONLY : requestedMode;
 
         EventBus eventBus = new SimpleEventBus();
-        audioEngine.setBossIntensity(false);
+        audioEngine.setBossIntensity(levelId == 3);
         audioEngine.bindToEventBus(eventBus);
-        audioEngine.playBgm(levelId == 3 ? AssetKeys.BGM_BOSS_TIDE_THROAT : AssetKeys.BGM_ASH_PLAIN_BATTLE);
+        audioEngine.playBgm(resolveLevelBgmKey(levelId));
 
         // 实时配置源（SQLiteConfigRepository）直接注入 M2 与 M3 正式战斗总控，并启用 v0.6 三阶数值质变与 2 张免费起手牌
         UpperStrategySystem strategySystem = new UpperStrategySystem(eventBus, configRepository, seed, levelId);
@@ -251,6 +287,8 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
                 if (inputRefForFocus != null) {
                     inputRefForFocus.releaseHeldKeys();
                 }
+            } else {
+                view.requestCanvasFocus();
             }
         };
         stage.focusedProperty().addListener(focusedListener);
@@ -321,9 +359,8 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
                                 Runnable onCancelled,
                                 Consumer<BattleOutcome> onFinished) {
         scene.addEventFilter(KeyEvent.KEY_PRESSED, e -> {
-            KeyCode code = e.getCode();
-            boolean isGuideKey = code == KeyCode.H
-                    || (code == KeyCode.UNDEFINED && "h".equalsIgnoreCase(e.getText()));
+            KeyCode code = resolveEffectiveKeyCode(e);
+            boolean isGuideKey = code == KeyCode.H;
             if (code == KeyCode.TAB || code == KeyCode.SPACE) {
                 // 吞掉 TAB 与 SPACE，防止 JavaFX 焦点漂移到按钮
                 e.consume();
@@ -544,12 +581,15 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
             if (view.hasPendingWaveAugment()) {
                 if (code == KeyCode.DIGIT1) {
                     view.selectWaveAugment(0);
+                    view.requestCanvasFocus();
                     return;
                 } else if (code == KeyCode.DIGIT2) {
                     view.selectWaveAugment(1);
+                    view.requestCanvasFocus();
                     return;
                 } else if (code == KeyCode.DIGIT3) {
                     view.selectWaveAugment(2);
+                    view.requestCanvasFocus();
                     return;
                 }
             }
@@ -558,9 +598,11 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
             if (pendingSlot >= 0) {
                 if (code == KeyCode.DIGIT1) {
                     localInput.enqueue(new Command.SelectBranch(pendingSlot, 0));
+                    view.requestCanvasFocus();
                     return;
                 } else if (code == KeyCode.DIGIT2) {
                     localInput.enqueue(new Command.SelectBranch(pendingSlot, 1));
+                    view.requestCanvasFocus();
                     return;
                 }
             }
@@ -606,7 +648,7 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
         });
 
         scene.addEventFilter(KeyEvent.KEY_RELEASED, e -> {
-            KeyCode code = e.getCode();
+            KeyCode code = resolveEffectiveKeyCode(e);
             if (code == KeyCode.TAB || code == KeyCode.SPACE) {
                 e.consume();
             }

@@ -150,6 +150,7 @@ public final class CombatArenaSystem implements GameSystem {
     private final List<NeutralizeCue> pendingNeutralizeCues = new ArrayList<>();
     private final List<BossAttackCue> pendingBossAttackCues = new ArrayList<>();
     private final List<String> pendingBannerCues = new ArrayList<>();
+    private int pendingParryClangCount;
 
     private boolean enhancedCombatMode;
     private WorldView lastWorld;
@@ -213,6 +214,7 @@ public final class CombatArenaSystem implements GameSystem {
             @Override
             public void onParryReflected(double x, double y) {
                 lowerPlayerController.onParrySucceeded(LowerPlayerController.PARRY_BASE_DUST);
+                pendingParryClangCount++;
             }
 
             @Override
@@ -826,6 +828,7 @@ public final class CombatArenaSystem implements GameSystem {
                 if (lowerPlayerController.isParrying()) {
                     enemy.applyStun(2.0);
                     lowerPlayerController.onParrySucceeded(LowerPlayerController.PARRY_BASE_DUST);
+                    pendingParryClangCount++;
                     eventBus.publish(new GameEvent.BreakStrikeTriggered(
                             enemy.getId(), enemy.getX(), enemy.getY(), 25));
                 } else if (lowerPlayerController.isDashing()) {
@@ -1232,6 +1235,13 @@ public final class CombatArenaSystem implements GameSystem {
                 g.setStroke(COLOR_PARRY_ARC);
                 g.setLineWidth(3.4);
                 g.strokeOval(lx - pr, ly - pr, pr * 2.0, pr * 2.0);
+                g.setFont(FONT_WARN_TINY);
+                g.setTextAlign(TextAlignment.CENTER);
+                g.setStroke(COLOR_WINDUP_INK);
+                g.setLineWidth(3.0);
+                g.strokeText("铁壁弹反", lx, ly - pr - 6.0);
+                g.setFill(COLOR_RESONANCE_GOLD);
+                g.fillText("铁壁弹反", lx, ly - pr - 6.0);
             }
             if (lowerPlayerController.getPerfectDodgeFlashRemaining() > 0.0) {
                 double da = Math.min(1.0, lowerPlayerController.getPerfectDodgeFlashRemaining() / 0.45);
@@ -1355,6 +1365,9 @@ public final class CombatArenaSystem implements GameSystem {
                     if (cue.reflected()) {
                         juiceManager.spawnResonanceBeam(cue.x(), cue.y(), CAPTAIN_X, CAPTAIN_HAND_Y, COLOR_RESONANCE_GOLD);
                         juiceManager.spawnBreakImpactFlipbook(cue.x(), cue.y());
+                        juiceManager.spawnDamagePopup(cue.x(), cue.y() - 26.0, "弹反 3x!", COLOR_RESONANCE_GOLD, true);
+                    } else {
+                        juiceManager.spawnDamagePopup(cue.x(), cue.y() - 20.0, "+3尘", COLOR_RESONANCE_CYAN, false);
                     }
                 }
                 if (impactOverlay != null) {
@@ -1372,6 +1385,13 @@ public final class CombatArenaSystem implements GameSystem {
             }
             pendingBossAttackCues.clear();
         }
+    }
+
+    /** 消费待触发的铁壁弹反铿锵音效次数（供表现层播放 {@code AudioEngine.playParryClangSfx()}）。 */
+    public int drainParryClangCueCount() {
+        int count = pendingParryClangCount;
+        pendingParryClangCount = 0;
+        return count;
     }
 
     /** 消费紧凑战术横幅提示队列（如精英入场 / 沙潮来袭）。 */

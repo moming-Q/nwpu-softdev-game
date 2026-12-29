@@ -1,52 +1,242 @@
 package com.nwpu.dome.system;
 
 import com.nwpu.dome.api.MatchResult;
+import com.nwpu.dome.engine.AssetManager;
+import com.nwpu.dome.engine.AudioEngine;
+import javafx.animation.Interpolator;
+import javafx.animation.ScaleTransition;
+import javafx.animation.TranslateTransition;
 import javafx.geometry.Pos;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
 import javafx.scene.control.ButtonBar;
+import javafx.scene.control.ButtonBase;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.Dialog;
 import javafx.scene.control.DialogPane;
 import javafx.scene.control.Label;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
+import javafx.scene.image.Image;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.stage.Window;
+import javafx.util.Duration;
 
+import java.io.InputStream;
+import java.net.URL;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /**
  * M4 界面公共小工具：统一弹窗、表格列、顶部导航、格式化与 CSS 装载。
  */
 final class UiSupport {
 
+    private static final Logger LOGGER = Logger.getLogger(UiSupport.class.getName());
     private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+    private static final Map<String, Image> UI_IMAGE_CACHE = new HashMap<>();
+    private static AudioEngine sharedUiAudio;
 
     private UiSupport() {
+    }
+
+    /** 绑定全局共享音频引擎以驱动全界面按钮悬停与点击微音效。 */
+    static void bindUiAudio(AudioEngine audioEngine) {
+        sharedUiAudio = audioEngine;
+    }
+
+    /** 安全加载 Flow UI 热插拔贴图（有图缓存返回，无图或无头环境静默返回 null）。 */
+    static Image tryLoadUiImage(String assetKey) {
+        if (assetKey == null || assetKey.isBlank()) {
+            return null;
+        }
+        if (UI_IMAGE_CACHE.containsKey(assetKey)) {
+            return UI_IMAGE_CACHE.get(assetKey);
+        }
+        try (InputStream in = UiSupport.class.getResourceAsStream("/assets/" + assetKey)) {
+            if (in == null) {
+                UI_IMAGE_CACHE.put(assetKey, null);
+                return null;
+            }
+            Image img = new Image(in);
+            UI_IMAGE_CACHE.put(assetKey, img.isError() ? null : img);
+            return UI_IMAGE_CACHE.get(assetKey);
+        } catch (Throwable ex) {
+            LOGGER.log(Level.FINE, "加载 UI 热插拔贴图失败，自动回落 CSS/矢量样式: " + assetKey, ex);
+            UI_IMAGE_CACHE.put(assetKey, null);
+            return null;
+        }
+    }
+
+    /**
+     * 为任意按钮/切换卡注入纯 {@link ScaleTransition}/{@link TranslateTransition} 三态物理微动效
+     * （严禁 {@code setEffect}）：悬停轻浮 -2px（主菜单平滑右移 +6px），按下微缩 0.97 + 下沉 +1.5px。
+     */
+    static void enhanceInteractiveButton(ButtonBase button, boolean menuSlideRight) {
+        if (button == null || Boolean.TRUE.equals(button.getProperties().get("dome.fx.bound"))) {
+            return;
+        }
+        button.getProperties().put("dome.fx.bound", Boolean.TRUE);
+        button.setOnMouseEntered(e -> {
+            if (button.isDisabled()) {
+                return;
+            }
+            if (sharedUiAudio != null) {
+                sharedUiAudio.playUiHoverSfx();
+            }
+            TranslateTransition tt = new TranslateTransition(Duration.millis(110), button);
+            if (menuSlideRight) {
+                tt.setToX(6.0);
+                tt.setToY(0.0);
+            } else {
+                tt.setToX(0.0);
+                tt.setToY(-2.0);
+            }
+            tt.setInterpolator(Interpolator.EASE_OUT);
+            playSafe(tt);
+        });
+        button.setOnMouseExited(e -> {
+            TranslateTransition tt = new TranslateTransition(Duration.millis(110), button);
+            tt.setToX(0.0);
+            tt.setToY(0.0);
+            tt.setInterpolator(Interpolator.EASE_OUT);
+            playSafe(tt);
+            ScaleTransition st = new ScaleTransition(Duration.millis(100), button);
+            st.setToX(1.0);
+            st.setToY(1.0);
+            playSafe(st);
+        });
+        button.setOnMousePressed(e -> {
+            if (button.isDisabled()) {
+                return;
+            }
+            if (sharedUiAudio != null) {
+                sharedUiAudio.playUiClickSfx();
+            }
+            ScaleTransition st = new ScaleTransition(Duration.millis(80), button);
+            st.setToX(0.97);
+            st.setToY(0.97);
+            playSafe(st);
+            TranslateTransition tt = new TranslateTransition(Duration.millis(80), button);
+            tt.setToY(1.5);
+            playSafe(tt);
+        });
+        button.setOnMouseReleased(e -> {
+            ScaleTransition st = new ScaleTransition(Duration.millis(100), button);
+            st.setToX(1.0);
+            st.setToY(1.0);
+            st.setInterpolator(Interpolator.EASE_OUT);
+            playSafe(st);
+            TranslateTransition tt = new TranslateTransition(Duration.millis(100), button);
+            if (button.isHover()) {
+                tt.setToX(menuSlideRight ? 6.0 : 0.0);
+                tt.setToY(menuSlideRight ? 0.0 : -2.0);
+            } else {
+                tt.setToX(0.0);
+                tt.setToY(0.0);
+            }
+            playSafe(tt);
+        });
+    }
+
+    private static void playSafe(javafx.animation.Transition transition) {
+        try {
+            transition.play();
+        } catch (Throwable ex) {
+            LOGGER.log(Level.FINE, "无头环境下跳过按钮微动效动画", ex);
+        }
+    }
+
+    /**
+     * 为任意按钮或 {@code ToggleButton} 挂载 9-Slice CSS {@code -fx-border-image-*} 金属铭牌贴图
+     * （INLINE 优先级高于 AUTHOR CSS，避免被 {@code system.css} 覆盖，同时含 {@code fill} 完整绘制中心底面）；
+     * 无图时静默保持双层 CSS 回落。
+     */
+    private static void applyPlateBorder(ButtonBase button,
+                                         String assetKey,
+                                         double sliceFracX,
+                                         double sliceFracY,
+                                         double sideWidthPx,
+                                         double railHeightPx) {
+        if (button == null || tryLoadUiImage(assetKey) == null) {
+            return;
+        }
+        URL url = UiSupport.class.getResource("/assets/" + assetKey);
+        if (url == null) {
+            return;
+        }
+        if (!button.getStyleClass().contains("m4-plate")) {
+            button.getStyleClass().add("m4-plate");
+        }
+        button.setMinWidth(Region.USE_PREF_SIZE);
+
+        double sxPct = sliceFracX * 100.0;
+        double syPct = sliceFracY * 100.0;
+        String inlineStyle = String.format(Locale.ROOT,
+                "-fx-background-color: transparent; "
+                        + "-fx-border-color: transparent; "
+                        + "-fx-border-image-source: url(\"%s\"); "
+                        + "-fx-border-image-slice: %.2f%% %.2f%% %.2f%% %.2f%% fill; "
+                        + "-fx-border-image-width: %.1fpx %.1fpx %.1fpx %.1fpx; "
+                        + "-fx-border-image-insets: 0; "
+                        + "-fx-border-image-repeat: stretch;",
+                url.toExternalForm(),
+                syPct, sxPct, syPct, sxPct,
+                railHeightPx, sideWidthPx, railHeightPx, sideWidthPx);
+        button.setStyle(inlineStyle);
+    }
+
+    static void applyPrimaryPlate(ButtonBase button, double sideWidthPx, double railHeightPx) {
+        applyPlateBorder(button, AssetManager.UI_BTN_PRIMARY_PLATE, 0.22, 0.18, sideWidthPx, railHeightPx);
+    }
+
+    static void applySecondaryPlate(ButtonBase button, double sideWidthPx, double railHeightPx) {
+        applyPlateBorder(button, AssetManager.UI_BTN_SECONDARY_PLATE, 0.145, 0.15, sideWidthPx, railHeightPx);
+    }
+
+    /** 在保留既有内联 9-Slice 边框贴图的前提下安全追加内联样式片段。 */
+    static void appendInlineStyle(Region node, String extraStyle) {
+        if (node == null || extraStyle == null || extraStyle.isBlank()) {
+            return;
+        }
+        String base = node.getStyle();
+        if (base == null || base.isBlank()) {
+            node.setStyle(extraStyle);
+        } else {
+            String trimmed = base.trim();
+            node.setStyle(trimmed + (trimmed.endsWith(";") ? " " : "; ") + extraStyle);
+        }
     }
 
     static Button primaryButton(String text) {
         Button button = new Button(text);
         button.getStyleClass().add("m4-primary");
+        applyPrimaryPlate(button, 30.0, 7.0);
+        enhanceInteractiveButton(button, false);
         return button;
     }
 
     static Button secondaryButton(String text) {
         Button button = new Button(text);
         button.getStyleClass().add("m4-secondary");
+        applySecondaryPlate(button, 22.0, 6.0);
+        enhanceInteractiveButton(button, false);
         return button;
     }
 
     static Button dangerButton(String text) {
         Button button = new Button(text);
         button.getStyleClass().add("m4-danger");
+        enhanceInteractiveButton(button, false);
         return button;
     }
 

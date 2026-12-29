@@ -9,6 +9,7 @@ import com.nwpu.dome.replay.ReplayRecorder;
 import com.nwpu.dome.strategy.RuleBasedAiCommandSource;
 import com.nwpu.dome.strategy.UpperStrategySystem;
 import javafx.application.Platform;
+import javafx.scene.Parent;
 import javafx.scene.Scene;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
@@ -111,6 +112,13 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
         audioEngine.restoreBgmVolume();
         audioEngine.setBossIntensity(false);
         audioEngine.playBgm(AudioEngine.BGM_VICTORY_ENDING);
+    }
+
+    /** 切换至战败结语专属低沉循环配乐（平滑 Crossfade）。 */
+    public void playDefeatBgm() {
+        audioEngine.restoreBgmVolume();
+        audioEngine.setBossIntensity(false);
+        audioEngine.playBgm(AudioEngine.BGM_DEFEAT_ENDING);
     }
 
     /** 统一键码回退解析（兼容 Windows 中文输入法产生 {@link KeyCode#UNDEFINED} 的场景）。 */
@@ -288,16 +296,25 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
         };
         stage.focusedProperty().addListener(focusedListener);
 
-        Scene scene = new Scene(view, 1280, 720);
+        Parent scaledTutorial = ViewportScaler.wrap(view);
+        Parent tutorialRoot = DarkWindowChrome.wrap(stage, scaledTutorial);
+        double tutH = stage.getStyle() == javafx.stage.StageStyle.UNDECORATED
+                ? (720.0 + DarkWindowChrome.TITLE_BAR_HEIGHT) : 720.0;
+        Scene scene = new Scene(tutorialRoot, 1280, tutH);
         SystemStyles.apply(scene);
         TacticalCursorFactory.applyToScene(scene);
+        ViewportScaler.installFullscreenHotkeys(scene, stage);
 
         bindTutorialKeys(scene, session, localInput, tutorialController, view, safeBackToSelect);
 
         stage.setTitle(playtest
                 ? "地穹之上 · 0-0 前哨战术演练（试玩版）"
                 : "地穹之上 · 0-0 前哨战术演练");
+        boolean wasFullScreen = stage.isFullScreen();
         stage.setScene(scene);
+        if (wasFullScreen) {
+            ViewportScaler.configureStageForFullscreen(stage, true);
+        }
         view.start();
         view.requestCanvasFocus();
         Platform.runLater(view::requestCanvasFocus);
@@ -593,9 +610,14 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
         };
         stage.focusedProperty().addListener(focusedListener);
 
-        Scene scene = new Scene(view, 1280, 720);
+        Parent scaledBattle = ViewportScaler.wrap(view);
+        Parent battleRoot = DarkWindowChrome.wrap(stage, scaledBattle);
+        double battleH = stage.getStyle() == javafx.stage.StageStyle.UNDECORATED
+                ? (720.0 + DarkWindowChrome.TITLE_BAR_HEIGHT) : 720.0;
+        Scene scene = new Scene(battleRoot, 1280, battleH);
         SystemStyles.apply(scene);
         TacticalCursorFactory.applyToScene(scene);
+        ViewportScaler.installFullscreenHotkeys(scene, stage);
 
         AtomicBoolean resolved = new AtomicBoolean(false);
         AtomicBoolean settlementDispatched = new AtomicBoolean(false);
@@ -636,7 +658,11 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
                 : (isReplaying
                 ? "地穹之上 · 确定性回放 REPLAY"
                 : "地穹之上 · " + world.getLevelName() + " (" + gameplayMode.name() + ")"));
+        boolean wasFullScreen = stage.isFullScreen();
         stage.setScene(scene);
+        if (wasFullScreen) {
+            ViewportScaler.configureStageForFullscreen(stage, true);
+        }
         view.start();
         view.requestCanvasFocus();
         Platform.runLater(view::requestCanvasFocus);
@@ -666,12 +692,14 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
                 e.consume();
             }
 
-            // 最高优先：Boss 2.50s 斩断解体处决期间，按 Space / Enter / Esc 一键跳过并严格执行单次结算
+            // 最高优先：Boss 终结处决期间严禁 Space 误跳，0.85s 后仅允许 ESC 跳过并严格单次结算
             ImpactFrameOverlay impactOverlay = view.getImpactFrameOverlay();
             if (impactOverlay != null && impactOverlay.isBossExecutionActive()) {
-                if (code == KeyCode.SPACE || code == KeyCode.ENTER || code == KeyCode.ESCAPE) {
+                if (code == KeyCode.ESCAPE && impactOverlay.canUserSkip()) {
                     e.consume();
                     impactOverlay.skipExecution();
+                } else if (code == KeyCode.SPACE || code == KeyCode.ENTER || code == KeyCode.ESCAPE) {
+                    e.consume();
                 }
                 return;
             }

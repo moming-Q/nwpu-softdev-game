@@ -8,6 +8,7 @@ import com.nwpu.dome.api.WorldView;
 import com.nwpu.dome.engine.AssetManager;
 import com.nwpu.dome.engine.ObjectPool;
 import com.nwpu.dome.engine.VfxFlipbookEngine;
+import com.nwpu.dome.ui.UiKit;
 import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.effect.BlendMode;
 import javafx.scene.image.Image;
@@ -797,6 +798,17 @@ public final class ProjectileManager {
         if (g == null || (activeProjectiles.isEmpty() && activeMeteors.isEmpty() && activeAims.isEmpty())) {
             return;
         }
+        renderLandingMarks(g);
+        renderProjectiles(g);
+    }
+
+    /**
+     * 地面落点预警层（必须绘制在角色与敌人之前，使用 {@link UiKit#landingMark}）。
+     */
+    public void renderLandingMarks(GraphicsContext g) {
+        if (g == null || (activeProjectiles.isEmpty() && activeMeteors.isEmpty() && activeAims.isEmpty())) {
+            return;
+        }
         g.save();
         g.setGlobalBlendMode(BlendMode.SRC_OVER);
 
@@ -804,49 +816,20 @@ public final class ProjectileManager {
         for (int i = 0; i < activeAims.size(); i++) {
             AimTelegraph aim = activeAims.get(i);
             double progress = Math.max(0.0, Math.min(1.0, aim.elapsed / aim.duration));
-            g.setStroke(COLOR_HOSTILE_RED);
+            g.setStroke(UiKit.RED);
             g.setLineWidth(1.2 + progress * 1.4);
-            g.setGlobalAlpha(0.42 + 0.54 * progress);
+            g.setGlobalAlpha(0.45 + 0.50 * progress);
             g.strokeLine(aim.startX, aim.startY, aim.targetX, aim.targetY);
             double markR = 6.0 + (1.0 - progress) * 8.0;
             g.strokeOval(aim.targetX - markR, aim.targetY - markR, markR * 2.0, markR * 2.0);
         }
         g.setGlobalAlpha(1.0);
 
-        // 2. 落石预警红圈（暗红地面灼烧压底 + 1.5px 锐利收缩红环 + 柔光预警点）
-        Image softGlow = assetManager != null ? assetManager.getSoftGlowOrb() : null;
-        Image cometTex = assetManager != null ? assetManager.getCometStreakTex() : null;
-        Image crescentTex = assetManager != null ? assetManager.getCrescentSlashTex() : null;
-        Image cloudTex = assetManager != null ? assetManager.getPainterlyCloudPuff() : null;
-        Image[] arcWaveFrames = assetManager != null
-                ? assetManager.getAutoFlipbookFrames(VfxFlipbookEngine.VFX_ARC_WAVE).orElse(null)
-                : null;
-        Image[] projFireFrames = assetManager != null
-                ? assetManager.getAutoFlipbookFrames(VfxFlipbookEngine.VFX_PROJ_FIRE).orElse(null)
-                : null;
-        Image[] projAcidFrames = assetManager != null
-                ? assetManager.getAutoFlipbookFrames(VfxFlipbookEngine.VFX_PROJ_ACID).orElse(null)
-                : null;
-
+        // 2. 落石预警红圈（三层墨/奶白/红高对比地面预警）
         for (int i = 0; i < activeMeteors.size(); i++) {
             MeteorStrike m = activeMeteors.get(i);
             double progress = Math.max(0.0, Math.min(1.0, m.elapsed / m.duration));
-            double ry = m.radius * 0.42;
-            strokeBullseyeEllipse(g, m.x, m.y, m.radius, ry, 1.4, 0.0, 1.5);
-            double inner = m.radius * (1.0 - progress);
-            if (inner > 2.0) {
-                g.setGlobalAlpha(0.90);
-                g.setStroke(COLOR_HOSTILE_RED);
-                g.setLineWidth(1.5);
-                g.strokeOval(m.x - inner, m.y - inner * 0.42, inner * 2.0, inner * 0.84);
-                g.setGlobalAlpha(1.0);
-            }
-            if (softGlow != null) {
-                g.setGlobalAlpha(0.24 + 0.38 * progress);
-                double gs = 24.0 + progress * 22.0;
-                g.drawImage(softGlow, m.x - gs * 0.5, m.y - gs * 0.35, gs, gs * 0.7);
-                g.setGlobalAlpha(1.0);
-            }
+            UiKit.landingMark(g, m.x, m.y, m.radius, progress);
         }
 
         // 3. 抛物线圆弹地面收缩落点预警
@@ -856,26 +839,29 @@ public final class ProjectileManager {
                 continue;
             }
             double progress = Math.max(0.0, Math.min(1.0, p.age / p.totalFlightSec));
-            double wr = p.warningRadius;
-            double wry = wr * 0.36;
-            strokeBullseyeEllipse(g, p.landX, p.landY, wr, wry, 1.2, 0.0, 1.5);
-            double shrink = wr * (1.0 - progress);
-            if (shrink > 2.0) {
-                g.setGlobalAlpha(0.88);
-                g.setStroke(COLOR_HOSTILE_RED);
-                g.setLineWidth(1.5);
-                g.strokeOval(p.landX - shrink, p.landY - shrink * 0.36, shrink * 2.0, shrink * 0.72);
-                g.setGlobalAlpha(1.0);
-            }
-            if (softGlow != null) {
-                g.setGlobalAlpha(0.20 + 0.34 * progress);
-                double gs = 18.0 + progress * 14.0;
-                g.drawImage(softGlow, p.landX - gs * 0.5, p.landY - gs * 0.3, gs, gs * 0.6);
-                g.setGlobalAlpha(1.0);
-            }
+            UiKit.landingMark(g, p.landX, p.landY, p.warningRadius, progress);
         }
+        g.restore();
+    }
 
-        // 4. 所有弹幕实体（全量纯 SRC_OVER 播放高精透明 RGBA 序列帧，缺图自动回退软光彗尾/羽化月牙）
+    /**
+     * 空中/贴地弹幕本体层（敌方圆弹与孢子球统一使用 {@link UiKit#enemyShot} 三环语言）。
+     */
+    public void renderProjectiles(GraphicsContext g) {
+        if (g == null || activeProjectiles.isEmpty()) {
+            return;
+        }
+        g.save();
+        g.setGlobalBlendMode(BlendMode.SRC_OVER);
+
+        Image softGlow = assetManager != null ? assetManager.getSoftGlowOrb() : null;
+        Image cometTex = assetManager != null ? assetManager.getCometStreakTex() : null;
+        Image crescentTex = assetManager != null ? assetManager.getCrescentSlashTex() : null;
+        Image cloudTex = assetManager != null ? assetManager.getPainterlyCloudPuff() : null;
+        Image[] arcWaveFrames = assetManager != null
+                ? assetManager.getAutoFlipbookFrames(VfxFlipbookEngine.VFX_ARC_WAVE).orElse(null)
+                : null;
+
         for (int i = 0; i < activeProjectiles.size(); i++) {
             Projectile p = activeProjectiles.get(i);
             double angleDeg = Math.toDegrees(Math.atan2(p.vy, p.vx));
@@ -887,16 +873,28 @@ public final class ProjectileManager {
                 renderPlayerArcWave(g, p, angleDeg, arcWaveFrames, crescentTex, softGlow);
             } else if (p.kind == Kind.REFLECTED_ORB) {
                 renderReflectedOrb(g, p, angleDeg, cometTex, softGlow);
-            } else if (p.kind == Kind.ENEMY_ACID) {
-                renderAcidDropProjectile(g, p, angleDeg, projAcidFrames, cometTex, softGlow);
-            } else if (p.kind == Kind.ENEMY_RING_ORB) {
-                renderRingSporeOrb(g, p, angleDeg, projAcidFrames, cometTex, softGlow);
+            } else if (p.kind == Kind.ENEMY_ACID || p.kind == Kind.ENEMY_RING_ORB) {
+                renderUnifiedEnemyRoundShot(g, p, angleDeg, cometTex, UiKit.MOSS);
             } else {
-                // ENEMY_SCORCH / BOSS_ASH_FAN：优先播放手绘陨火/熔核彗星序列帧
-                renderScorchMeteorProjectile(g, p, angleDeg, projFireFrames, cometTex, softGlow);
+                // ENEMY_SCORCH / BOSS_ASH_FAN：统一三环敌弹语义，中心琥珀点表高热
+                renderUnifiedEnemyRoundShot(g, p, angleDeg, cometTex, UiKit.AMBER);
             }
         }
         g.restore();
+    }
+
+    private void renderUnifiedEnemyRoundShot(GraphicsContext g, Projectile p, double angleDeg,
+                                             Image cometTex, Color elementCore) {
+        if (cometTex != null) {
+            g.save();
+            g.translate(p.x, p.y);
+            g.rotate(angleDeg);
+            g.setGlobalAlpha(0.36);
+            g.drawImage(cometTex, -38.0, -9.0, 44.0, 18.0);
+            g.restore();
+        }
+        double shotR = Math.max(7.5, Math.min(13.0, p.radius));
+        UiKit.enemyShot(g, p.x, p.y, shotR, elementCore);
     }
 
     private void renderPlayerArcWave(GraphicsContext g, Projectile p, double angleDeg,

@@ -17,12 +17,36 @@ Push-Location $ProjectRoot
 
 try {
     if (-not $SkipMaven) {
-        Write-Host "[1/6] 正在清理、编译并打包 Fat JAR (mvn -DskipTests clean package)..." -ForegroundColor Cyan
+        $buildStartTime = Get-Date
+        Write-Host "[1/6] 正在彻底清理旧 JAR 与暂存目录..." -ForegroundColor Cyan
+        $targetDir = Join-Path $ProjectRoot "target"
+        if (Test-Path $targetDir) {
+            Get-ChildItem -Path $targetDir -Filter "*.jar" -ErrorAction SilentlyContinue | Remove-Item -Force
+        }
+        foreach ($staleRel in @(
+            "target\jpackage-playtest-input",
+            "target\jpackage-playtest-runtime",
+            "target\dist-playtest",
+            "target\release-stage"
+        )) {
+            $stalePath = Join-Path $ProjectRoot $staleRel
+            if (Test-Path $stalePath) {
+                Remove-Item -Recurse -Force $stalePath
+            }
+        }
+
+        Write-Host "      正在编译并打包全新 Fat JAR (mvn -DskipTests clean package)..." -ForegroundColor Cyan
         mvn -DskipTests clean package
         if ($LASTEXITCODE -ne 0) { throw "Maven 打包失败" }
         $depReduced = Join-Path $ProjectRoot "dependency-reduced-pom.xml"
         if (Test-Path $depReduced) {
             Remove-Item -Force $depReduced
+        }
+
+        $fatJarCheck = Join-Path $ProjectRoot "target\above-the-dome-all.jar"
+        if (-not (Test-Path $fatJarCheck)) { throw "Maven 构建后未生成 Fat JAR：$fatJarCheck" }
+        if ((Get-Item $fatJarCheck).LastWriteTime -lt $buildStartTime.AddSeconds(-2)) {
+            throw "检测到陈旧 Fat JAR（时间戳早于本次构建）：$fatJarCheck"
         }
     } else {
         Write-Host "[1/6] 已跳过 Maven 编译，复用现有 target\above-the-dome-all.jar..." -ForegroundColor Yellow
@@ -30,6 +54,36 @@ try {
 
     $fatJar = Join-Path $ProjectRoot "target\above-the-dome-all.jar"
     if (-not (Test-Path $fatJar)) { throw "未找到 Fat JAR：$fatJar" }
+
+    # 抽检 Fat JAR 内必须包含全部 11 张 Flow UI 资源贴图
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $requiredUiEntries = @(
+        "assets/ui/title_logo_above_the_dome.png",
+        "assets/ui/augment_modal_frame.png",
+        "assets/ui/augment_card_frame.png",
+        "assets/ui/badge_augment_melee.png",
+        "assets/ui/badge_augment_mobility.png",
+        "assets/ui/badge_augment_strategy.png",
+        "assets/ui/btn_primary_plate.png",
+        "assets/ui/btn_secondary_plate.png",
+        "assets/ui/result_banner_win.png",
+        "assets/ui/result_banner_loss.png",
+        "assets/ui/ornate_divider.png"
+    )
+    $jarZip = [System.IO.Compression.ZipFile]::OpenRead($fatJar)
+    try {
+        $entryNames = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+        foreach ($entry in $jarZip.Entries) {
+            [void]$entryNames.Add($entry.FullName)
+        }
+        $missingUi = @($requiredUiEntries | Where-Object { -not $entryNames.Contains($_) })
+        if ($missingUi.Count -gt 0) {
+            throw ("Fat JAR 缺少 Flow UI 资源: " + ($missingUi -join ", "))
+        }
+        Write-Host "      已核验 Fat JAR 内含全部 11 项 Flow UI 资源贴图。" -ForegroundColor Gray
+    } finally {
+        $jarZip.Dispose()
+    }
 
     # 定位 JDK bin 目录（含 jdeps / jlink / jpackage）
     $resolvedJdkBin = $null
@@ -106,6 +160,10 @@ try {
     if (Test-Path $outDir)   { Remove-Item -Recurse -Force $outDir }
     New-Item -ItemType Directory -Force -Path $stageDir, $outDir | Out-Null
     Copy-Item $fatJar $stageDir
+    $stagedJars = @(Get-ChildItem -Path $stageDir -Filter "*.jar" -File)
+    if ($stagedJars.Count -ne 1 -or $stagedJars[0].Name -ne "above-the-dome-all.jar") {
+        throw "jpackage 输入目录 JAR 异常（应仅含 1 个 above-the-dome-all.jar，实际为 $($stagedJars.Count) 个）"
+    }
 
     Write-Host "[3/6] 正在调用 jpackage 构建免安装试玩版 app-image..." -ForegroundColor Cyan
     $jpackageArgs = @(

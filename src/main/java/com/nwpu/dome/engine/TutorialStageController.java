@@ -85,7 +85,7 @@ public final class TutorialStageController implements GameSystem {
         STEP_2_COMBAT_BURST(2, "2/6",
                 "【演练 2/6 · 近战爆发】按住 [Space] 三段连斩，[Shift] 冲刺，[E] 发穿透电弧剑气"),
         STEP_3_PARRY_ORB(3, "3/6",
-                "【演练 3/6 · 铁壁弹反】红圈【圆弹】飞来时按 [C] 开 115px 弹反盾，3x 反弹砸回敌人并爆 +3 蓝尘！"),
+                "【演练 3/6 · 近身精准弹反】红圈【圆弹】飞来时按 [C] 开启弹反盾，3x 反弹砸回敌人并爆 +3 蓝尘！"),
         STEP_4_CAST_ENCHANT(4, "4/6",
                 "【演练 4/6 · 上层 07】滚轮/[1-6] 切牌；左键按住战场松开放牌控怪；右键单击战场给阿锈附魔"),
         STEP_5_MERGE_FREEZE(5, "5/6",

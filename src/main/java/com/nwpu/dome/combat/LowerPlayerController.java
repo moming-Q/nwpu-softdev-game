@@ -511,6 +511,14 @@ public final class LowerPlayerController {
         return active && !downed && parryActiveRemaining > 0.0;
     }
 
+    /** 返回当前铁壁弹反态已持续秒数（供渲染层按 0..0.45s 精确切播 3 帧弹反动作表）。 */
+    public double getParryElapsed() {
+        if (!isParrying()) {
+            return 0.0;
+        }
+        return Math.max(0.0, PARRY_WINDOW_SECONDS - parryActiveRemaining);
+    }
+
     public boolean isRevivesExhausted() {
         return enhancedMode && revivesUsed >= maxRevives;
     }

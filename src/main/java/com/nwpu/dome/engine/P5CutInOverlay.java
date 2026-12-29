@@ -1,36 +1,26 @@
 package com.nwpu.dome.engine;
 
 import javafx.scene.canvas.GraphicsContext;
+import javafx.scene.effect.BlendMode;
 import javafx.scene.image.Image;
 import javafx.scene.paint.Color;
-import javafx.scene.text.Font;
-import javafx.scene.text.FontWeight;
-import javafx.scene.text.TextAlignment;
 
 import java.util.Optional;
 
 /**
- * 纯 Canvas 仿《女神异闻录 5》大招 Cut-in 特写动画层（0.65 秒，60 FPS 零视频解码）。
+ * 2D 漫撕风「三层视差动态拼接」大招 Cut-in 特写动画层（0.65 秒，60 FPS 零视频解码）。
  *
- * <p><b>职责：</b>
- * 当拓荒者释放天穹共鸣大招时，在固定 1280×720 逻辑画布上播放一段 0.65 秒的高对比度斜向条幅特写：
- * {@code 0.00~0.10s} 黑幕压暗 + {@code -12°} 纯黑平行四边形条幅从右侧 Ease-Out-Cubic 猛切入 + 发光锯齿亮边 + 14 条高速斜向速度线；
- * {@code 0.10~0.48s} 条幅内滑入拓荒者 07 特写立绘（缺图时自动绘制兜帽 + 琥珀面罩 + 荧光青目矢量剪影）+ 右侧弹性缩放砸出粗体艺术大字并伴随 2px 微抖；
- * {@code 0.48s} 精确触发一次 {@code onImpact} 结算回调并叠加 2 帧纯白闪帧（{@code 0.48~0.513s}）；
- * {@code 0.48~0.65s} 条幅上下撕裂飞出并淡出。
- * </p>
- *
- * <p><b>设计原因：</b>
- * JavaFX 内置 {@code MediaPlayer} 在教室投影仪与跨平台打包环境中容易出现黑屏、解码卡顿或音画不同步问题，
- * 而纯 Canvas 矢量/贴图混合动画体积接近零、启动延迟为 0ms、帧耗时极低且可按灰纹值实时切换三大主题色。
- * 渲染热路径严禁调用 {@code GraphicsContext.setEffect(...)}，所有 {@link Color}、{@link Font} 及多边形顶点数组均预缓存复用，
- * 构造期不创建任何 {@code Canvas}/{@code Stage}/{@code Image}，确保无头单元测试安全通过。
- * </p>
- *
- * <p><b>答辩怎么讲：</b>
- * “为了避免视频解码坑，我们用纯 Canvas 数学缓动实现了 0.65 秒的 P5 风格大招 Cut-in：
- * 前 0.55 秒冻结底层战斗世界时钟让视觉焦点完全收束，第 0.48 秒在全屏 2 帧白闪瞬间精确触发伤害与清屏回调，
- * 三种主题（白垩焚天/苔庭共鸣/信标脉冲）还与灰纹系统实时联动，既炸裂又稳跑 60 FPS。”
+ * <p><b>三层视差构图（全量纯 {@link BlendMode#SRC_OVER}，零 {@code setEffect}，零系统字体大字）：</b>
+ * <ul>
+ *     <li><b>底层</b>：{@code ui/cutin_banner_bg.png} 漫撕风斜切横幅（宽 1360px 延出 1280 屏外绝不露断口，
+ *     {@code 0.00~0.11s} 自右侧快速横向切入展开）。</li>
+ *     <li><b>中层</b>：{@code sprites/pioneer_07_cutin.png} 07 二次元漫撕半身立绘破框（靠左 {@code x≈80..460}，
+ *     {@code dx: -90 → 0} 滑入刹车并轻微推进 {@code 1.00 → 1.05}，银发与星盘法球破框探出横幅上边缘）。</li>
+ *     <li><b>顶层</b>：三主题刀锋艺术字（{@code ui/cutin_title_{purify,beacon,moss}.png}，居中于右侧
+ *     {@code x=520..1160}，{@code dx: +110 → 0} 反向高速切入并轻微过冲回弹，与左侧 07 形成对冲构图）。</li>
+ * </ul>
+ * {@code 0.48s} 精确触发一次 {@code onImpact} 结算回调（衔接全屏 {@code vfx_ult_*} 主特效）并叠加 2 帧纯白闪帧；
+ * {@code 0.48~0.65s} 三层视差微扩退场。
  * </p>
  */
 public final class P5CutInOverlay {
@@ -49,170 +39,47 @@ public final class P5CutInOverlay {
     /** 2 帧纯白闪帧结束时刻（约 0.48 + 2/60 秒）。 */
     public static final double FLASH_END_TIME = 0.513;
 
-    /** Cut-in 阶段节点与几何参数。 */
-    private static final double SLIDE_IN_END = 0.10;
-    private static final double MAX_DT_STEP = 0.10;
-    private static final double BANNER_CENTER_Y = 360.0;
-    /** v0.6 霸屏半身特写条幅半高（由 136 扩至 162，总高 324px）。 */
+    /** 兼容既有单测的几何标定常量。 */
     public static final double BANNER_HALF_HEIGHT = 162.0;
-    /** v0.6 霸屏特写立绘尺寸（480×480 动态裁切构图，占满左中 50% 视觉权重）。 */
     public static final double PORTRAIT_DRAW_SIZE = 480.0;
-    private static final double BANNER_SLANT_DEG = -12.0;
-    private static final double BANNER_WIDTH_EXT = 180.0;
-    private static final double BANNER_HALF_SPAN_X = LOGICAL_WIDTH * 0.5 + BANNER_WIDTH_EXT;
-    private static final double SLIDE_START_OFFSET_X = 1480.0;
-    private static final double PORTRAIT_SLIDE_DIST = 280.0;
-    private static final double SHAKE_AMPLITUDE_PX = 2.4;
 
-    /** 拓荒者 07 Cut-in 立绘资源逻辑键名。 */
+    private static final double MAX_DT_STEP = 0.10;
+    private static final double BANNER_CENTER_Y = 368.0;
+    private static final double BANNER_TARGET_W = 1360.0;
+    private static final double BANNER_MAX_H = 516.0;
+    private static final double BANNER_IN_END = 0.11;
+
+    private static final double PORTRAIT_IN_START = 0.04;
+    private static final double PORTRAIT_IN_END = 0.22;
+    private static final double PORTRAIT_TARGET_H = 446.0;
+    private static final double PORTRAIT_CENTER_X = 298.0;
+    private static final double PORTRAIT_CENTER_Y = 318.0;
+
+    private static final double TITLE_IN_START = 0.07;
+    private static final double TITLE_IN_END = 0.24;
+    private static final double TITLE_TARGET_W = 575.0;
+    private static final double TITLE_CENTER_X = 915.0;
+    private static final double TITLE_CENTER_Y = 378.0;
+
+    private static final double SHAKE_AMPLITUDE_PX = 1.6;
     private static final String CUTIN_SPRITE_KEY = AssetManager.SPRITE_CAPTAIN_CUTIN;
 
     /**
      * 大招 Cut-in 主题风格，按释放瞬间的灰纹值自动选择。
      */
     public enum Theme {
-        /** 灰纹 <= 30：净化白垩烈焰主题。 */
+        /** 灰纹 <= 30：净化白垩焚天主题。 */
         PURIFY,
-        /** 灰纹 >= 70：共生苔庭青翠主题。 */
+        /** 灰纹 >= 70：共生苔庭共鸣主题。 */
         SYMBIOSIS,
         /** 31..69：平衡信标脉冲主题。 */
         RESONANCE
     }
 
-    // 预缓存颜色常量（零每帧分配）
-    private static final Color COLOR_BANNER_BLACK = Color.rgb(6, 8, 12, 0.97);
-    private static final Color COLOR_BANNER_SPLIT_EDGE = Color.rgb(255, 255, 255, 0.90);
+    private static final Color COLOR_SCRIM = Color.rgb(4, 7, 12, 1.0);
     private static final Color COLOR_PURE_WHITE = Color.rgb(255, 255, 255, 1.0);
-    private static final Color COLOR_SHADOW_TEXT = Color.rgb(0, 0, 0, 0.85);
-    private static final Color COLOR_SILHOUETTE_DARK = Color.rgb(12, 16, 22, 1.0);
-    private static final Color COLOR_SILHOUETTE_MID = Color.rgb(26, 33, 44, 1.0);
-    private static final Color COLOR_SILHOUETTE_RIM = Color.rgb(220, 236, 248, 0.24);
-    private static final Color COLOR_MASK_AMBER = Color.web("#F3B05A");
-    private static final Color COLOR_MASK_AMBER_DARK = Color.web("#8E551C");
-    private static final Color COLOR_VISOR_CYAN = Color.web("#4AF2E8");
-    private static final Color COLOR_VISOR_CORE = Color.rgb(235, 255, 255, 0.96);
-
-    // 三大主题预缓存主色 / 柔光边色 / 暗底衬色
-    private static final Color ACCENT_PURIFY = Color.web("#F3B05A");
-    private static final Color GLOW_PURIFY = Color.rgb(243, 176, 90, 0.34);
-    private static final Color TINT_PURIFY = Color.rgb(243, 176, 90, 0.14);
-
-    private static final Color ACCENT_SYMBIOSIS = Color.web("#66E0D0");
-    private static final Color GLOW_SYMBIOSIS = Color.rgb(102, 224, 208, 0.34);
-    private static final Color TINT_SYMBIOSIS = Color.rgb(102, 224, 208, 0.14);
-
-    private static final Color ACCENT_RESONANCE = Color.web("#7DD3FC");
-    private static final Color GLOW_RESONANCE = Color.rgb(125, 211, 252, 0.34);
-    private static final Color TINT_RESONANCE = Color.rgb(125, 211, 252, 0.14);
-
-    // 三大主题大字文案
-    private static final String TITLE_PURIFY = "白 垩 焚 天 · PURIFY";
-    private static final String TITLE_SYMBIOSIS = "苔 庭 共 鸣 · SYMBIOSIS";
-    private static final String TITLE_RESONANCE = "信 标 脉 冲 · RESONANCE";
-    private static final String SUB_PURIFY = "OMEGA OVERRIDE // PURIFICATION PROTOCOL";
-    private static final String SUB_SYMBIOSIS = "BIOSPHERE LINK // MYCELIUM HARMONIC";
-    private static final String SUB_RESONANCE = "BEACON PULSE // EQUILIBRIUM DRIVE";
-
-    // 预缓存字体常量
-    private static final Font FONT_TITLE = Font.font("Microsoft YaHei UI", FontWeight.EXTRA_BOLD, 62);
-    private static final Font FONT_SUBTITLE = Font.font("Consolas", FontWeight.BOLD, 17);
-    private static final Font FONT_TAG = Font.font("Consolas", FontWeight.BOLD, 14);
-
-    // 预缓存 22 条高速斜向速度线参数（基准 Y、线宽、速度倍率、长度、透明度系数）
-    private static final int SPEED_LINE_COUNT = 22;
-    private static final double[] SPEED_LINE_Y = {
-            -148, -134, -120, -106, -92, -78, -64, -50, -36, -22, -8,
-            6, 20, 34, 48, 62, 76, 90, 104, 118, 132, 148
-    };
-    private static final double[] SPEED_LINE_WIDTH = {
-            3.2, 1.4, 2.8, 1.8, 3.8, 1.5, 2.6, 4.4, 1.6, 2.2, 3.6,
-            1.4, 2.9, 1.7, 4.2, 1.5, 2.5, 3.4, 1.6, 2.8, 1.5, 3.2
-    };
-    private static final double[] SPEED_LINE_SPEED = {
-            3800, 2700, 4400, 3100, 4800, 2900, 3900, 5100, 2600, 4100, 3400,
-            2800, 4500, 3200, 4900, 2700, 4000, 4600, 3000, 4200, 2900, 3700
-    };
-    private static final double[] SPEED_LINE_LEN = {
-            340, 210, 420, 260, 480, 200, 330, 520, 220, 370, 290,
-            210, 430, 250, 490, 200, 350, 410, 240, 380, 220, 360
-    };
-    private static final double[] SPEED_LINE_ALPHA = {
-            0.72, 0.36, 0.68, 0.44, 0.84, 0.34, 0.56, 0.88, 0.38, 0.62, 0.74,
-            0.36, 0.66, 0.46, 0.86, 0.34, 0.58, 0.76, 0.42, 0.64, 0.38, 0.70
-    };
-
-    // 预缓存平行四边形条幅锯齿边顶点（局部坐标，以条幅中心 (0,0) 为原点，先旋转 -12° 绘制）
-    private static final int SAWTOOTH_SEGMENTS = 32;
-    private static final double SAWTOOTH_STEP_X = (BANNER_HALF_SPAN_X * 2.0) / SAWTOOTH_SEGMENTS;
-    private static final double[] TOP_EDGE_X = new double[SAWTOOTH_SEGMENTS * 2 + 1];
-    private static final double[] TOP_EDGE_Y = new double[SAWTOOTH_SEGMENTS * 2 + 1];
-    private static final double[] BOTTOM_EDGE_X = new double[SAWTOOTH_SEGMENTS * 2 + 1];
-    private static final double[] BOTTOM_EDGE_Y = new double[SAWTOOTH_SEGMENTS * 2 + 1];
-
-    // 预缓存完整条幅闭合填充顶点（供主条幅与剪裁区域复用）
-    private static final double[] BANNER_FILL_X = {
-            -BANNER_HALF_SPAN_X, BANNER_HALF_SPAN_X, BANNER_HALF_SPAN_X, -BANNER_HALF_SPAN_X
-    };
-    private static final double[] BANNER_FILL_Y = {
-            -BANNER_HALF_HEIGHT, -BANNER_HALF_HEIGHT, BANNER_HALF_HEIGHT, BANNER_HALF_HEIGHT
-    };
-
-    // 预缓存拓荒者 07 高对比矢量剪影多边形（局部坐标，中心约 (0, 0)）
-    private static final double[] HOOD_X = {
-            -118, -104, -76, -34, 18, 66, 98, 114, 138, 152, -148, -138
-    };
-    private static final double[] HOOD_Y = {
-            138, 42, -52, -106, -118, -94, -44, 18, 68, 138, 138, 86
-    };
-    private static final double[] FACE_SHADOW_X = {
-            -56, -42, -4, 42, 68, 72, 46, -10, -52
-    };
-    private static final double[] FACE_SHADOW_Y = {
-            -26, -68, -82, -68, -22, 26, 70, 74, 34
-    };
-    private static final double[] MASK_X = {
-            -38, -14, 30, 56, 48, 22, -16, -42
-    };
-    private static final double[] MASK_Y = {
-            16, 4, 8, 22, 56, 74, 68, 46
-    };
-    private static final double[] VISOR_BAR_X = {
-            -64, 86, 96, -54
-    };
-    private static final double[] VISOR_BAR_Y = {
-            -28, -22, -8, -14
-    };
-    private static final double[] VISOR_FLARE_X = {
-            -290, 440, 430, -300
-    };
-    private static final double[] VISOR_FLARE_Y = {
-            -84, -76, -66, -74
-    };
-    private static final double[] VISOR_NEEDLE_X = {
-            -250, 470, 466, -254
-    };
-    private static final double[] VISOR_NEEDLE_Y = {
-            -78, -73, -70, -75
-    };
-
-    static {
-        for (int i = 0; i <= SAWTOOTH_SEGMENTS; i++) {
-            double x = -BANNER_HALF_SPAN_X + i * SAWTOOTH_STEP_X;
-            int idx = i * 2;
-            TOP_EDGE_X[idx] = x;
-            TOP_EDGE_Y[idx] = -BANNER_HALF_HEIGHT;
-            BOTTOM_EDGE_X[idx] = x;
-            BOTTOM_EDGE_Y[idx] = BANNER_HALF_HEIGHT;
-            if (i < SAWTOOTH_SEGMENTS) {
-                double midX = x + SAWTOOTH_STEP_X * 0.5;
-                double toothH = (i % 2 == 0) ? 18.0 : 11.0;
-                TOP_EDGE_X[idx + 1] = midX;
-                TOP_EDGE_Y[idx + 1] = -BANNER_HALF_HEIGHT - toothH;
-                BOTTOM_EDGE_X[idx + 1] = midX;
-                BOTTOM_EDGE_Y[idx + 1] = BANNER_HALF_HEIGHT + toothH;
-            }
-        }
-    }
+    private static final Color COLOR_FALLBACK_DARK = Color.rgb(14, 32, 41, 0.96);
+    private static final Color COLOR_FALLBACK_RIM = Color.web("#66E0D0");
 
     private final AssetManager assetManager;
 
@@ -225,10 +92,21 @@ public final class P5CutInOverlay {
     /**
      * 构造 Cut-in 动画层。
      *
-     * @param assetManager 贴图资源管理器，允许传入 {@code null}（缺图时自动回退至矢量剪影兜底）
+     * @param assetManager 贴图资源管理器，允许传入 {@code null}（无资源环境安全兜底）
      */
     public P5CutInOverlay(AssetManager assetManager) {
         this.assetManager = assetManager;
+    }
+
+    /** 依据当前灰纹值映射对应主题（{@code <= 30} 白垩焚天 / {@code >= 70} 苔庭共鸣 / 其余信标脉冲）。 */
+    public static Theme resolveTheme(int ashMark) {
+        if (ashMark <= 30) {
+            return Theme.PURIFY;
+        }
+        if (ashMark >= 70) {
+            return Theme.SYMBIOSIS;
+        }
+        return Theme.RESONANCE;
     }
 
     /**
@@ -238,15 +116,7 @@ public final class P5CutInOverlay {
      * @param onImpact 在 {@link #IMPACT_TIME}（0.48s）时刻触发一次的结算回调，可为 {@code null}
      */
     public void trigger(int ashMark, Runnable onImpact) {
-        Theme theme;
-        if (ashMark <= 30) {
-            theme = Theme.PURIFY;
-        } else if (ashMark >= 70) {
-            theme = Theme.SYMBIOSIS;
-        } else {
-            theme = Theme.RESONANCE;
-        }
-        trigger(theme, onImpact);
+        trigger(resolveTheme(ashMark), onImpact);
     }
 
     /**
@@ -300,370 +170,182 @@ public final class P5CutInOverlay {
     }
 
     /**
-     * 在固定 1280×720 逻辑画布上绘制 Cut-in 全流程动画（零 {@code setEffect}）。
-     *
-     * @param g JavaFX Canvas 绘图上下文，为 {@code null} 或当前未激活时直接返回
+     * 在固定 1280×720 逻辑画布上绘制三层视差漫撕 Cut-in 全流程动画（纯 {@code SRC_OVER}，零 {@code setEffect}）。
      */
     public void render(GraphicsContext g) {
         if (!active || g == null) {
             return;
         }
-
-        final Color accent = getAccentColor(activeTheme);
-        final Color glow = getGlowColor(activeTheme);
-        final Color tint = getTintColor(activeTheme);
-        final String title = getTitleText(activeTheme);
-        final String subtitle = getSubtitleText(activeTheme);
-
         g.save();
+        g.setGlobalBlendMode(BlendMode.SRC_OVER);
 
         if (elapsed < IMPACT_TIME) {
-            renderIntroAndHold(g, accent, glow, tint, title, subtitle);
+            renderIntroAndHold(g);
         } else {
-            renderTearOutAndFlash(g, accent, glow, tint, title, subtitle);
+            renderExitAndFlash(g);
         }
 
         g.restore();
     }
 
-    private void renderIntroAndHold(GraphicsContext g,
-                                    Color accent,
-                                    Color glow,
-                                    Color tint,
-                                    String title,
-                                    String subtitle) {
-        // 1. 55% 黑幕压暗，迅速聚焦视觉中心
-        double scrimAlpha = (elapsed < SLIDE_IN_END)
-                ? 0.55 * easeOutCubic(elapsed / SLIDE_IN_END)
-                : 0.55;
-        g.setFill(Color.rgb(4, 7, 12, scrimAlpha));
+    private void renderIntroAndHold(GraphicsContext g) {
+        // 0. 压暗黑幕迅速收束视觉焦点
+        double scrimAlpha = 0.58 * easeOutCubic(clamp01(elapsed / BANNER_IN_END));
+        g.setGlobalAlpha(scrimAlpha);
+        g.setFill(COLOR_SCRIM);
         g.fillRect(0.0, 0.0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+        g.setGlobalAlpha(1.0);
 
-        // 2. 计算条幅横向切入位移与 2px 高频微抖
-        double slideProgress = (elapsed < SLIDE_IN_END)
-                ? easeOutCubic(elapsed / SLIDE_IN_END)
-                : 1.0;
-        double bannerShiftX = (1.0 - slideProgress) * SLIDE_START_OFFSET_X;
         double shakeX = 0.0;
         double shakeY = 0.0;
-        if (elapsed >= SLIDE_IN_END) {
-            shakeX = Math.sin(elapsed * 210.0) * SHAKE_AMPLITUDE_PX;
-            shakeY = Math.cos(elapsed * 270.0) * SHAKE_AMPLITUDE_PX;
+        if (elapsed >= BANNER_IN_END) {
+            shakeX = Math.sin(elapsed * 195.0) * SHAKE_AMPLITUDE_PX;
+            shakeY = Math.cos(elapsed * 245.0) * SHAKE_AMPLITUDE_PX;
         }
 
-        g.save();
-        g.translate(LOGICAL_WIDTH * 0.5 + bannerShiftX + shakeX, BANNER_CENTER_Y + shakeY);
-        g.rotate(BANNER_SLANT_DEG);
+        // 1. 底层：漫撕风斜切横幅（1360px 宽延出左右屏外，右侧快速横向切入展开）
+        double bannerT = easeOutCubic(clamp01(elapsed / BANNER_IN_END));
+        double bannerDx = (1.0 - bannerT) * 1280.0;
+        double bannerScaleY = 0.72 + 0.28 * bannerT;
+        drawBannerLayer(g, LOGICAL_WIDTH * 0.5 + bannerDx + shakeX, BANNER_CENTER_Y + shakeY,
+                1.0, bannerScaleY, 1.0);
 
-        // 3. 发光外层锯齿边 + 纯黑平行四边形底条幅 + 主题色微光暗衬
-        drawGlowingSawtoothEdges(g, accent, glow);
-        g.setFill(COLOR_BANNER_BLACK);
-        g.fillPolygon(BANNER_FILL_X, BANNER_FILL_Y, 4);
-        g.setFill(tint);
-        g.fillPolygon(BANNER_FILL_X, BANNER_FILL_Y, 4);
-
-        // 4. 22 条高速斜向速度线
-        drawSpeedLines(g, accent, elapsed);
-
-        // 5. 条幅内霸屏半身特写立绘（480×480 占满左中 50% 视觉权重）与大字（0.10~0.48s 激活）
-        if (elapsed >= SLIDE_IN_END) {
-            double holdTime = elapsed - SLIDE_IN_END;
-            double portraitT = clamp01(holdTime / 0.16);
-            double portraitShiftX = -PORTRAIT_SLIDE_DIST * (1.0 - easeOutCubic(portraitT));
-
-            g.save();
-            g.beginPath();
-            g.rect(-BANNER_HALF_SPAN_X, -BANNER_HALF_HEIGHT, BANNER_HALF_SPAN_X * 2.0, BANNER_HALF_HEIGHT * 2.0);
-            g.clip();
-            renderPortrait(g, -260.0 + portraitShiftX, 16.0, accent);
-            g.restore();
-
-            // 右侧大字弹性缩放砸出（1.48x -> 1.0x）
-            double textT = clamp01(holdTime / 0.14);
-            double textScale = 1.48 - 0.48 * easeOutBack(textT);
-            double textAlpha = clamp01(holdTime / 0.06);
-            renderArtHeadline(g, 245.0, 14.0, textScale, textAlpha, accent, title, subtitle);
+        // 2. 中层：07 漫撕半身立绘破框（无顶部裁剪，左侧高速滑入刹车 dx: -90 -> 0，轻微推进 1.00 -> 1.05）
+        if (elapsed >= PORTRAIT_IN_START) {
+            double pInT = easeOutCubic(clamp01((elapsed - PORTRAIT_IN_START) / (PORTRAIT_IN_END - PORTRAIT_IN_START)));
+            double pHoldT = clamp01((elapsed - PORTRAIT_IN_START) / (IMPACT_TIME - PORTRAIT_IN_START));
+            double pDx = -90.0 * (1.0 - pInT);
+            double pScale = 1.00 + 0.05 * pHoldT;
+            double pAlpha = clamp01((elapsed - PORTRAIT_IN_START) / 0.06);
+            drawPortraitLayer(g, PORTRAIT_CENTER_X + pDx + shakeX * 0.65, PORTRAIT_CENTER_Y + shakeY * 0.55,
+                    pScale, pAlpha);
         }
 
-        // 6. 上下双层锐利主亮线收边（主题色 + 纯白内锋）
-        g.setStroke(accent);
-        g.setLineWidth(5.5);
-        g.strokeLine(-BANNER_HALF_SPAN_X, -BANNER_HALF_HEIGHT, BANNER_HALF_SPAN_X, -BANNER_HALF_HEIGHT);
-        g.strokeLine(-BANNER_HALF_SPAN_X, BANNER_HALF_HEIGHT, BANNER_HALF_SPAN_X, BANNER_HALF_HEIGHT);
-        g.setStroke(COLOR_PURE_WHITE);
-        g.setLineWidth(1.8);
-        g.strokeLine(-BANNER_HALF_SPAN_X, -BANNER_HALF_HEIGHT + 4.0, BANNER_HALF_SPAN_X, -BANNER_HALF_HEIGHT + 4.0);
-        g.strokeLine(-BANNER_HALF_SPAN_X, BANNER_HALF_HEIGHT - 4.0, BANNER_HALF_SPAN_X, BANNER_HALF_HEIGHT - 4.0);
-
-        g.restore();
+        // 3. 顶层：三主题刀锋艺术字对冲（右侧反向高速切入 dx: +110 -> 0，轻微过冲回弹）
+        if (elapsed >= TITLE_IN_START) {
+            double tIn = clamp01((elapsed - TITLE_IN_START) / (TITLE_IN_END - TITLE_IN_START));
+            double tEase = easeOutBack(tIn);
+            double tDx = 110.0 * (1.0 - tEase);
+            double tScale = 1.14 - 0.14 * tEase;
+            double tAlpha = clamp01((elapsed - TITLE_IN_START) / 0.05);
+            drawTitleLayer(g, TITLE_CENTER_X + tDx + shakeX * 1.1, TITLE_CENTER_Y + shakeY * 0.9,
+                    tScale, tAlpha);
+        }
     }
 
-    private void renderTearOutAndFlash(GraphicsContext g,
-                                       Color accent,
-                                       Color glow,
-                                       Color tint,
-                                       String title,
-                                       String subtitle) {
-        double tearProgress = clamp01((elapsed - IMPACT_TIME) / (TOTAL_DURATION - IMPACT_TIME));
-        double tearEase = tearProgress * tearProgress;
-        double fadeAlpha = 1.0 - tearProgress;
+    private void renderExitAndFlash(GraphicsContext g) {
+        double outT = clamp01((elapsed - IMPACT_TIME) / (TOTAL_DURATION - IMPACT_TIME));
+        double outEase = outT * outT;
+        double fadeAlpha = 1.0 - outT;
 
-        // 1. 黑幕淡出
-        g.setFill(Color.rgb(4, 7, 12, 0.55 * fadeAlpha));
+        // 黑幕淡出
+        g.setGlobalAlpha(0.58 * fadeAlpha);
+        g.setFill(COLOR_SCRIM);
         g.fillRect(0.0, 0.0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
 
-        // 2. 条幅沿中线撕裂为上下两半并反向飞出
-        double splitGap = tearEase * 290.0;
-        double driftX = tearEase * 140.0;
+        // 三层视差微扩分离退场
+        drawBannerLayer(g, LOGICAL_WIDTH * 0.5, BANNER_CENTER_Y,
+                1.0 + 0.07 * outEase, 1.0 + 0.07 * outEase, fadeAlpha);
+        drawPortraitLayer(g, PORTRAIT_CENTER_X - 36.0 * outEase, PORTRAIT_CENTER_Y,
+                1.05 + 0.03 * outEase, fadeAlpha);
+        drawTitleLayer(g, TITLE_CENTER_X + 44.0 * outEase, TITLE_CENTER_Y,
+                1.0 + 0.08 * outEase, fadeAlpha);
 
-        // 上半条幅向上左撕裂
-        g.save();
-        g.setGlobalAlpha(fadeAlpha);
-        g.translate(LOGICAL_WIDTH * 0.5 - driftX, BANNER_CENTER_Y - splitGap);
-        g.rotate(BANNER_SLANT_DEG);
-        g.beginPath();
-        g.rect(-BANNER_HALF_SPAN_X, -BANNER_HALF_HEIGHT - 24.0, BANNER_HALF_SPAN_X * 2.0, BANNER_HALF_HEIGHT + 24.0);
-        g.clip();
-        drawGlowingSawtoothEdges(g, accent, glow);
-        g.setFill(COLOR_BANNER_BLACK);
-        g.fillPolygon(BANNER_FILL_X, BANNER_FILL_Y, 4);
-        g.setFill(tint);
-        g.fillPolygon(BANNER_FILL_X, BANNER_FILL_Y, 4);
-        drawSpeedLines(g, accent, elapsed);
-        renderPortrait(g, -260.0, 16.0, accent);
-        renderArtHeadline(g, 245.0, 14.0, 1.0 + tearEase * 0.14, 1.0, accent, title, subtitle);
-        g.setStroke(accent);
-        g.setLineWidth(5.5);
-        g.strokeLine(-BANNER_HALF_SPAN_X, -BANNER_HALF_HEIGHT, BANNER_HALF_SPAN_X, -BANNER_HALF_HEIGHT);
-        g.setStroke(COLOR_BANNER_SPLIT_EDGE);
-        g.setLineWidth(2.6);
-        g.strokeLine(-BANNER_HALF_SPAN_X, -1.0, BANNER_HALF_SPAN_X, -1.0);
-        g.restore();
-
-        // 下半条幅向下右撕裂
-        g.save();
-        g.setGlobalAlpha(fadeAlpha);
-        g.translate(LOGICAL_WIDTH * 0.5 + driftX, BANNER_CENTER_Y + splitGap);
-        g.rotate(BANNER_SLANT_DEG);
-        g.beginPath();
-        g.rect(-BANNER_HALF_SPAN_X, 0.0, BANNER_HALF_SPAN_X * 2.0, BANNER_HALF_HEIGHT + 24.0);
-        g.clip();
-        drawGlowingSawtoothEdges(g, accent, glow);
-        g.setFill(COLOR_BANNER_BLACK);
-        g.fillPolygon(BANNER_FILL_X, BANNER_FILL_Y, 4);
-        g.setFill(tint);
-        g.fillPolygon(BANNER_FILL_X, BANNER_FILL_Y, 4);
-        drawSpeedLines(g, accent, elapsed);
-        renderPortrait(g, -260.0, 16.0, accent);
-        renderArtHeadline(g, 245.0, 14.0, 1.0 + tearEase * 0.14, 1.0, accent, title, subtitle);
-        g.setStroke(accent);
-        g.setLineWidth(5.5);
-        g.strokeLine(-BANNER_HALF_SPAN_X, BANNER_HALF_HEIGHT, BANNER_HALF_SPAN_X, BANNER_HALF_HEIGHT);
-        g.setStroke(COLOR_BANNER_SPLIT_EDGE);
-        g.setLineWidth(2.6);
-        g.strokeLine(-BANNER_HALF_SPAN_X, 1.0, BANNER_HALF_SPAN_X, 1.0);
-        g.restore();
-
-        // 3. 0.48~0.513s 全屏 2 帧纯白爆发闪帧
+        // 0.48~0.513s 全屏 2 帧纯白爆发闪帧（无缝衔接 0.48s onImpact 全屏大招特效）
         if (elapsed <= FLASH_END_TIME) {
             double flashT = clamp01((elapsed - IMPACT_TIME) / (FLASH_END_TIME - IMPACT_TIME));
-            double flashAlpha = 0.96 - flashT * 0.45;
+            double flashAlpha = 0.90 - flashT * 0.45;
             g.setGlobalAlpha(flashAlpha);
             g.setFill(COLOR_PURE_WHITE);
             g.fillRect(0.0, 0.0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
-            g.setGlobalAlpha(1.0);
-        }
-    }
-
-    private void drawGlowingSawtoothEdges(GraphicsContext g, Color accent, Color glow) {
-        // 用粗半透明折线模拟外发光（避免 setEffect 离屏拷贝开销）
-        g.setStroke(glow);
-        g.setLineWidth(12.0);
-        g.strokePolyline(TOP_EDGE_X, TOP_EDGE_Y, TOP_EDGE_X.length);
-        g.strokePolyline(BOTTOM_EDGE_X, BOTTOM_EDGE_Y, BOTTOM_EDGE_X.length);
-
-        g.setFill(accent);
-        g.fillPolygon(TOP_EDGE_X, TOP_EDGE_Y, TOP_EDGE_X.length);
-        g.fillPolygon(BOTTOM_EDGE_X, BOTTOM_EDGE_Y, BOTTOM_EDGE_X.length);
-    }
-
-    private void drawSpeedLines(GraphicsContext g, Color accent, double timeSec) {
-        double wrapSpan = BANNER_HALF_SPAN_X * 2.0 + 480.0;
-        for (int i = 0; i < SPEED_LINE_COUNT; i++) {
-            double y = SPEED_LINE_Y[i];
-            double len = SPEED_LINE_LEN[i];
-            double raw = (timeSec * SPEED_LINE_SPEED[i] + i * 213.0) % wrapSpan;
-            double xRight = BANNER_HALF_SPAN_X + 240.0 - raw;
-            double xLeft = xRight - len;
-
-            g.setGlobalAlpha(SPEED_LINE_ALPHA[i]);
-            g.setStroke((i % 3 == 0) ? COLOR_PURE_WHITE : accent);
-            g.setLineWidth(SPEED_LINE_WIDTH[i]);
-            g.strokeLine(xLeft, y, xRight, y);
         }
         g.setGlobalAlpha(1.0);
     }
 
-    private void renderPortrait(GraphicsContext g, double cx, double cy, Color accent) {
-        Image portrait = null;
-        if (assetManager != null) {
-            Optional<Image> imgOpt = assetManager.getImage(CUTIN_SPRITE_KEY);
-            if (imgOpt.isPresent()) {
-                portrait = imgOpt.get();
-            }
+    private void drawBannerLayer(GraphicsContext g, double cx, double cy,
+                                 double scaleX, double scaleY, double alpha) {
+        if (alpha <= 0.005) {
+            return;
         }
-
+        Image banner = resolveImage(AssetManager.UI_CUTIN_BANNER_BG);
         g.save();
+        g.setGlobalAlpha(alpha);
         g.translate(cx, cy);
-        // 反向微旋使人物在倾斜条幅内保持挺拔动势
-        g.rotate(-BANNER_SLANT_DEG * 0.45);
-
-        if (portrait != null) {
-            // 480×480 霸屏半身特写：人脸双目护目镜与抬手星盘占满左中 50% 视觉权重（全量纯 SRC_OVER）
-            double targetH = PORTRAIT_DRAW_SIZE;
-            double aspect = portrait.getHeight() > 0.0 ? (portrait.getWidth() / portrait.getHeight()) : 1.0;
-            double targetW = targetH * aspect;
-            g.drawImage(portrait, -targetW * 0.50, -218.0, targetW, targetH);
-
-            // 贯穿双目护目镜的锐利青白水平光闪拉丝（外层荧光青 + 内芯纯白锋芒）
-            g.setFill(COLOR_VISOR_CYAN);
-            g.setGlobalAlpha(0.50);
-            g.fillPolygon(VISOR_FLARE_X, VISOR_FLARE_Y, 4);
-            g.setFill(COLOR_VISOR_CORE);
-            g.setGlobalAlpha(0.95);
-            g.fillPolygon(VISOR_NEEDLE_X, VISOR_NEEDLE_Y, 4);
-            g.setGlobalAlpha(1.0);
+        g.scale(scaleX, scaleY);
+        if (banner != null && banner.getWidth() > 0.0 && banner.getHeight() > 0.0) {
+            double aspect = banner.getHeight() / banner.getWidth();
+            double drawW = BANNER_TARGET_W;
+            double drawH = Math.min(BANNER_MAX_H, drawW * aspect);
+            g.drawImage(banner, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
         } else {
-            // 高对比矢量剪影兜底：兜帽深色剪影 + 琥珀呼吸面罩 + 荧光青目横贯高光条
-            g.setFill(accent);
-            g.setGlobalAlpha(0.22);
-            g.fillOval(-150.0, -135.0, 300.0, 270.0);
-            g.setGlobalAlpha(1.0);
-
-            g.setFill(COLOR_SILHOUETTE_DARK);
-            g.fillPolygon(HOOD_X, HOOD_Y, HOOD_X.length);
-            g.setStroke(COLOR_SILHOUETTE_RIM);
+            // 仅无图/无头环境极简兜底
+            g.setFill(COLOR_FALLBACK_DARK);
+            g.fillRect(-BANNER_TARGET_W * 0.5, -BANNER_HALF_HEIGHT, BANNER_TARGET_W, BANNER_HALF_HEIGHT * 2.0);
+            g.setStroke(COLOR_FALLBACK_RIM);
             g.setLineWidth(3.0);
-            g.strokePolygon(HOOD_X, HOOD_Y, HOOD_X.length);
-
-            g.setFill(COLOR_SILHOUETTE_MID);
-            g.fillPolygon(FACE_SHADOW_X, FACE_SHADOW_Y, FACE_SHADOW_X.length);
-
-            // 琥珀呼吸面罩与散热格栅
-            g.setFill(COLOR_MASK_AMBER);
-            g.fillPolygon(MASK_X, MASK_Y, MASK_X.length);
-            g.setStroke(COLOR_MASK_AMBER_DARK);
-            g.setLineWidth(2.6);
-            g.strokePolygon(MASK_X, MASK_Y, MASK_X.length);
-            g.strokeLine(-26, 30, 36, 34);
-            g.strokeLine(-20, 44, 30, 48);
-            g.strokeLine(-12, 58, 22, 60);
-
-            // 荧光青目横贯高光条与破框锋芒
-            g.setFill(COLOR_VISOR_CYAN);
-            g.setGlobalAlpha(0.32);
-            g.fillPolygon(VISOR_FLARE_X, VISOR_FLARE_Y, 4);
-            g.setGlobalAlpha(1.0);
-            g.fillPolygon(VISOR_BAR_X, VISOR_BAR_Y, 4);
-            g.setFill(COLOR_VISOR_CORE);
-            g.fillRect(-48.0, -21.0, 128.0, 5.5);
+            g.strokeLine(-BANNER_TARGET_W * 0.5, -BANNER_HALF_HEIGHT, BANNER_TARGET_W * 0.5, -BANNER_HALF_HEIGHT);
+            g.strokeLine(-BANNER_TARGET_W * 0.5, BANNER_HALF_HEIGHT, BANNER_TARGET_W * 0.5, BANNER_HALF_HEIGHT);
         }
-
         g.restore();
     }
 
-    private void renderArtHeadline(GraphicsContext g,
-                                   double cx,
-                                   double cy,
-                                   double scale,
-                                   double alpha,
-                                   Color accent,
-                                   String title,
-                                   String subtitle) {
+    private void drawPortraitLayer(GraphicsContext g, double cx, double cy, double scale, double alpha) {
+        if (alpha <= 0.005) {
+            return;
+        }
+        Image portrait = resolveImage(CUTIN_SPRITE_KEY);
+        if (portrait == null || portrait.getWidth() <= 0.0 || portrait.getHeight() <= 0.0) {
+            return;
+        }
+        double aspect = portrait.getWidth() / portrait.getHeight();
+        double drawH = PORTRAIT_TARGET_H;
+        double drawW = drawH * aspect;
         g.save();
+        g.setGlobalAlpha(alpha);
         g.translate(cx, cy);
         g.scale(scale, scale);
-        g.setGlobalAlpha(alpha);
-        g.setTextAlign(TextAlignment.CENTER);
-
-        // 顶部小铭牌标签
-        g.setFill(accent);
-        g.fillRect(-260.0, -68.0, 198.0, 22.0);
-        g.setFill(COLOR_BANNER_BLACK);
-        g.setFont(FONT_TAG);
-        g.fillText("PIONEER-07 // OVERDRIVE", -161.0, -52.0);
-
-        // P5 式双层描边 + 硬阴影艺术大字（厚黑描边 -> 深黑偏移底 -> 主题色偏移 -> 纯白核心）
-        g.setFont(FONT_TITLE);
-        g.setStroke(COLOR_BANNER_BLACK);
-        g.setLineWidth(9.0);
-        g.strokeText(title, 4.0, 4.0);
-        g.setFill(COLOR_SHADOW_TEXT);
-        g.fillText(title, 8.0, 8.0);
-
-        g.setStroke(accent);
-        g.setLineWidth(4.0);
-        g.strokeText(title, 2.5, 2.5);
-        g.setFill(accent);
-        g.fillText(title, 3.0, 3.0);
-
-        g.setFill(COLOR_PURE_WHITE);
-        g.fillText(title, 0.0, 0.0);
-
-        // 主题色动能下划线与副标题
-        g.setFill(accent);
-        g.fillRect(-290.0, 24.0, 580.0, 6.0);
-        g.setFill(COLOR_PURE_WHITE);
-        g.fillRect(-290.0, 24.0, 175.0, 6.0);
-
-        g.setFont(FONT_SUBTITLE);
-        g.setStroke(COLOR_BANNER_BLACK);
-        g.setLineWidth(3.5);
-        g.strokeText(subtitle, 0.0, 54.0);
-        g.setFill(accent);
-        g.fillText(subtitle, 0.0, 54.0);
-
+        g.drawImage(portrait, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
         g.restore();
     }
 
-    private static Color getAccentColor(Theme theme) {
+    private void drawTitleLayer(GraphicsContext g, double cx, double cy, double scale, double alpha) {
+        if (alpha <= 0.005) {
+            return;
+        }
+        String key = resolveTitleAssetKey(activeTheme);
+        Image titleImg = resolveImage(key);
+        if (titleImg == null || titleImg.getWidth() <= 0.0 || titleImg.getHeight() <= 0.0) {
+            return;
+        }
+        double aspect = titleImg.getHeight() / titleImg.getWidth();
+        double drawW = TITLE_TARGET_W;
+        double drawH = drawW * aspect;
+        g.save();
+        g.setGlobalAlpha(alpha);
+        g.translate(cx, cy);
+        g.scale(scale, scale);
+        g.drawImage(titleImg, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
+        g.restore();
+    }
+
+    /** 按灰纹主题映射刀锋艺术字资源键名。 */
+    public static String resolveTitleAssetKey(Theme theme) {
+        if (theme == null) {
+            return AssetManager.UI_CUTIN_TITLE_BEACON;
+        }
         return switch (theme) {
-            case PURIFY -> ACCENT_PURIFY;
-            case SYMBIOSIS -> ACCENT_SYMBIOSIS;
-            case RESONANCE -> ACCENT_RESONANCE;
+            case PURIFY -> AssetManager.UI_CUTIN_TITLE_PURIFY;
+            case SYMBIOSIS -> AssetManager.UI_CUTIN_TITLE_MOSS;
+            case RESONANCE -> AssetManager.UI_CUTIN_TITLE_BEACON;
         };
     }
 
-    private static Color getGlowColor(Theme theme) {
-        return switch (theme) {
-            case PURIFY -> GLOW_PURIFY;
-            case SYMBIOSIS -> GLOW_SYMBIOSIS;
-            case RESONANCE -> GLOW_RESONANCE;
-        };
-    }
-
-    private static Color getTintColor(Theme theme) {
-        return switch (theme) {
-            case PURIFY -> TINT_PURIFY;
-            case SYMBIOSIS -> TINT_SYMBIOSIS;
-            case RESONANCE -> TINT_RESONANCE;
-        };
-    }
-
-    private static String getTitleText(Theme theme) {
-        return switch (theme) {
-            case PURIFY -> TITLE_PURIFY;
-            case SYMBIOSIS -> TITLE_SYMBIOSIS;
-            case RESONANCE -> TITLE_RESONANCE;
-        };
-    }
-
-    private static String getSubtitleText(Theme theme) {
-        return switch (theme) {
-            case PURIFY -> SUB_PURIFY;
-            case SYMBIOSIS -> SUB_SYMBIOSIS;
-            case RESONANCE -> SUB_RESONANCE;
-        };
+    private Image resolveImage(String key) {
+        if (assetManager == null || key == null) {
+            return null;
+        }
+        Optional<Image> opt = assetManager.getImage(key);
+        return opt.orElse(null);
     }
 
     private static double easeOutCubic(double t) {

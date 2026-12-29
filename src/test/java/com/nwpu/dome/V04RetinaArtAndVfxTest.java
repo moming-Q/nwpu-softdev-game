@@ -44,7 +44,7 @@ class V04RetinaArtAndVfxTest {
         // 12 张精灵图（含单图、Cut-in 与动作表）
         assertImageSize(manager, AssetKeys.CHAR_LOWER_VANGUARD, 512, 512);
         assertImageSize(manager, AssetKeys.CHAR_UPPER_CAPTAIN, 416, 528);
-        assertImageSize(manager, AssetManager.SPRITE_CAPTAIN_CUTIN, 1024, 1024);
+        assertImageSize(manager, AssetManager.SPRITE_CAPTAIN_CUTIN, 1200, 800);
         assertImageSize(manager, AssetKeys.PROP_BEACON_TOWER, 408, 528);
         assertImageSize(manager, AssetKeys.ENEMY_ASH_MITE, 512, 512);
         assertImageSize(manager, AssetKeys.ENEMY_FLASH_MOTH, 512, 512);
@@ -52,15 +52,15 @@ class V04RetinaArtAndVfxTest {
         assertImageSize(manager, AssetKeys.ENEMY_RUST_HOUND, 512, 512);
         assertImageSize(manager, AssetKeys.BOSS_TIDE_THROAT, 768, 768);
 
-        // 3 张多帧精灵表精确切片 + 受击闪白帧 + 冷青残影剪影帧
-        assertSheetFrames(manager, AssetManager.SHEET_VANGUARD_RUN, 4, 512, 512);
-        assertSheetFrames(manager, AssetManager.SHEET_VANGUARD_ATTACK, 3, 512, 512);
+        // 3 张多帧精灵表精确切片 + 受击闪白帧 + 冷青残影剪影帧（v0.7.3 升级 6/6/3）
+        assertSheetFrames(manager, AssetManager.SHEET_VANGUARD_RUN, 6, 512, 512);
+        assertSheetFrames(manager, AssetManager.SHEET_VANGUARD_ATTACK, 6, 512, 512);
         assertSheetFrames(manager, AssetManager.SHEET_BOSS_TIDE_THROAT, 3, 768, 768);
 
         assertTrue(manager.getHitFlashImage(AssetKeys.BOSS_TIDE_THROAT).isPresent());
         assertTrue(manager.getSpriteSheetHitFlashFrames(AssetManager.SHEET_BOSS_TIDE_THROAT, 3).isPresent());
         assertTrue(manager.getCyanSilhouetteImage(AssetKeys.CHAR_LOWER_VANGUARD).isPresent());
-        assertTrue(manager.getSpriteSheetCyanSilhouetteFrames(AssetManager.SHEET_VANGUARD_RUN, 4).isPresent());
+        assertTrue(manager.getSpriteSheetCyanSilhouetteFrames(AssetManager.SHEET_VANGUARD_RUN, 6).isPresent());
     }
 
     @Test
@@ -102,7 +102,7 @@ class V04RetinaArtAndVfxTest {
         assertFalse(arena.isBossCharging());
         assertEquals(0.0, arena.getBossChargeProgress(), 1e-9);
 
-        assertEquals(4, SpriteRenderer.VanguardAnimState.values().length);
+        assertEquals(5, SpriteRenderer.VanguardAnimState.values().length);
 
         GameJuiceManager juice = new GameJuiceManager(new Random(123L));
         juice.setAssetManager(new AssetManager());

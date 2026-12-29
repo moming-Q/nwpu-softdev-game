@@ -230,13 +230,7 @@ public final class ParallaxBackgroundRenderer {
 
         if (fullLevelBg.isPresent()) {
             drawCoverImage(g, fullLevelBg.get(), W, H);
-            // 极轻柔地面参考线（暗墨压边 + 低透明冷青微光，避免亮荧光条割裂手绘地面）
-            g.setStroke(LANE_SOFT_INK);
-            g.setLineWidth(3.0);
-            g.strokeLine(0.0, LANE_Y + 1.0, W, LANE_Y + 1.0);
-            g.setStroke(LANE_SOFT_CYAN);
-            g.setLineWidth(1.0);
-            g.strokeLine(0.0, LANE_Y, W, LANE_Y);
+            // 整图关卡背景不再绘制贯穿全屏的青色地面参考线，保持手绘地表纯净
         } else {
             renderFarLayer(g, ashMark, bossPhase, elapsedSeconds);
             renderMidLayer(g, elapsedSeconds);

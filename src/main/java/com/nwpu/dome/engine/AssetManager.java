@@ -64,6 +64,8 @@ public final class AssetManager {
     public static final String SHEET_VANGUARD_ATTACK = "sprites/pioneer_vanguard_attack_sheet.png";
     /** 阿锈跳跃 2 帧动作精灵表热插拔逻辑键名（上升 F0 / 下落 F1，缺图自动回退 IDLE）。 */
     public static final String SHEET_VANGUARD_JUMP = "sprites/pioneer_vanguard_jump_sheet.png";
+    /** 阿锈铁壁弹反 3 帧动作精灵表热插拔逻辑键名（起架 F0 / 爆闪招架 F1 / 震返稳持 F2）。 */
+    public static final String SHEET_VANGUARD_PARRY = "sprites/pioneer_vanguard_parry_sheet.png";
     /** 高台拓荒者 07 出牌施法 3 帧动作精灵表热插拔逻辑键名（缺图自动回退前倾法阵态）。 */
     public static final String SHEET_CAPTAIN_CAST = "sprites/pioneer_07_cast_sheet.png";
     /** 落灰原 4 种常规怪动态行走精灵表热插拔逻辑键名（自动适配 3 帧或 4 帧，有图即停用旧版旋转摇摆）。 */
@@ -72,10 +74,46 @@ public final class AssetManager {
     public static final String SHEET_ENEMY_SPORE_RAT = "sprites/enemy_spore_rat_sheet.png";
     public static final String SHEET_ENEMY_RUST_HOUND = "sprites/enemy_rust_hound_sheet.png";
     public static final String SHEET_BOSS_TIDE_THROAT = "sprites/boss_tide_throat_3frame_sheet.png";
+    /** 潮喉 Boss 蓄力抬剑 4 帧精灵表热插拔逻辑键名（缺图回退旧 3 帧表）。 */
+    public static final String SHEET_BOSS_TIDE_THROAT_CHARGE = "sprites/boss_tide_throat_charge_sheet.png";
     /** 潮喉 Boss 行走多帧精灵表热插拔逻辑键名（缺图时自动回退至重步踏地律动）。 */
     public static final String SHEET_BOSS_TIDE_THROAT_WALK = "sprites/boss_tide_throat_walk_sheet.png";
     /** 潮喉 Boss 巨剑轰砸插地终结帧（768×768 透明 RGBA，攻击态 0.48..0.84 优先展示）。 */
     public static final String BOSS_TIDE_THROAT_SLAM = "sprites/boss_tide_throat_slam.png";
+
+    /** 11 项 Flow (Nano Banana 3) 高质感 UI 美术组件热插拔逻辑键名（有图自动贴图，无图精致回落）。 */
+    public static final String UI_TITLE_LOGO = "ui/title_logo_above_the_dome.png";
+    public static final String UI_AUGMENT_MODAL_FRAME = "ui/augment_modal_frame.png";
+    public static final String UI_AUGMENT_CARD_FRAME = "ui/augment_card_frame.png";
+    public static final String UI_BADGE_AUGMENT_MELEE = "ui/badge_augment_melee.png";
+    public static final String UI_BADGE_AUGMENT_MOBILITY = "ui/badge_augment_mobility.png";
+    public static final String UI_BADGE_AUGMENT_STRATEGY = "ui/badge_augment_strategy.png";
+    public static final String UI_BTN_PRIMARY_PLATE = "ui/btn_primary_plate.png";
+    public static final String UI_BTN_SECONDARY_PLATE = "ui/btn_secondary_plate.png";
+    public static final String UI_RESULT_BANNER_WIN = "ui/result_banner_win.png";
+    public static final String UI_RESULT_BANNER_LOSS = "ui/result_banner_loss.png";
+    public static final String UI_ORNATE_DIVIDER = "ui/ornate_divider.png";
+
+    /** 2D 漫撕风三层视差大招 Cut-in 组件（横幅底图 + 三主题刀锋艺术字，纯 SRC_OVER 零黑框）。 */
+    public static final String UI_CUTIN_BANNER_BG = "ui/cutin_banner_bg.png";
+    public static final String UI_CUTIN_TITLE_PURIFY = "ui/cutin_title_purify.png";
+    public static final String UI_CUTIN_TITLE_BEACON = "ui/cutin_title_beacon.png";
+    public static final String UI_CUTIN_TITLE_MOSS = "ui/cutin_title_moss.png";
+
+    /** 全部 Flow UI 美术热插拔槽位清单。 */
+    public static final List<String> KNOWN_FLOW_UI_KEYS = List.of(
+            UI_TITLE_LOGO,
+            UI_AUGMENT_MODAL_FRAME,
+            UI_AUGMENT_CARD_FRAME,
+            UI_BADGE_AUGMENT_MELEE,
+            UI_BADGE_AUGMENT_MOBILITY,
+            UI_BADGE_AUGMENT_STRATEGY,
+            UI_BTN_PRIMARY_PLATE,
+            UI_BTN_SECONDARY_PLATE,
+            UI_RESULT_BANNER_WIN,
+            UI_RESULT_BANNER_LOSS,
+            UI_ORNATE_DIVIDER
+    );
 
     /** 16 张严格对齐 data.sql card_def.id 的 2:3 哥特塔罗进化卡面 ID 清单（101–308）。 */
     public static final int[] KNOWN_CARD_ART_IDS = {
@@ -85,15 +123,19 @@ public final class AssetManager {
             305, 306, 307, 308
     };
 
-    /** 需在启动期预热切片、闪白与纯黑剪影的多帧动态动作精灵表（共 7 套）。 */
+    /** 需在启动期预热切片、闪白与纯黑剪影的多帧动态动作精灵表（共 11 套）。 */
     private static final List<String> KNOWN_DYNAMIC_SHEET_KEYS = List.of(
+            SHEET_VANGUARD_RUN,
+            SHEET_VANGUARD_ATTACK,
             SHEET_VANGUARD_JUMP,
+            SHEET_VANGUARD_PARRY,
             SHEET_CAPTAIN_CAST,
             SHEET_ENEMY_ASH_MITE,
             SHEET_ENEMY_FLASH_MOTH,
             SHEET_ENEMY_SPORE_RAT,
             SHEET_ENEMY_RUST_HOUND,
-            SHEET_BOSS_TIDE_THROAT_WALK
+            SHEET_BOSS_TIDE_THROAT_WALK,
+            SHEET_BOSS_TIDE_THROAT_CHARGE
     );
 
     /** 图标、背景、Cut-in 立绘与动作表预加载清单（仅缓存原图，缺图静默跳过）。 */
@@ -115,16 +157,33 @@ public final class AssetManager {
             SHEET_VANGUARD_RUN,
             SHEET_VANGUARD_ATTACK,
             SHEET_VANGUARD_JUMP,
+            SHEET_VANGUARD_PARRY,
             SHEET_CAPTAIN_CAST,
             SHEET_ENEMY_ASH_MITE,
             SHEET_ENEMY_FLASH_MOTH,
             SHEET_ENEMY_SPORE_RAT,
             SHEET_ENEMY_RUST_HOUND,
             SHEET_BOSS_TIDE_THROAT,
-            SHEET_BOSS_TIDE_THROAT_WALK
+            SHEET_BOSS_TIDE_THROAT_WALK,
+            SHEET_BOSS_TIDE_THROAT_CHARGE,
+            UI_TITLE_LOGO,
+            UI_AUGMENT_MODAL_FRAME,
+            UI_AUGMENT_CARD_FRAME,
+            UI_BADGE_AUGMENT_MELEE,
+            UI_BADGE_AUGMENT_MOBILITY,
+            UI_BADGE_AUGMENT_STRATEGY,
+            UI_BTN_PRIMARY_PLATE,
+            UI_BTN_SECONDARY_PLATE,
+            UI_RESULT_BANNER_WIN,
+            UI_RESULT_BANNER_LOSS,
+            UI_ORNATE_DIVIDER,
+            UI_CUTIN_BANNER_BG,
+            UI_CUTIN_TITLE_PURIFY,
+            UI_CUTIN_TITLE_BEACON,
+            UI_CUTIN_TITLE_MOSS
     );
 
-    /** 9 套高精手绘 RGBA VFX 序列帧预加载清单（启动阶段自动切帧缓存，实战零卡顿）。 */
+    /** 15 套高精手绘 RGBA VFX 贴图与序列帧预加载清单（启动阶段自动切帧缓存，实战零卡顿）。 */
     private static final List<String> KNOWN_VFX_FLIPBOOK_KEYS = List.of(
             VfxFlipbookEngine.VFX_HEAT_PILLAR,
             VfxFlipbookEngine.VFX_SPORE_BURST,
@@ -134,7 +193,13 @@ public final class AssetManager {
             VfxFlipbookEngine.VFX_HIT_IMPACT,
             VfxFlipbookEngine.VFX_BREAK_IMPACT,
             VfxFlipbookEngine.VFX_PROJ_FIRE,
-            VfxFlipbookEngine.VFX_PROJ_ACID
+            VfxFlipbookEngine.VFX_PROJ_ACID,
+            VfxFlipbookEngine.VFX_ENEMY_SHIELD_LOOP,
+            VfxFlipbookEngine.VFX_CHARGE_TELEGRAPH,
+            VfxFlipbookEngine.VFX_PARRY_FLASH,
+            VfxFlipbookEngine.VFX_BEACON_SHIELD_LOOP,
+            VfxFlipbookEngine.VFX_WIND_VORTEX,
+            VfxFlipbookEngine.VFX_BLADE_ENCHANT_LOOP
     );
 
     /** 全部已知场景分层、角色、设施、怪物及 Boss 砸地逻辑贴图键名（共 12 项）。 */
@@ -163,6 +228,13 @@ public final class AssetManager {
     private final Map<String, Image[]> spriteSheetCyanSilhouetteCache = new HashMap<>();
     private final Map<String, Image[]> autoFlipbookCache = new HashMap<>();
     private final Map<String, Image[]> autoFlipbookHitFlashCache = new HashMap<>();
+    private final Map<String, Image[]> autoFlipbookCyanSilhouetteCache = new HashMap<>();
+    /** 16:9 专属大招宽幅特效（不纳入自动方格切帧列表，避免 1.78 宽高比误切 2 帧）。 */
+    private static final List<String> KNOWN_ULTIMATE_VFX_KEYS = List.of(
+            VfxFlipbookEngine.VFX_ULT_PURIFY,
+            VfxFlipbookEngine.VFX_ULT_BEACON,
+            VfxFlipbookEngine.VFX_ULT_MOSS
+    );
     private Image softGlowOrb;
     private Image painterlyCloudPuff;
     private Image crescentSlashTex;
@@ -182,6 +254,9 @@ public final class AssetManager {
                 return Optional.empty();
             }
             Image img = new Image(in);
+            if (VfxFlipbookEngine.VFX_ENEMY_SHIELD_LOOP.equals(assetKey)) {
+                img = applyShieldCenterHollowing(img);
+            }
             imageCache.put(assetKey, img);
             return Optional.of(img);
         } catch (Throwable t) {
@@ -489,6 +564,102 @@ public final class AssetManager {
     }
 
     /**
+     * 获取自动横排切帧序列对应的预烘焙“冷青残影剪影帧”数组（自动适配 2/3/4/6 帧精灵表）。
+     * 缺图或无头环境失败时安全返回 {@link Optional#empty()}。
+     */
+    public Optional<Image[]> getAutoFlipbookCyanSilhouetteFrames(String assetKey) {
+        if (assetKey == null || assetKey.isBlank()) {
+            return Optional.empty();
+        }
+        if (autoFlipbookCyanSilhouetteCache.containsKey(assetKey)) {
+            return Optional.ofNullable(autoFlipbookCyanSilhouetteCache.get(assetKey));
+        }
+        Optional<Image[]> framesOpt = getAutoFlipbookFrames(assetKey);
+        if (framesOpt.isEmpty() || framesOpt.get().length == 0) {
+            autoFlipbookCyanSilhouetteCache.put(assetKey, null);
+            return Optional.empty();
+        }
+        try {
+            Image[] srcFrames = framesOpt.get();
+            Image[] cyanFrames = new Image[srcFrames.length];
+            for (int i = 0; i < srcFrames.length; i++) {
+                cyanFrames[i] = buildTintedSilhouette(srcFrames[i], 0.369, 0.918, 0.831, 0.88);
+            }
+            autoFlipbookCyanSilhouetteCache.put(assetKey, cyanFrames);
+            return Optional.of(cyanFrames);
+        } catch (Throwable t) {
+            LOGGER.log(Level.FINE, "预生成自动精灵表冷青残影帧失败: " + assetKey, t);
+            autoFlipbookCyanSilhouetteCache.put(assetKey, null);
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * 对敌方能量护盾穹顶贴图执行中心柔和径向掏透：
+     * 半径 {@code <= 40%} 近乎全透，{@code 40%..65%} 平滑淡入到 {@code 0.18}，
+     * {@code 65%..80%} 恢复至 {@code 1.0}，保留外圈六边形晶格与底圈铭文并确保中心怪物本体 100% 清晰可见。
+     */
+    public static Image applyShieldCenterHollowing(Image source) {
+        if (source == null) {
+            return null;
+        }
+        int w = (int) source.getWidth();
+        int h = (int) source.getHeight();
+        if (w <= 0 || h <= 0) {
+            return source;
+        }
+        PixelReader reader = source.getPixelReader();
+        if (reader == null) {
+            return source;
+        }
+        double cx = w * 0.5;
+        double cy = h * 0.5;
+        double maxR = 0.0;
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int argb = reader.getArgb(x, y);
+                if (((argb >>> 24) & 0xFF) >= 40) {
+                    double d = Math.hypot(x - cx, y - cy);
+                    if (d > maxR) {
+                        maxR = d;
+                    }
+                }
+            }
+        }
+        double domeR = Math.max(Math.min(w, h) * 0.42, maxR);
+        WritableImage out = new WritableImage(w, h);
+        PixelWriter writer = out.getPixelWriter();
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int argb = reader.getArgb(x, y);
+                int a = (argb >>> 24) & 0xFF;
+                if (a == 0) {
+                    writer.setArgb(x, y, 0);
+                    continue;
+                }
+                double normR = Math.hypot(x - cx, y - cy) / domeR;
+                double factor;
+                if (normR <= 0.40) {
+                    factor = 0.02;
+                } else if (normR < 0.65) {
+                    double t = (normR - 0.40) / 0.25;
+                    double smooth = t * t * (3.0 - 2.0 * t);
+                    factor = 0.02 + 0.16 * smooth;
+                } else if (normR < 0.80) {
+                    double t = (normR - 0.65) / 0.15;
+                    double smooth = t * t * (3.0 - 2.0 * t);
+                    factor = 0.18 + 0.82 * smooth;
+                } else {
+                    factor = 1.0;
+                }
+                int na = Math.max(0, Math.min(255, (int) Math.round(a * factor)));
+                writer.setArgb(x, y, (na << 24) | (argb & 0x00FFFFFF));
+            }
+        }
+        return out;
+    }
+
+    /**
      * 若贴图四角均为不透明纯黑底（{@code opacity >= 0.95} 且 {@code max(R,G,B) <= 0.08}），
      * 在加载期一次性将其亮度映射为 Alpha（{@code a = max(R,G,B)}）并提亮 RGB 转为真实透明 RGBA，
      * 使纯黑底定制特效同样可在纯 {@code BlendMode.SRC_OVER} 下零黑框渲染；
@@ -758,6 +929,11 @@ public final class AssetManager {
             if (getImage(key).isPresent()) {
                 loaded++;
                 getAutoFlipbookFrames(key);
+            }
+        }
+        for (String key : KNOWN_ULTIMATE_VFX_KEYS) {
+            if (getImage(key).isPresent()) {
+                loaded++;
             }
         }
         return loaded;

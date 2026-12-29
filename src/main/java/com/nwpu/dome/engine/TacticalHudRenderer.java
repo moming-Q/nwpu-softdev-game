@@ -8,6 +8,7 @@ import com.nwpu.dome.api.EnemyView;
 import com.nwpu.dome.api.GameMode;
 import com.nwpu.dome.combat.LowerPlayerController;
 import com.nwpu.dome.combat.TacticalAugmentSystem;
+import com.nwpu.dome.ui.UiKit;
 import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.effect.BlendMode;
 import javafx.scene.image.Image;
@@ -301,117 +302,77 @@ public final class TacticalHudRenderer {
         g.save();
         g.setGlobalAlpha(hudAlphaScale);
 
-        // ---- 左上紧凑器物组：信标血槽 + 6px 炼金灰纹管 + 右侧蓝尘菱晶(355,36) ----
+        // ---- 左上紧凑器物组：前哨信标 + 生命条 + 蓝尘读数（灰纹已迁至右下归位） ----
         int hp = Math.max(0, world.beaconHp());
         int maxHp = Math.max(1, world.beaconMaxHp());
         double hpRatio = clamp01((double) hp / maxHp);
         boolean inv = world.isBeaconInvincible();
-        Color hpCol = inv ? GOLD_BRIGHT
-                : (hpRatio > 0.55 ? ACCENT_HP : (hpRatio > 0.28 ? ACCENT_AMBER : ACCENT_CRIMSON));
+        Color hpCol = inv ? UiKit.GOLD
+                : (hpRatio > 0.55 ? UiKit.HP : (hpRatio > 0.28 ? UiKit.AMBER : UiKit.RED));
 
-        // 蚀刻暗金金属底板（极简无SaaS圆角块，收窄至 256px 为蓝尘读数与 Boss 血条留足呼吸感）
-        g.setFill(OBSIDIAN_BG);
-        g.fillRect(16.0, 12.0, 256.0, 48.0);
-        g.setStroke(inv ? GOLD_BRIGHT : GOLD_DIM);
-        g.setLineWidth(inv ? 1.4 : 1.0);
-        g.strokeRect(16.0, 12.0, 256.0, 48.0);
-        drawCornerRivets(g, 16.0, 12.0, 256.0, 48.0, GOLD_BRASS);
+        UiKit.panel(g, 16.0, 14.0, 256.0, 44.0, inv ? UiKit.GOLD : UiKit.LINE, inv);
 
-        // 第一行：信标标签 + 盾微标 + 数值
+        // 第一行：信标标签 + 盾微标 + 数值（统一 1px 轻投影，彻底去除粗黑描边）
         g.setTextAlign(TextAlignment.LEFT);
-        g.setFont(FONT_SERIF_HUD);
-        g.setFill(inv ? GOLD_BRIGHT : BONE_TEXT);
-        g.fillText(inv ? "信标 · 无敌" : "前哨信标", 26.0, 28.0);
+        UiKit.text(g, inv ? "信标 · 无敌" : "前哨信标", 26.0, 31.0, FONT_SERIF_HUD, inv ? UiKit.GOLD : UiKit.BONE);
 
         if (beaconShieldReady) {
-            drawCompactTag(g, 102.0, 16.0, 34.0, 14.0, BADGE_BG, ACCENT_TEAL, "盾✓", ACCENT_TEAL);
+            drawCompactTag(g, 96.0, 18.0, 34.0, 15.0, BADGE_BG, UiKit.CYAN, "盾✓", UiKit.CYAN);
         } else if (beaconShieldCooldown > 0.05) {
-            drawCompactTag(g, 102.0, 16.0, 36.0, 14.0, BADGE_BG, STONE_MUTED,
-                    formatOneDecimal(beaconShieldCooldown, "", "s"), GOLD_FAINT);
+            drawCompactTag(g, 96.0, 18.0, 36.0, 15.0, BADGE_BG, UiKit.MUTED,
+                    formatOneDecimal(beaconShieldCooldown, "", "s"), UiKit.LINE);
         }
 
         g.setTextAlign(TextAlignment.RIGHT);
-        g.setFont(FONT_SMALL);
-        drawOutlinedText(g, hp + " / " + maxHp, 262.0, 28.0, hpCol, 2.2);
+        UiKit.text(g, hp + " / " + maxHp, 262.0, 31.0, FONT_SMALL, hpCol);
 
-        // 信标血槽
+        // 信标血槽（纯 UiKit.HP 风格，已移除旧灰纹第二条）
         double barX = 26.0;
         double barW = 236.0;
         g.setFill(TRACK_BG);
-        g.fillRect(barX, 34.0, barW, 8.0);
+        g.fillRect(barX, 38.0, barW, 9.0);
         if (hpRatio > 0.0) {
             g.setFill(hpCol);
-            g.fillRect(barX, 34.0, Math.max(4.0, barW * hpRatio), 8.0);
+            g.fillRect(barX, 38.0, Math.max(4.0, barW * hpRatio), 9.0);
             g.setFill(PURE_WHITE_SOFT);
-            g.fillRect(barX, 34.5, Math.max(0.0, barW * hpRatio - 1.0), 2.2);
+            g.fillRect(barX, 38.5, Math.max(0.0, barW * hpRatio - 1.0), 2.4);
         }
-        g.setStroke(GOLD_DIM);
-        g.setLineWidth(0.8);
-        g.strokeRect(barX, 34.0, barW, 8.0);
+        g.setStroke(UiKit.LINE);
+        g.setLineWidth(0.9);
+        g.strokeRect(barX, 38.0, barW, 9.0);
 
-        // 紧贴其下：6px 炼金灰纹温度管（含 40/80 暗金刻痕）
-        int ash = Math.max(0, Math.min(100, world.ashMark()));
-        Color ashCol = ash >= 100 ? ACCENT_CRIMSON
-                : (ash >= ashCriticalThreshold ? ACCENT_CRITICAL
-                : (ash >= ashResonanceThreshold ? ACCENT_TEAL : GOLD_BRASS));
-        g.setFill(TRACK_BG);
-        g.fillRect(barX, 46.0, barW, 6.0);
-        if (ash > 0) {
-            g.setFill(ashCol);
-            g.fillRect(barX, 46.0, Math.max(3.0, barW * (ash / 100.0)), 6.0);
-        }
-        g.setStroke(GOLD_BRIGHT);
-        g.setLineWidth(1.2);
-        double t1 = barX + barW * (ashResonanceThreshold / 100.0);
-        double t2 = barX + barW * (ashCriticalThreshold / 100.0);
-        g.strokeLine(t1, 44.5, t1, 53.5);
-        g.strokeLine(t2, 44.5, t2, 53.5);
-        if (ash >= 100) {
-            double p = 0.55 + 0.45 * Math.sin(elapsedSeconds * 9.0);
-            g.setGlobalAlpha(p * hudAlphaScale);
-            g.setStroke(ACCENT_CRIMSON);
-            g.setLineWidth(1.6);
-            g.strokeRect(barX - 1.0, 45.0, barW + 2.0, 8.0);
-            g.setGlobalAlpha(hudAlphaScale);
-        }
-
-        // 蓝尘菱晶数值（精确中心 320,36 承接飞球，4~5 位数与 Boss 血条左菱角留足 >=35px 间距）
+        // 蓝尘菱晶数值（精确中心 320,36 承接飞球）
         g.save();
         g.translate(DUST_CENTER_X, DUST_CENTER_Y);
         g.scale(dustScale, dustScale);
         g.translate(-DUST_CENTER_X, -DUST_CENTER_Y);
-        Color dustCol = dustScale > 1.04 ? GOLD_BRIGHT : ACCENT_SKY;
-        drawTinyDiamond(g, 294.0, DUST_CENTER_Y, 8.0, dustCol);
-        drawTinyDiamond(g, 294.0, DUST_CENTER_Y, 4.0, EMBER_WHITE);
+        Color dustCol = dustScale > 1.04 ? UiKit.GOLD : UiKit.CYAN;
+        drawTinyDiamond(g, 294.0, DUST_CENTER_Y, 7.5, dustCol);
+        drawTinyDiamond(g, 294.0, DUST_CENTER_Y, 3.5, UiKit.CREAM);
         g.setTextAlign(TextAlignment.LEFT);
-        g.setFont(FONT_MICRO);
-        drawOutlinedText(g, "蓝尘", 308.0, 27.0, BONE_TEXT, 2.2);
-        g.setFont(FONT_NUMERIC_MD);
-        drawOutlinedText(g, String.valueOf(world.blueDust()), 308.0, 46.0, dustCol, 2.8);
+        UiKit.text(g, "蓝尘", 308.0, 27.0, FONT_MICRO, UiKit.MUTED);
+        UiKit.text(g, String.valueOf(world.blueDust()), 308.0, 47.0, FONT_NUMERIC_MD, dustCol);
         g.restore();
 
-        // ---- 右上无框衬线波次 + 积分 + 低调 [H] / [F3] ----
+        // ---- 右上统一基线：关卡 + 波次 + SCORE + [H]指南（主字 BONE，次字 MUTED） ----
         g.setTextAlign(TextAlignment.RIGHT);
-        g.setFont(FONT_SERIF_HUD);
         String topRightTitle = tutorialMode
                 ? "0-0 前哨战术演练  ·  教学模式"
                 : (world.getLevelName() + "  ·  第 " + world.currentWave() + "/" + world.totalWaves() + " 波");
-        drawOutlinedText(g, topRightTitle, 1252.0, 26.0, BONE_TEXT, 2.8);
+        UiKit.text(g, topRightTitle, 1252.0, 29.0, FONT_SERIF_HUD, UiKit.BONE);
 
         double guideBtnX = resolveGuideButtonX();
         double scoreRightX = playtestMode ? 1178.0 : 1134.0;
         double modeRightX = playtestMode ? 1116.0 : 1072.0;
-        g.setFont(FONT_NUMERIC_LG);
-        drawOutlinedText(g, String.valueOf(Math.max(0, world.getScore())), scoreRightX, 53.0, GOLD_BRIGHT, 3.0);
-        g.setFont(FONT_MICRO);
-        drawOutlinedText(g, resolveModeLabel(world.mode(), isReplaying) + "  ·  SCORE", modeRightX, 50.0, BONE_TEXT, 2.4);
+        UiKit.text(g, String.valueOf(Math.max(0, world.getScore())), scoreRightX, 53.0, FONT_NUMERIC_LG, UiKit.GOLD);
+        UiKit.text(g, resolveModeLabel(world.mode(), isReplaying) + "  ·  SCORE", modeRightX, 50.0, FONT_MICRO, UiKit.MUTED);
 
         drawCompactTag(g, guideBtnX, GUIDE_BTN_Y, GUIDE_BTN_W, GUIDE_BTN_H,
-                BADGE_BG, GOLD_BRIGHT, "[H]指南", GOLD_DIM);
+                BADGE_BG, UiKit.GOLD, "[H]指南", GOLD_DIM);
         if (!playtestMode) {
             drawCompactTag(g, 1216.0, GUIDE_BTN_Y, 36.0, GUIDE_BTN_H,
-                    BADGE_BG, hudVisible ? ACCENT_TEAL : STONE_DIM, "F3",
-                    hudVisible ? ACCENT_TEAL : GOLD_FAINT);
+                    BADGE_BG, hudVisible ? UiKit.CYAN : STONE_DIM, "F3",
+                    hudVisible ? UiKit.CYAN : GOLD_FAINT);
         }
 
         g.restore();
@@ -480,21 +441,12 @@ public final class TacticalHudRenderer {
             nextY += 9.0;
         }
 
-        // 蓄力重砸闪烁警告条
+        // 蓄力打断提示挂在 Boss 头顶（带 Y 轴防撞顶钳位 y >= 108，不撞顶部血条）
         if (bossCharging) {
-            double pulse = 0.65 + 0.35 * Math.sin(elapsedSeconds * 16.0);
-            double cp = clamp01(chargeProgress);
-            g.setFill(OBSIDIAN_DEEP);
-            g.fillRect(bx + 70.0, nextY, bw - 140.0, 18.0);
-            g.setFill(ACCENT_CRIMSON);
-            g.setGlobalAlpha((0.78 + 0.22 * pulse) * hudAlphaScale);
-            g.fillRect(bx + 71.0, nextY + 1.0, (bw - 142.0) * cp, 16.0);
-            g.setGlobalAlpha(hudAlphaScale);
-            g.setStroke(GOLD_BRIGHT);
-            g.setLineWidth(1.2);
-            g.strokeRect(bx + 70.0, nextY, bw - 140.0, 18.0);
-            g.setFont(FONT_MICRO);
-            drawOutlinedText(g, "⚠ 蓄力重砸 · 按 [T] 声波打断", LOGICAL_WIDTH * 0.5, nextY + 12.5, GOLD_BRIGHT, 2.2);
+            double bossTopY = SpriteRenderer.BOSS_FOOT_Y - SpriteRenderer.BOSS_DRAW_SIZE * 0.62;
+            double promptY = Math.max(108.0, bossTopY - 72.0);
+            double promptCx = Math.max(120.0, Math.min(LOGICAL_WIDTH - 120.0, boss.x()));
+            UiKit.interruptPrompt(g, promptCx, promptY, clamp01(chargeProgress), FONT_SERIF_HUD, FONT_KEYCAP);
         }
         g.restore();
     }
@@ -524,57 +476,44 @@ public final class TacticalHudRenderer {
         g.save();
         g.setGlobalAlpha(hudAlphaScale);
 
-        // 轻盈底部暗影渐变托底（彻底取消厚重金属方盒子）
-        g.setFill(HAND_SCRIM_GRADIENT);
-        g.fillRect(0.0, 560.0, LOGICAL_WIDTH, 160.0);
-
-        // 顶部细暗铜金饰线 + 轻量状态字
+        // 独立 22px 信息条（y=540..562），选中/悬停微抬绝不遮挡牌序与费用
+        g.setFill(UiKit.alpha(UiKit.INK, 0.72));
+        g.fillRect(345.0, 540.0, 590.0, 22.0);
         g.setStroke(GOLD_DIM);
         g.setLineWidth(1.0);
-        g.strokeLine(345.0, 566.0, 935.0, 566.0);
+        g.strokeLine(345.0, 563.0, 935.0, 563.0);
         g.setTextAlign(TextAlignment.LEFT);
-        g.setFont(FONT_SMALL);
-        g.setFill(STONE_MUTED);
-        g.fillText("牌序 " + hand.size() + "/" + MAX_HAND_SLOTS, 345.0, 561.0);
+        UiKit.text(g, "牌序 " + hand.size() + "/" + MAX_HAND_SLOTS, 349.0, 555.0, FONT_SMALL, UiKit.MUTED);
 
-        // 共鸣晶点
+        // 共鸣晶点（显示层严格封顶 ultimatePointsRequired）
         int pts = Math.max(0, world.ultimatePoints());
+        int displayPts = Math.min(pts, ultimatePointsRequired);
         int pipTotal = Math.min(8, ultimatePointsRequired);
         double pipStartX = 432.0;
         for (int i = 0; i < pipTotal; i++) {
-            drawTinyDiamond(g, pipStartX + i * 12.0, 557.0, 3.8,
-                    i < pts ? GOLD_BRIGHT : STONE_DIM);
+            drawTinyDiamond(g, pipStartX + i * 12.0, 551.0, 3.8,
+                    i < displayPts ? UiKit.GOLD : STONE_DIM);
         }
         if (pts >= ultimatePointsRequired) {
-            g.setFill(GOLD_BRIGHT);
-            g.setFont(FONT_MICRO);
-            g.fillText("共鸣就绪", pipStartX + pipTotal * 12.0 + 4.0, 561.0);
+            UiKit.text(g, "共鸣就绪", pipStartX + pipTotal * 12.0 + 4.0, 555.0, FONT_MICRO, UiKit.CYAN);
         }
 
         g.setTextAlign(TextAlignment.RIGHT);
-        g.setFont(FONT_SMALL);
         int dust = world.blueDust();
         int nextCost = world.nextDrawCost();
-        g.setFill(dust >= nextCost && hand.size() < MAX_HAND_SLOTS ? GOLD_BRIGHT : STONE_MUTED);
-        g.fillText("下抽 " + nextCost + " 尘  ·  [F] 合成", 935.0, 561.0);
+        UiKit.text(g, "下抽 " + nextCost + " 尘  ·  [F] 合成", 931.0, 555.0, FONT_SMALL,
+                dust >= nextCost && hand.size() < MAX_HAND_SLOTS ? UiKit.GOLD : UiKit.MUTED);
 
-        // 第一遍：空槽虚线位与拖出占位
+        // 第一遍：空槽统一阿拉伯数字 1–6（UiKit.emptySlot，彻底避免与卡牌等级 I/II 混淆）
         for (int slot = 0; slot < MAX_HAND_SLOTS; slot++) {
             double x = CARD_START_X + slot * (CARD_WIDTH + CARD_GAP);
             CardView card = findCardBySlot(hand, slot);
             if (card == null) {
-                g.setFill(Color.rgb(10, 14, 18, 0.42));
-                g.fillRoundRect(x, CARD_Y + 6.0, CARD_WIDTH, CARD_HEIGHT - 6.0, 6.0, 6.0);
-                g.setStroke(GOLD_FAINT);
-                g.setLineWidth(1.0);
-                g.strokeRoundRect(x, CARD_Y + 6.0, CARD_WIDTH, CARD_HEIGHT - 6.0, 6.0, 6.0);
-                g.setTextAlign(TextAlignment.CENTER);
-                g.setFont(FONT_WATERMARK);
-                g.setFill(Color.rgb(200, 169, 110, 0.16));
-                g.fillText(slot < ROMAN_TIERS.length ? ROMAN_TIERS[slot] : String.valueOf(slot + 1),
-                        x + CARD_WIDTH * 0.5, CARD_Y + CARD_HEIGHT * 0.56);
+                g.setFill(UiKit.alpha(UiKit.INK, 0.56));
+                g.fillRect(x, CARD_Y + 4.0, CARD_WIDTH, CARD_HEIGHT - 4.0);
+                UiKit.emptySlot(g, x, CARD_Y + 4.0, CARD_WIDTH, CARD_HEIGHT - 4.0, slot + 1, FONT_SMALL);
             } else if (slot == draggingSlotIndex) {
-                g.setStroke(GOLD_BRASS);
+                g.setStroke(UiKit.GOLD);
                 g.setLineWidth(1.3);
                 g.setLineDashes(DRAG_SLOT_DASH);
                 g.strokeRoundRect(x + 2.0, CARD_Y + 2.0, CARD_WIDTH - 4.0, CARD_HEIGHT - 4.0, 6.0, 6.0);
@@ -607,12 +546,12 @@ public final class TacticalHudRenderer {
             }
             boolean mergeable = isCardMergeable(hand, card);
             boolean selected = !isReplaying && slot == selectedSlotIndex;
-            double lift = (!isReplaying && juiceManager != null) ? juiceManager.getHandSlotLift(slot) : 0.0;
+            double lift = (!isReplaying && juiceManager != null) ? Math.max(-7.0, juiceManager.getHandSlotLift(slot)) : 0.0;
             if (selected) {
-                lift = Math.min(lift, -10.0);
+                lift = Math.min(lift, -7.0);
             }
-            double baseScale = (!isReplaying && juiceManager != null) ? juiceManager.getHandSlotScale(slot) : 1.0;
-            double mergePop = (!isReplaying && juiceManager != null) ? juiceManager.getHandSlotMergePop(slot) : 1.0;
+            double baseScale = (!isReplaying && juiceManager != null) ? Math.min(1.04, juiceManager.getHandSlotScale(slot)) : 1.0;
+            double mergePop = (!isReplaying && juiceManager != null) ? Math.min(1.04, juiceManager.getHandSlotMergePop(slot)) : 1.0;
             double sheen = (!isReplaying && juiceManager != null) ? juiceManager.getHandSlotSheenProgress(slot) : 1.0;
             renderTarotCard(g, card, slot, lift, baseScale * mergePop, sheen,
                     mergeable, mergePulse, elapsedSeconds, selected, false);
@@ -620,9 +559,10 @@ public final class TacticalHudRenderer {
         if (topSlot >= 0) {
             CardView topCard = findCardBySlot(hand, topSlot);
             if (topCard != null) {
-                double lift = juiceManager != null ? Math.min(-24.0, juiceManager.getHandSlotLift(topSlot)) : -24.0;
-                double baseScale = juiceManager != null ? Math.max(1.16, juiceManager.getHandSlotScale(topSlot)) : 1.16;
-                double mergePop = juiceManager != null ? juiceManager.getHandSlotMergePop(topSlot) : 1.0;
+                // 悬停抬升受限于 563px 牌序分隔线以下且宽度 <= 94.5px 不遮挡邻牌
+                double lift = -9.0;
+                double baseScale = 1.05;
+                double mergePop = juiceManager != null ? Math.min(1.02, juiceManager.getHandSlotMergePop(topSlot)) : 1.0;
                 double sheen = juiceManager != null ? juiceManager.getHandSlotSheenProgress(topSlot) : 1.0;
                 renderTarotCard(g, topCard, topSlot, lift, baseScale * mergePop, sheen,
                         isCardMergeable(hand, topCard), mergePulse, elapsedSeconds, true, true);
@@ -645,9 +585,9 @@ public final class TacticalHudRenderer {
                                  boolean hovered) {
         double baseX = CARD_START_X + slot * (CARD_WIDTH + CARD_GAP);
         double offsetFromCenter = slot - 2.5;
-        // 轻微扇形弧度：悬停或选中时自动摆正抬升（+24px，放大 1.16×）
-        double fanY = (selected || hovered) ? 0.0 : (offsetFromCenter * offsetFromCenter * 1.4 - 3.0);
-        double fanAngle = (selected || hovered) ? 0.0 : (offsetFromCenter * 1.15);
+        // 轻微扇形弧度：选中或悬停时摆正微抬（严禁遮挡上方牌序条或邻牌）
+        double fanY = (selected || hovered) ? 0.0 : (offsetFromCenter * offsetFromCenter * 0.9 + 1.0);
+        double fanAngle = (selected || hovered) ? 0.0 : (offsetFromCenter * 0.7);
 
         double cx = baseX + CARD_WIDTH * 0.5;
         double cy = CARD_Y + CARD_HEIGHT * 0.5 + fanY + lift;
@@ -838,7 +778,7 @@ public final class TacticalHudRenderer {
 
     // ==================== 3. 左下紧凑暗金菱形技能徽章 + 战术按钮 ====================
 
-    /** 彻底替代切脚全宽调试横条，以左下紧凑暗金菱形徽章呈现技能冷却/复苏/附魔/AI 状态。 */
+    /** 统一 UiKit.keycap 左下技能栏（Shift 极闪，移除 V AI 调试开关）。 */
     public void renderLowerSkillBar(GraphicsContext g,
                                     LowerPlayerController.LowerHudStatus status,
                                     boolean lowerAutoAssistEnabled,
@@ -848,32 +788,40 @@ public final class TacticalHudRenderer {
         }
         g.save();
         g.setGlobalAlpha(hudAlphaScale);
-        double y = 558.0;
+        double capY = 547.0;
+        double textY = 563.0;
         boolean arcReady = status.arcWaveCd() <= 0.01 && !status.downed();
         boolean parryReady = status.parryCd() <= 0.01 && !status.downed();
         boolean dashReady = status.dashCd() <= 0.01 && !status.downed();
 
-        drawDiamondSkillBadge(g, 30.0, y, "E", arcReady ? "剑气" : formatOneDecimal(status.arcWaveCd(), "", "s"),
-                arcReady ? ACCENT_TEAL : STONE_DIM, arcReady);
-        drawDiamondSkillBadge(g, 84.0, y, "C", status.parrying() ? "弹反!" : (parryReady ? "弹反" : formatOneDecimal(status.parryCd(), "", "s")),
-                status.parrying() ? GOLD_BRIGHT : (parryReady ? ACCENT_SKY : STONE_DIM), parryReady || status.parrying());
-        drawDiamondSkillBadge(g, 140.0, y, "S", status.guaranteedBreakReady() ? "破!" : (dashReady ? "极闪" : formatOneDecimal(status.dashCd(), "", "s")),
-                status.guaranteedBreakReady() ? GOLD_BRIGHT : (dashReady ? ACCENT_HP : STONE_DIM), dashReady || status.guaranteedBreakReady());
-        drawDiamondSkillBadge(g, 194.0, y, "V", lowerAutoAssistEnabled ? "AI开" : "AI关",
-                lowerAutoAssistEnabled ? ACCENT_HP : STONE_MUTED, lowerAutoAssistEnabled);
+        double x = 18.0;
+        double wE = UiKit.keycap(g, "E", x, capY, FONT_KEYCAP, arcReady);
+        UiKit.text(g, arcReady ? "剑气" : formatOneDecimal(status.arcWaveCd(), "", "s"),
+                x + wE + 5.0, textY, FONT_MICRO, arcReady ? UiKit.BONE : UiKit.MUTED);
+        x += wE + 38.0;
 
-        // 右侧附魔/复苏微标（左缘 x=244，与 [V] AI开 右缘留出 14px 清晰间隔）
+        double wC = UiKit.keycap(g, "C", x, capY, FONT_KEYCAP, parryReady || status.parrying());
+        UiKit.text(g, status.parrying() ? "弹反!" : (parryReady ? "弹反" : formatOneDecimal(status.parryCd(), "", "s")),
+                x + wC + 5.0, textY, FONT_MICRO, status.parrying() ? UiKit.GOLD : (parryReady ? UiKit.BONE : UiKit.MUTED));
+        x += wC + 38.0;
+
+        double wShift = UiKit.keycap(g, "Shift", x, capY, FONT_KEYCAP, dashReady || status.guaranteedBreakReady());
+        UiKit.text(g, status.guaranteedBreakReady() ? "破!" : (dashReady ? "极闪" : formatOneDecimal(status.dashCd(), "", "s")),
+                x + wShift + 5.0, textY, FONT_MICRO, status.guaranteedBreakReady() ? UiKit.GOLD : (dashReady ? UiKit.BONE : UiKit.MUTED));
+
+        // 复苏/附魔状态微标（稳稳收在 x <= 318 内，不碰中区手牌）
+        double badgeX = 240.0;
         if (status.downed() && status.revivesExhausted()) {
             boolean canPull = blueDust >= LowerPlayerController.EMERGENCY_REVIVE_DUST_COST;
-            drawCompactTag(g, 244.0, y - 9.0, 80.0, 18.0, OBSIDIAN_DEEP,
-                    canPull ? GOLD_BRIGHT : ACCENT_CRIMSON,
-                    canPull ? "[G]35尘复苏" : "复苏耗尽", canPull ? GOLD_BRIGHT : ACCENT_CRIMSON);
+            drawCompactTag(g, badgeX, capY + 2.0, 78.0, 20.0, OBSIDIAN_DEEP,
+                    canPull ? UiKit.GOLD : UiKit.RED,
+                    canPull ? "[G]35尘复苏" : "复苏耗尽", canPull ? UiKit.GOLD : UiKit.RED);
         } else if (status.enchantFormName() != null && !status.enchantFormName().isBlank()) {
-            drawCompactTag(g, 244.0, y - 9.0, 82.0, 18.0, OBSIDIAN_DEEP, GOLD_BRIGHT,
-                    status.enchantFormName(), GOLD_BRASS);
+            drawCompactTag(g, badgeX, capY + 2.0, 78.0, 20.0, OBSIDIAN_DEEP, UiKit.GOLD,
+                    status.enchantFormName(), UiKit.GOLD);
         } else {
-            drawCompactTag(g, 244.0, y - 9.0, 76.0, 18.0, OBSIDIAN_BG, STONE_MUTED,
-                    "复苏 " + status.revivesRemaining() + "/" + status.maxRevives(), GOLD_DIM);
+            drawCompactTag(g, badgeX, capY + 2.0, 78.0, 20.0, OBSIDIAN_BG, UiKit.MUTED,
+                    "复苏 " + status.revivesRemaining() + "/" + status.maxRevives(), UiKit.LINE);
         }
         g.restore();
     }
@@ -971,27 +919,28 @@ public final class TacticalHudRenderer {
         g.setFill(canSupp ? ACCENT_TEAL : STONE_DIM);
         g.fillText("余 " + suppCount + " · 降温", SUPP_BTN_X + 38.0, SUPP_BTN_Y + 43.0);
 
-        int pts = world.ultimatePoints();
+        int pts = Math.max(0, world.ultimatePoints());
+        int displayPts = Math.min(pts, ultimatePointsRequired);
         boolean canUlt = pts >= ultimatePointsRequired && dust >= ultimateDustCost && !isReplaying;
         boolean ultHover = hitRect(mouseX, mouseY, ULT_BTN_X, ULT_BTN_Y, ULT_BTN_W, ULT_BTN_H);
         drawOrnateButton(g, ULT_BTN_X, ULT_BTN_Y, ULT_BTN_W, ULT_BTN_H,
                 canUlt ? (ultHover ? OBSIDIAN_HOVER : OBSIDIAN_BG) : OBSIDIAN_DISABLED,
-                canUlt ? GOLD_BRIGHT : GOLD_FAINT,
+                canUlt ? UiKit.CYAN : GOLD_FAINT,
                 canUlt ? (0.70 + 0.30 * Math.sin(elapsedSeconds * 5.0)) : 1.0);
-        drawKeycap(g, ULT_BTN_X + 10.0, ULT_BTN_Y + 17.0, "R", canUlt ? GOLD_BRIGHT : STONE_DIM);
+        UiKit.keycap(g, "R", ULT_BTN_X + 10.0, ULT_BTN_Y + 16.0, FONT_KEYCAP, canUlt);
         g.setTextAlign(TextAlignment.LEFT);
-        g.setFont(FONT_BTN_TITLE);
-        g.setFill(canUlt ? GOLD_BRIGHT : STONE_DIM);
-        g.fillText("灰 纹 共 鸣 爆 发", ULT_BTN_X + 40.0, ULT_BTN_Y + 25.0);
-        g.setFont(FONT_SMALL);
-        g.setFill(canUlt ? BONE_TEXT : STONE_MUTED);
-        g.fillText("共鸣 " + pts + "/" + ultimatePointsRequired + "  ·  需 " + ultimateDustCost + " 尘",
-                ULT_BTN_X + 40.0, ULT_BTN_Y + 43.0);
+        UiKit.text(g, "灰 纹 共 鸣 爆 发", ULT_BTN_X + 44.0, ULT_BTN_Y + 25.0, FONT_BTN_TITLE,
+                canUlt ? UiKit.CYAN : STONE_DIM);
+        String ultSub = pts >= ultimatePointsRequired
+                ? ("共鸣就绪  ·  需 " + ultimateDustCost + " 尘")
+                : ("共鸣 " + displayPts + "/" + ultimatePointsRequired + "  ·  需 " + ultimateDustCost + " 尘");
+        UiKit.text(g, ultSub, ULT_BTN_X + 44.0, ULT_BTN_Y + 43.0, FONT_SMALL,
+                canUlt ? UiKit.BONE : UiKit.MUTED);
 
         int totalPips = Math.min(6, ultimatePointsRequired);
         for (int i = 0; i < totalPips; i++) {
             double px = ULT_BTN_X + ULT_BTN_W - 18.0 - (totalPips - 1 - i) * 13.0;
-            drawTinyDiamond(g, px, ULT_BTN_Y + 21.0, 4.0, i < pts ? GOLD_BRIGHT : STONE_DIM);
+            drawTinyDiamond(g, px, ULT_BTN_Y + 21.0, 4.0, i < displayPts ? UiKit.GOLD : STONE_DIM);
         }
 
         g.restore();
@@ -1005,6 +954,18 @@ public final class TacticalHudRenderer {
                                       double mouseX,
                                       double mouseY,
                                       double elapsedSeconds) {
+        renderRightStatusDock(g, world, fixedSonicSkill, levelId, isReplaying, false, mouseX, mouseY, elapsedSeconds);
+    }
+
+    public void renderRightStatusDock(GraphicsContext g,
+                                      BattleWorld world,
+                                      FixedSonicSkill fixedSonicSkill,
+                                      int levelId,
+                                      boolean isReplaying,
+                                      boolean bossCharging,
+                                      double mouseX,
+                                      double mouseY,
+                                      double elapsedSeconds) {
         if (g == null || world == null) {
             return;
         }
@@ -1012,53 +973,46 @@ public final class TacticalHudRenderer {
         g.setGlobalAlpha(hudAlphaScale);
 
         boolean available = fixedSonicSkill != null && fixedSonicSkill.isAvailableForBattle(levelId, world);
-        boolean ready = available && fixedSonicSkill.isReady() && !isReplaying;
-        boolean hover = hitRect(mouseX, mouseY, SONIC_BTN_X, SONIC_BTN_Y, SONIC_BTN_W, SONIC_BTN_H);
-        Color sonicRim = ready ? ACCENT_SKY : (available ? GOLD_BRASS : GOLD_FAINT);
+        // 1-1 与 1-2 未解锁时直接隐藏 [T] 声波打断，仅在 1-3 或 Boss 现身后显示
+        if (available) {
+            boolean ready = fixedSonicSkill.isReady() && !isReplaying;
+            boolean hover = hitRect(mouseX, mouseY, SONIC_BTN_X, SONIC_BTN_Y, SONIC_BTN_W, SONIC_BTN_H);
+            boolean urgentHighlight = bossCharging && ready;
+            Color sonicRim = urgentHighlight ? UiKit.CYAN : (ready ? UiKit.GOLD : UiKit.LINE);
 
-        drawOrnateButton(g, SONIC_BTN_X, SONIC_BTN_Y, SONIC_BTN_W, SONIC_BTN_H,
-                ready ? (hover ? OBSIDIAN_HOVER : OBSIDIAN_BG) : OBSIDIAN_DISABLED, sonicRim, 1.0);
-        if (available && !fixedSonicSkill.isReady()) {
-            double ratio = clamp01(fixedSonicSkill.getCooldownRatio());
-            g.setFill(COOLDOWN_OVERLAY);
-            g.fillRect(SONIC_BTN_X + 1.0, SONIC_BTN_Y + 1.0, (SONIC_BTN_W - 2.0) * ratio, SONIC_BTN_H - 2.0);
-        }
-        drawKeycap(g, SONIC_BTN_X + 10.0, SONIC_BTN_Y + 17.0, "T", ready ? ACCENT_SKY : STONE_DIM);
-        g.setTextAlign(TextAlignment.LEFT);
-        g.setFont(FONT_BTN_TITLE);
-        g.setFill(ready ? ACCENT_SKY : (available ? BONE_TEXT : STONE_DIM));
-        g.fillText("声 波 打 断  ·  12s", SONIC_BTN_X + 40.0, SONIC_BTN_Y + 25.0);
-        g.setFont(FONT_SMALL);
-        if (!available) {
-            g.setFill(STONE_DIM);
-            g.fillText("1-3 潮喉现身后解锁", SONIC_BTN_X + 40.0, SONIC_BTN_Y + 43.0);
-        } else if (ready) {
-            g.setFill(ACCENT_HP);
-            g.fillText("已就绪 · 强断蓄力并震碎圆弹", SONIC_BTN_X + 40.0, SONIC_BTN_Y + 43.0);
-        } else {
-            g.setFill(ACCENT_AMBER);
-            g.fillText(formatOneDecimal(fixedSonicSkill.getCooldownRemaining(), "冷却中 · 剩余 ", "s"),
-                    SONIC_BTN_X + 40.0, SONIC_BTN_Y + 43.0);
+            UiKit.panel(g, SONIC_BTN_X, SONIC_BTN_Y, SONIC_BTN_W, SONIC_BTN_H, sonicRim, urgentHighlight || (ready && hover));
+            if (!fixedSonicSkill.isReady()) {
+                double ratio = clamp01(fixedSonicSkill.getCooldownRatio());
+                g.setFill(COOLDOWN_OVERLAY);
+                g.fillRect(SONIC_BTN_X + 2.0, SONIC_BTN_Y + 2.0, (SONIC_BTN_W - 4.0) * ratio, SONIC_BTN_H - 4.0);
+            }
+            UiKit.keycap(g, "T", SONIC_BTN_X + 12.0, SONIC_BTN_Y + 16.0, FONT_KEYCAP, ready);
+            g.setTextAlign(TextAlignment.LEFT);
+            UiKit.text(g, urgentHighlight ? "立 即 打 断 蓄 力 !" : "声 波 打 断  ·  12s",
+                    SONIC_BTN_X + 46.0, SONIC_BTN_Y + 25.0, FONT_BTN_TITLE,
+                    urgentHighlight ? UiKit.CYAN : (ready ? UiKit.BONE : UiKit.MUTED));
+            if (ready) {
+                UiKit.text(g, "已就绪 · 强断蓄力并震碎圆弹", SONIC_BTN_X + 46.0, SONIC_BTN_Y + 43.0, FONT_SMALL, UiKit.HP);
+            } else {
+                UiKit.text(g, formatOneDecimal(fixedSonicSkill.getCooldownRemaining(), "冷却中 · 剩余 ", "s"),
+                        SONIC_BTN_X + 46.0, SONIC_BTN_Y + 43.0, FONT_SMALL, UiKit.AMBER);
+            }
         }
 
-        // 右下灰纹典籍态势栏
+        // 右下灰纹典籍态势栏（归位灰纹条，刻度严格对齐博物志 36 / 70）
         int ash = Math.max(0, Math.min(100, world.ashMark()));
-        Color ashColor = ash >= 100 ? ACCENT_CRIMSON
-                : (ash >= ashCriticalThreshold ? ACCENT_CRITICAL
-                : (ash >= ashResonanceThreshold ? ACCENT_TEAL : GOLD_BRIGHT));
+        Color ashColor = ash >= 100 ? UiKit.RED
+                : (ash >= 70 ? UiKit.MOSS
+                : (ash >= 36 ? UiKit.AMBER : UiKit.BONE));
         String ashLabel = ash >= 100 ? "灰纹 100 · 暴走过载"
-                : (ash >= ashCriticalThreshold ? ("灰纹 " + ash + " · 临界")
-                : (ash >= ashResonanceThreshold ? ("灰纹 " + ash + " · 苔庭共鸣")
-                : ("灰纹 " + ash + " · 白垩稳定")));
-        drawOrnateButton(g, ASH_CARD_X, ASH_CARD_Y, ASH_CARD_W, ASH_CARD_H, OBSIDIAN_BG,
-                ash >= 100 ? ACCENT_CRIMSON : GOLD_DIM, 1.0);
+                : (ash >= 70 ? ("灰纹 " + ash + " · 苔庭共鸣")
+                : (ash >= 36 ? ("灰纹 " + ash + " · 灰纹平衡")
+                : ("灰纹 " + ash + " · 白垩净化")));
+        UiKit.panel(g, ASH_CARD_X, ASH_CARD_Y, ASH_CARD_W, ASH_CARD_H,
+                ash >= 100 ? UiKit.RED : UiKit.LINE, ash >= 100);
         g.setTextAlign(TextAlignment.LEFT);
-        g.setFont(FONT_BTN_TITLE);
-        g.setFill(ashColor);
-        g.fillText(ashLabel, ASH_CARD_X + 14.0, ASH_CARD_Y + 25.0);
-        g.setFont(FONT_SMALL);
-        g.setFill(STONE_MUTED);
-        g.fillText("左键放牌 · 右键附魔 · [Tab] 冻结", ASH_CARD_X + 14.0, ASH_CARD_Y + 43.0);
+        UiKit.text(g, ashLabel, ASH_CARD_X + 14.0, ASH_CARD_Y + 22.0, FONT_BTN_TITLE, ashColor);
+        UiKit.ashGauge(g, ASH_CARD_X + 14.0, ASH_CARD_Y + 34.0, ASH_CARD_W - 28.0, ash);
 
         g.restore();
     }
@@ -1227,31 +1181,25 @@ public final class TacticalHudRenderer {
         if (hasSafeMergePair) {
             double pulse = 0.55 + 0.45 * Math.sin(elapsedSeconds * 10.0);
             g.setGlobalAlpha(pulse);
-            g.setStroke(GOLD_BRIGHT);
+            g.setStroke(UiKit.GOLD);
             g.setLineWidth(1.8);
             g.setLineDashes(MERGE_RING_DASH);
-            g.strokeOval(cx - r - 4.0, cy - r - 4.0, (r + 4.0) * 2.0, (r + 4.0) * 2.0);
+            g.strokeOval(cx - r - 6.0, cy - r - 6.0, (r + 6.0) * 2.0, (r + 6.0) * 2.0);
             g.setLineDashes((double[]) null);
             g.setGlobalAlpha(1.0);
             g.setTextAlign(TextAlignment.CENTER);
-            g.setFont(FONT_MICRO);
-            drawOutlinedText(g, "F合", cx, cy - r - 7.0, GOLD_BRIGHT, 2.2);
+            UiKit.text(g, "F合", cx, cy - r - 9.0, FONT_MICRO, UiKit.GOLD);
         }
-        g.setFill(CURSOR_RING_BG);
-        g.fillOval(cx - r, cy - r, r * 2.0, r * 2.0);
-        g.setStroke(ringCol);
-        g.setLineWidth(1.8);
-        g.strokeOval(cx - r, cy - r, r * 2.0, r * 2.0);
+        UiKit.elementOrb(g, cx, cy, ringCol, elapsedSeconds);
         g.setTextAlign(TextAlignment.CENTER);
-        g.setFont(FONT_MICRO);
         String shortTag = switch (selectedCard.element()) {
             case PURIFY_HEAT -> "热";
             case SPORE_SLOW -> "孢";
             case SONIC_STUN -> "声";
             case GALE_KNOCKBACK -> "风";
         };
-        drawOutlinedText(g, shortTag + "·" + ROMAN_TIERS[Math.max(0, Math.min(3, selectedCard.level() - 1))],
-                cx, cy + 3.5, ringCol, 2.0);
+        UiKit.text(g, shortTag + "·" + ROMAN_TIERS[Math.max(0, Math.min(3, selectedCard.level() - 1))],
+                cx, cy + r + 15.0, FONT_MICRO, UiKit.CREAM);
         g.restore();
     }
 
@@ -1365,7 +1313,7 @@ public final class TacticalHudRenderer {
 
         g.setFont(FONT_SMALL);
         g.setFill(STONE_MUTED);
-        g.fillText("槽位 #" + (pending.slotIndex() + 1) + " · 点击任意分支卡片或按 [1] / [2] 确认最终形态（时间已 0.0x 暂停）",
+        g.fillText("槽位 #" + (pending.slotIndex() + 1) + " · 战术时停 · 点击分支卡片或按 [1] / [2] 确认最终形态",
                 BRANCH_MODAL_X + 22.0, BRANCH_MODAL_Y + 56.0);
 
         int count = options != null ? Math.min(2, options.size()) : 0;

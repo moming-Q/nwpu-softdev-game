@@ -124,10 +124,15 @@ public final class CoverBackdropCanvas extends StackPane {
     }
 
     private static final LinearGradient COVER_EXPOSED_SCRIM = new LinearGradient(
-            0, 1, 0.65, 0.15, true, CycleMethod.NO_CYCLE,
-            new Stop(0.0, Color.rgb(10, 14, 18, 0.84)),
-            new Stop(0.45, Color.rgb(10, 14, 18, 0.36)),
-            new Stop(1.0, Color.rgb(10, 14, 18, 0.0))
+            0, 1, 0.62, 0.12, true, CycleMethod.NO_CYCLE,
+            new Stop(0.0, Color.rgb(14, 32, 41, 0.90)),
+            new Stop(0.42, Color.rgb(14, 32, 41, 0.44)),
+            new Stop(1.0, Color.rgb(14, 32, 41, 0.0))
+    );
+    private static final LinearGradient LEVEL_TOP_SCRIM = new LinearGradient(
+            0.0, 0.0, 0.0, 1.0, true, CycleMethod.NO_CYCLE,
+            new Stop(0.0, Color.rgb(14, 32, 41, 0.78)),
+            new Stop(1.0, Color.rgb(14, 32, 41, 0.0))
     );
     private static final LinearGradient LEVEL_RIGHT_SCRIM = new LinearGradient(
             0.0, 0.0, 1.0, 0.0, true, CycleMethod.NO_CYCLE,
@@ -313,6 +318,8 @@ public final class CoverBackdropCanvas extends StackPane {
                 gc.setFill(COVER_EXPOSED_SCRIM);
                 gc.fillRect(0, 0, w, h);
             } else if (scrimMode == ScrimMode.LEVEL_SHOWCASE) {
+                gc.setFill(LEVEL_TOP_SCRIM);
+                gc.fillRect(0, 0, w, 86);
                 gc.setFill(LEVEL_RIGHT_SCRIM);
                 gc.fillRect(0, 0, w, h);
                 gc.setFill(LEVEL_BOTTOM_SCRIM);

@@ -44,10 +44,10 @@
 }
 
 .m4-hero-display {
-    -fx-font-family: "STSong", "SimSun", "Georgia", "Times New Roman", serif;
+    -fx-font-family: "Source Han Serif SC", "STSong", "SimSun", "Georgia", "Times New Roman", serif;
     -fx-font-size: 58px;
     -fx-font-weight: bold;
-    -fx-text-fill: -dome-text-main;
+    -fx-text-fill: #e8e3d5;
 }
 
 .m4-serif-title {
@@ -115,12 +115,65 @@
 }
 
 .m4-menu-link:hover,
-.m4-menu-link:focused {
-    -fx-background-color: linear-gradient(to right, rgba(200, 169, 110, 0.16), transparent);
-    -fx-border-color: transparent transparent transparent -dome-accent-purify-light;
+.m4-menu-link:focused,
+.m4-menu-link-active {
+    -fx-background-color: linear-gradient(to right, rgba(198, 164, 104, 0.16), transparent);
+    -fx-border-color: transparent transparent transparent #c6a468;
     -fx-border-width: 0 0 0 3px;
-    -fx-text-fill: #f5dfb0;
+    -fx-text-fill: #d8c49a;
     -fx-padding: 7px 14px 7px 22px;
+}
+
+.m4-version-tag {
+    -fx-text-fill: #74817f;
+    -fx-font-family: "Consolas", "Microsoft YaHei UI", monospace;
+    -fx-font-size: 11.5px;
+}
+
+/* 自定义深色无边框标题栏 */
+.m4-chrome-frame {
+    -fx-background-color: #0e2029;
+    -fx-border-color: #3a4a50;
+    -fx-border-width: 1px;
+}
+
+.m4-chrome-bar {
+    -fx-background-color: #0e2029;
+    -fx-border-color: transparent transparent #3a4a50 transparent;
+    -fx-border-width: 0 0 1px 0;
+}
+
+.m4-chrome-diamond {
+    -fx-background-color: #5eead4;
+    -fx-rotate: 45;
+}
+
+.m4-chrome-title {
+    -fx-text-fill: #e8e3d5;
+    -fx-font-family: "Microsoft YaHei UI", sans-serif;
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
+}
+
+.m4-chrome-btn {
+    -fx-background-color: transparent;
+    -fx-text-fill: #9ba9a8;
+    -fx-font-size: 13px;
+    -fx-min-width: 38px;
+    -fx-min-height: 29px;
+    -fx-max-height: 29px;
+    -fx-padding: 0;
+    -fx-cursor: hand;
+}
+
+.m4-chrome-btn:hover {
+    -fx-background-color: #1c313b;
+    -fx-text-fill: #e8e3d5;
+}
+
+.m4-chrome-btn-close:hover {
+    -fx-background-color: #b52a3f;
+    -fx-text-fill: #fff6e8;
 }
 
 .m4-menu-link:disabled {
@@ -221,31 +274,59 @@
 
 .m4-route-node:selected {
     -fx-background-color:
-            rgba(226, 194, 133, 0.92),
-            linear-gradient(to bottom, rgba(38, 33, 24, 0.95), rgba(18, 18, 16, 0.96));
-    -fx-background-insets: 0, 2 1 1 1;
-    -fx-border-color: -dome-accent-purify-light;
+            #c6a468,
+            linear-gradient(to bottom, rgba(38, 33, 24, 0.95), rgba(14, 24, 30, 0.96));
+    -fx-background-insets: 0, 0 0 0 3;
+    -fx-border-color: #c6a468;
     -fx-border-width: 1.5px;
     -fx-text-fill: #f6e7c2;
 }
 
 .m4-route-connector {
-    -fx-background-color: linear-gradient(to right, rgba(200, 169, 110, 0.25), rgba(200, 169, 110, 0.72), rgba(200, 169, 110, 0.25));
+    -fx-background-color: #c6a468;
     -fx-min-height: 2px;
     -fx-max-height: 2px;
 }
 
-/* v0.5 选关页右侧紧凑战术卷宗 */
+/* v0.7.3 选关页哥特切角双层暗金卷宗与猩红 Boss 角标 */
 .m4-dossier-panel {
     -fx-background-color:
-            rgba(200, 169, 110, 0.28),
-            linear-gradient(to bottom, rgba(14, 18, 23, 0.92), rgba(9, 12, 16, 0.94));
+            rgba(198, 164, 104, 0.30),
+            rgba(10, 17, 24, 0.94);
     -fx-background-insets: 0, 1;
     -fx-background-radius: 3px, 2px;
-    -fx-border-color: rgba(200, 169, 110, 0.42);
+    -fx-border-color: rgba(198, 164, 104, 0.56);
     -fx-border-radius: 3px;
     -fx-border-width: 1px;
-    -fx-padding: 20px 22px;
+    -fx-padding: 18px 22px;
+}
+
+.m4-dossier-gothic {
+    -fx-border-color: #c6a468;
+    -fx-border-width: 2px;
+    -fx-background-color: linear-gradient(to bottom, rgba(12, 22, 30, 0.94), rgba(8, 13, 18, 0.96));
+    -fx-border-radius: 1px;
+    -fx-background-radius: 1px;
+}
+
+.m4-route-node.m4-plate {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-text-fill: #ece6d8;
+    -fx-padding: 4px 10px;
+}
+
+.m4-boss-corner-badge {
+    -fx-background-color: #e5324b;
+    -fx-border-color: #fff6e8;
+    -fx-border-width: 1px;
+    -fx-border-radius: 2px;
+    -fx-background-radius: 2px;
+    -fx-text-fill: #fff6e8;
+    -fx-font-family: "Consolas", "Microsoft YaHei UI", monospace;
+    -fx-font-size: 10px;
+    -fx-font-weight: bold;
+    -fx-padding: 1px 6px;
 }
 
 /* v0.5 结算页暗黑漆印结案卷轴 */
@@ -461,42 +542,46 @@
 
 .m4-primary {
     -fx-background-color:
-            rgba(246, 224, 178, 0.62),
-            linear-gradient(to bottom, -dome-accent-purify-light 0%, -dome-accent-purify 52%, -dome-accent-purify-dark 100%);
-    -fx-background-insets: 0, 1;
-    -fx-background-radius: 2px, 1px;
-    -fx-text-fill: #0d1115;
+            #c6a468,
+            rgba(14, 32, 41, 0.34),
+            linear-gradient(to bottom, #dfc182 0%, #c6a468 56%, #a38248 100%);
+    -fx-background-insets: 0, 2, 3;
+    -fx-background-radius: 2px;
+    -fx-text-fill: #0e2029;
+    -fx-font-family: "STSong", "SimSun", "Microsoft YaHei UI", serif;
     -fx-font-weight: bold;
-    -fx-border-color: rgba(226, 194, 133, 0.90);
+    -fx-border-color: #e8d4a6;
     -fx-border-radius: 2px;
     -fx-border-width: 1px;
-    -fx-padding: 9px 20px;
+    -fx-padding: 9px 22px;
     -fx-cursor: hand;
 }
 
 .m4-primary:hover {
     -fx-background-color:
-            rgba(255, 240, 204, 0.85),
-            linear-gradient(to bottom, #f2d59b 0%, #d8b87a 52%, #ae8e52 100%);
-    -fx-border-color: #f8e5b8;
-    -fx-text-fill: #0d1115;
+            #f0d8a0,
+            rgba(14, 32, 41, 0.25),
+            linear-gradient(to bottom, #ecd095 0%, #d4b274 56%, #b29054 100%);
+    -fx-border-color: #fff6e8;
+    -fx-text-fill: #0e2029;
 }
 
 .m4-primary:focused,
 .m4-primary:focused:hover {
     -fx-background-color:
-            rgba(242, 213, 155, 0.78),
-            linear-gradient(to bottom, #e8ca8e 0%, #c8a96e 52%, #9c7d44 100%);
-    -fx-background-insets: 0, 1;
-    -fx-text-fill: #0d1115;
-    -fx-border-color: #f2d59b;
+            #e8d4a6,
+            rgba(14, 32, 41, 0.28),
+            linear-gradient(to bottom, #e5c687 0%, #c6a468 56%, #9f7e44 100%);
+    -fx-background-insets: 0, 2, 3;
+    -fx-text-fill: #0e2029;
+    -fx-border-color: #f4e2bc;
 }
 
 .m4-primary:pressed {
-    -fx-background-color: linear-gradient(to bottom, #96773f 0%, #bc9c60 100%);
+    -fx-background-color: #b49256;
     -fx-background-insets: 0;
-    -fx-text-fill: #0d1115;
-    -fx-border-color: #e2c285;
+    -fx-text-fill: #0e2029;
+    -fx-border-color: #fff6e8;
 }
 
 .m4-primary:disabled {
@@ -506,30 +591,34 @@
 
 .m4-secondary {
     -fx-background-color:
-            rgba(200, 169, 110, 0.14),
-            linear-gradient(to bottom, rgba(22, 27, 33, 0.88), rgba(12, 16, 20, 0.92));
-    -fx-background-insets: 0, 1;
-    -fx-text-fill: -dome-text-main;
-    -fx-border-color: -dome-border-subtle;
+            rgba(198, 164, 104, 0.34),
+            rgba(232, 227, 213, 0.08),
+            linear-gradient(to bottom, #132833 0%, #0e2029 100%);
+    -fx-background-insets: 0, 1, 2;
+    -fx-text-fill: #e8e3d5;
+    -fx-border-color: rgba(198, 164, 104, 0.38);
     -fx-border-radius: 2px;
-    -fx-background-radius: 2px, 1px;
+    -fx-background-radius: 2px;
     -fx-border-width: 1px;
-    -fx-padding: 8px 16px;
+    -fx-padding: 8px 18px;
     -fx-cursor: hand;
 }
 
 .m4-secondary:hover,
 .m4-secondary:focused {
     -fx-background-color:
-            rgba(200, 169, 110, 0.22),
-            linear-gradient(to bottom, rgba(30, 35, 40, 0.92), rgba(16, 20, 25, 0.94));
-    -fx-border-color: -dome-accent-purify;
-    -fx-text-fill: #f6e7c2;
+            #c6a468,
+            rgba(232, 227, 213, 0.14),
+            linear-gradient(to bottom, #1a3542 0%, #10252f 100%);
+    -fx-border-color: #c6a468;
+    -fx-text-fill: #fff6e8;
 }
 
 .m4-secondary:pressed {
-    -fx-background-color: rgba(16, 36, 46, 0.92);
+    -fx-background-color: #0b1920;
     -fx-background-insets: 0;
+    -fx-border-color: #fff6e8;
+    -fx-text-fill: #fff6e8;
 }
 
 .m4-secondary:selected {
@@ -542,6 +631,53 @@
 .m4-secondary:disabled {
     -fx-opacity: 0.48;
     -fx-cursor: default;
+}
+
+/* Flow UI 9-Slice 金属铭牌覆盖样式（BorderImage 已计入 Region insets，精简 padding 避免压边或膨胀） */
+.m4-primary.m4-plate {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-text-fill: #121b20;
+    -fx-padding: 3px 6px;
+}
+
+.m4-primary.m4-plate:hover,
+.m4-primary.m4-plate:focused,
+.m4-primary.m4-plate:focused:hover {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-text-fill: #071014;
+}
+
+.m4-primary.m4-plate:pressed {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-opacity: 0.90;
+}
+
+.m4-secondary.m4-plate {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-text-fill: #ece6d8;
+    -fx-padding: 3px 6px;
+}
+
+.m4-secondary.m4-plate:hover,
+.m4-secondary.m4-plate:focused {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-text-fill: #fff6e8;
+}
+
+.m4-secondary.m4-plate:pressed {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-opacity: 0.88;
+}
+
+.m4-primary.m4-plate:disabled,
+.m4-secondary.m4-plate:disabled {
+    -fx-opacity: 0.45;
 }
 
 .m4-danger {
@@ -662,30 +798,31 @@
     -fx-padding: 2px 8px;
 }
 
-/* 运行模式战术切换卡 */
+/* 运行模式战术切换卡（v0.7.3 哥特暗金双层选中态） */
 .m4-mode-pill {
-    -fx-background-color: linear-gradient(to bottom, rgba(16, 21, 26, 0.86), rgba(10, 13, 17, 0.90));
+    -fx-background-color: linear-gradient(to bottom, rgba(16, 23, 29, 0.90), rgba(9, 13, 17, 0.94));
     -fx-background-radius: 2px;
-    -fx-border-color: rgba(200, 169, 110, 0.24);
+    -fx-border-color: rgba(198, 164, 104, 0.32);
     -fx-border-radius: 2px;
     -fx-border-width: 1px;
-    -fx-padding: 9px 12px;
+    -fx-padding: 8px 12px;
     -fx-cursor: hand;
 }
 
 .m4-mode-pill:hover {
-    -fx-background-color: linear-gradient(to bottom, rgba(24, 28, 33, 0.92), rgba(14, 17, 21, 0.94));
-    -fx-border-color: rgba(226, 194, 133, 0.56);
+    -fx-background-color: linear-gradient(to bottom, rgba(24, 34, 42, 0.95), rgba(13, 19, 24, 0.96));
+    -fx-border-color: rgba(226, 194, 133, 0.68);
 }
 
 .m4-mode-pill:selected {
     -fx-background-color:
-            -dome-accent-purify,
-            linear-gradient(to bottom, rgba(36, 31, 22, 0.95), rgba(16, 17, 16, 0.96));
-    -fx-background-insets: 0, 0 0 0 3;
+            #c6a468,
+            rgba(14, 32, 41, 0.92),
+            linear-gradient(to bottom, rgba(40, 34, 22, 0.96), rgba(14, 22, 28, 0.97));
+    -fx-background-insets: 0, 2, 3;
     -fx-background-radius: 2px;
-    -fx-border-color: -dome-accent-purify-light;
-    -fx-border-width: 1px;
+    -fx-border-color: #e2c285;
+    -fx-border-width: 1.5px;
     -fx-border-radius: 2px;
 }
 
@@ -1067,6 +1204,106 @@
 }
 
 .m4-codex-card-body {
-    -fx-text-fill: #dad4c7;
+    -fx-text-fill: #c8cbc4;
     -fx-font-size: 12px;
+}
+
+.m4-codex-lead {
+    -fx-text-fill: #8e9a96;
+    -fx-font-size: 11.5px;
+}
+
+.m4-codex-keycap {
+    -fx-background-color: #0e2029;
+    -fx-border-color: #5eead4;
+    -fx-border-width: 1px;
+    -fx-border-radius: 4px;
+    -fx-background-radius: 4px;
+    -fx-text-fill: #fff6e8;
+    -fx-font-family: "Consolas", "Microsoft YaHei UI", monospace;
+    -fx-font-size: 10.5px;
+    -fx-font-weight: bold;
+    -fx-padding: 1px 6px;
+}
+
+.m4-codex-card-tile {
+    -fx-background-color: rgba(14, 32, 41, 0.88);
+    -fx-border-color: #3a4a50;
+    -fx-border-width: 1px;
+    -fx-border-radius: 3px;
+    -fx-background-radius: 3px;
+    -fx-padding: 10px 10px 8px 10px;
+    -fx-cursor: hand;
+}
+
+.m4-codex-card-tile:hover {
+    -fx-border-color: #c6a468;
+    -fx-background-color: rgba(24, 38, 46, 0.94);
+}
+
+.m4-codex-card-tile:selected {
+    -fx-border-color: #c6a468;
+    -fx-border-width: 2px;
+    -fx-background-color: linear-gradient(to bottom, rgba(44, 36, 24, 0.94), rgba(14, 32, 41, 0.96));
+}
+
+.m4-codex-card-tier {
+    -fx-text-fill: #c6a468;
+    -fx-font-size: 10.5px;
+    -fx-font-weight: bold;
+}
+
+.m4-codex-card-tile-name {
+    -fx-text-fill: #e8e3d5;
+    -fx-font-family: "STSong", "SimSun", "Georgia", serif;
+    -fx-font-size: 11.5px;
+    -fx-font-weight: bold;
+    -fx-text-alignment: center;
+}
+
+.m4-codex-card-arrow {
+    -fx-text-fill: #c6a468;
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
+}
+
+.m4-codex-card-preview {
+    -fx-background-color: #0e2029;
+    -fx-border-color: #c6a468;
+    -fx-border-width: 1.5px;
+    -fx-border-radius: 3px;
+    -fx-background-radius: 3px;
+    -fx-padding: 4px;
+}
+
+.m4-codex-merge-arena {
+    -fx-background-color: linear-gradient(to bottom, rgba(14, 32, 41, 0.94), rgba(9, 17, 23, 0.96));
+    -fx-border-color: rgba(198, 164, 104, 0.42);
+    -fx-border-width: 1px;
+    -fx-border-radius: 3px;
+    -fx-background-radius: 3px;
+}
+
+.m4-codex-branch-btn {
+    -fx-background-color:
+            rgba(198, 164, 104, 0.40),
+            rgba(232, 227, 213, 0.08),
+            #0e2029;
+    -fx-background-insets: 0, 1, 2;
+    -fx-border-color: #c6a468;
+    -fx-border-width: 1.2px;
+    -fx-border-radius: 2px;
+    -fx-background-radius: 2px;
+    -fx-text-fill: #e8e3d5;
+    -fx-font-family: "STSong", "SimSun", "Microsoft YaHei UI", serif;
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
+    -fx-padding: 5px 12px;
+    -fx-cursor: hand;
+}
+
+.m4-codex-branch-btn:hover {
+    -fx-border-color: #fff6e8;
+    -fx-background-color: #1c3540;
+    -fx-text-fill: #fff6e8;
 }

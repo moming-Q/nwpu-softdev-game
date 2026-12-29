@@ -28,6 +28,15 @@ public final class VfxFlipbookEngine {
     public static final String VFX_BREAK_IMPACT = "vfx/vfx_break_impact.png";
     public static final String VFX_PROJ_FIRE = "vfx/vfx_proj_fire.png";
     public static final String VFX_PROJ_ACID = "vfx/vfx_proj_acid.png";
+    public static final String VFX_ENEMY_SHIELD_LOOP = "vfx/vfx_enemy_shield_loop.png";
+    public static final String VFX_CHARGE_TELEGRAPH = "vfx/vfx_charge_telegraph.png";
+    public static final String VFX_PARRY_FLASH = "vfx/vfx_parry_flash.png";
+    public static final String VFX_BEACON_SHIELD_LOOP = "vfx/vfx_beacon_shield_loop.png";
+    public static final String VFX_WIND_VORTEX = "vfx/vfx_wind_vortex.png";
+    public static final String VFX_BLADE_ENCHANT_LOOP = "vfx/vfx_blade_enchant_loop.png";
+    public static final String VFX_ULT_PURIFY = "vfx/vfx_ult_purify.png";
+    public static final String VFX_ULT_BEACON = "vfx/vfx_ult_beacon.png";
+    public static final String VFX_ULT_MOSS = "vfx/vfx_ult_moss.png";
 
     private static final double MAX_DT_STEP = 0.10;
 
@@ -69,7 +78,10 @@ public final class VfxFlipbookEngine {
         // 强制纯 SRC_OVER 渲染（规避 JavaFX Windows D3D Canvas 非 SRC_OVER 混合黑/白方块底层缺陷）
         inst.blendMode = BlendMode.SRC_OVER;
         inst.age = 0.0;
-        inst.duration = frames.length / inst.fps;
+        inst.singleFrameBurst = (frames.length == 1);
+        inst.duration = inst.singleFrameBurst
+                ? Math.max(0.32, Math.min(0.55, 7.0 / inst.fps))
+                : (frames.length / inst.fps);
         active.add(inst);
         return true;
     }
@@ -104,14 +116,28 @@ public final class VfxFlipbookEngine {
                 continue;
             }
             int idx = Math.min(inst.frames.length - 1, Math.max(0, (int) (inst.age * inst.fps)));
-            double fade = (inst.age > inst.duration * 0.78)
-                    ? Math.max(0.0, (inst.duration - inst.age) / (inst.duration * 0.22))
-                    : 1.0;
+            double progress = inst.duration > 1e-6 ? Math.min(1.0, Math.max(0.0, inst.age / inst.duration)) : 1.0;
+            double fade;
+            double scale = 1.0;
+            double rotDeg = inst.rotationDeg;
+            if (inst.singleFrameBurst) {
+                double easeOut = 1.0 - Math.pow(1.0 - progress, 3.0);
+                scale = 0.56 + 0.62 * easeOut;
+                fade = progress < 0.14 ? (0.45 + 0.55 * (progress / 0.14)) : Math.max(0.0, 1.0 - (progress - 0.14) / 0.86);
+                rotDeg += progress * 16.0;
+            } else {
+                fade = (inst.age > inst.duration * 0.78)
+                        ? Math.max(0.0, (inst.duration - inst.age) / (inst.duration * 0.22))
+                        : 1.0;
+            }
 
             g.save();
             g.translate(inst.x, inst.y);
-            if (Math.abs(inst.rotationDeg) > 0.01) {
-                g.rotate(inst.rotationDeg);
+            if (Math.abs(rotDeg) > 0.01) {
+                g.rotate(rotDeg);
+            }
+            if (Math.abs(scale - 1.0) > 0.001) {
+                g.scale(scale, scale);
             }
             g.setGlobalAlpha(fade);
             g.setGlobalBlendMode(BlendMode.SRC_OVER);
@@ -155,6 +181,7 @@ public final class VfxFlipbookEngine {
         BlendMode blendMode = BlendMode.SRC_OVER;
         double age;
         double duration = 0.5;
+        boolean singleFrameBurst;
 
         void reset() {
             frames = null;
@@ -166,6 +193,7 @@ public final class VfxFlipbookEngine {
             blendMode = BlendMode.SRC_OVER;
             age = 0.0;
             duration = 0.5;
+            singleFrameBurst = false;
         }
     }
 }

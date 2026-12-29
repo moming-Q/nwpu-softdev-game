@@ -7,6 +7,7 @@ import com.nwpu.dome.combat.TacticalAugmentSystem;
 import com.nwpu.dome.replay.ReplayCommandSource;
 import com.nwpu.dome.strategy.CardEffectDispatcher;
 import com.nwpu.dome.strategy.UpperStrategySystem;
+import com.nwpu.dome.ui.UiKit;
 import javafx.animation.AnimationTimer;
 import javafx.scene.canvas.Canvas;
 import javafx.scene.canvas.GraphicsContext;
@@ -146,12 +147,22 @@ public final class BattleCanvasView extends Pane {
     private int lastBreakEnemyId = -1;
     private long lastBreakTick = -1L;
 
-    // 波间战地增幅三选一居中弹窗几何常量
-    private static final double AUG_CARD_W = 248.0;
+    // 波间战地增幅三选一居中弹窗几何常量（哥特切角金属饰框 + 徽记槽 + 晶尘青数值高亮带）
+    private static final double AUG_CARD_W = 264.0;
     private static final double AUG_CARD_H = 166.0;
     private static final double AUG_CARD_GAP = 22.0;
     private static final double AUG_START_X = (LOGICAL_WIDTH - (AUG_CARD_W * 3 + AUG_CARD_GAP * 2)) * 0.5;
     private static final double AUG_CARD_Y = 278.0;
+    private static final Color AUG_CARD_FILL = Color.web("#0E1D25");
+    private static final Color AUG_CARD_IDLE_BORDER = Color.web("#75664B");
+    private static final Color AUG_INNER_HIGHLIGHT = Color.rgb(232, 227, 213, 0.11);
+    private static final Color AUG_VALUE_BG = Color.rgb(94, 234, 212, 0.12);
+    private static final Color MIST_VEIL_L1 = Color.rgb(122, 166, 178, 0.18);
+    private static final Font FONT_AUG_HEADER = Font.font("STSong", FontWeight.BOLD, 20.0);
+    private static final Font FONT_AUG_TITLE = Font.font("STSong", FontWeight.BOLD, 17.5);
+    private static final Font FONT_AUG_VALUE = Font.font("Microsoft YaHei UI", FontWeight.BOLD, 13.0);
+    private static final Font FONT_AUG_DESC = Font.font("Microsoft YaHei UI", 11.5);
+    private static final Font FONT_AUG_KEY = Font.font("Consolas", FontWeight.BOLD, 11.0);
     private final P5CutInOverlay cutInOverlay;
     private final ImpactFrameOverlay impactFrameOverlay;
     private final GameJuiceManager juiceManager;
@@ -204,6 +215,8 @@ public final class BattleCanvasView extends Pane {
 
     // 附魔 < 2.0s 低余量蜂鸣提醒、纯视觉阿锈动作状态切帧与 0.9s 紧凑换波/精英/Boss 横幅状态
     private boolean enchantLowWarnPlayed = false;
+    private boolean prevWaveAugmentOpen = false;
+    private int lastAugmentHoverIndex = -1;
     private double prevLowerVisualX = Double.NaN;
     private double prevLowerVisualY = Double.NaN;
     private double lowerRunAnimHold = 0.0;
@@ -214,6 +227,7 @@ public final class BattleCanvasView extends Pane {
     private double lowerLandingSquashRemaining = 0.0;
     private double lowerAttackPopRemaining = 0.0;
     private double lowerVisualVy = 0.0;
+    private boolean lowerJumpRising = true;
     private double smoothedAirTiltDeg = 0.0;
     private double lastRenderDt = 1.0 / 60.0;
     private String activeBannerTitle = "";
@@ -315,10 +329,12 @@ public final class BattleCanvasView extends Pane {
                     captainCastAnimRemaining = CAPTAIN_CAST_DURATION;
                     captainCastElement = e.element() != null ? e.element() : Element.SONIC_STUN;
                     if (this.audioEngine != null && impactFrameOverlay.isEnabled()) {
-                        this.audioEngine.duckBgm(0.18, P5CutInOverlay.IMPACT_TIME);
+                        this.audioEngine.duckBgmForShowcase(AudioEngine.CUTIN_DUCK_SCALE, P5CutInOverlay.TOTAL_DURATION);
                     }
-                    cutInOverlay.trigger(session.getWorld().ashMark(), () -> {
+                    int ultAshMark = session.getWorld().ashMark();
+                    cutInOverlay.trigger(ultAshMark, () -> {
                         juiceManager.addTrauma(0.85);
+                        juiceManager.triggerUltimateThemeVfx(P5CutInOverlay.resolveTheme(ultAshMark));
                         juiceManager.spawnShockwave(LOGICAL_WIDTH * 0.5, LOGICAL_HEIGHT * 0.5, 920.0, ACCENT_SYMBIOSIS);
                         juiceManager.spawnShockwave(LOGICAL_WIDTH * 0.5, LOGICAL_HEIGHT * 0.5, 680.0, ACCENT_GOLD);
                         if (!session.isReplaying() && impactFrameOverlay.isEnabled()) {
@@ -650,9 +666,11 @@ public final class BattleCanvasView extends Pane {
             lastMouseX = clamp(e.getX(), 0.0, LOGICAL_WIDTH);
             lastMouseY = clamp(e.getY(), 0.0, LOGICAL_HEIGHT);
 
-            // 最高优先：Boss 2.50s 处决期间鼠标任意点击立即跳过并触发单次结算
+            // Boss 终结处决 0.85s 后才允许鼠标点击跳过，防止收尾连点误触
             if (impactFrameOverlay.isBossExecutionActive()) {
-                impactFrameOverlay.skipExecution();
+                if (impactFrameOverlay.canUserSkip()) {
+                    impactFrameOverlay.skipExecution();
+                }
                 e.consume();
                 return;
             }
@@ -856,8 +874,9 @@ public final class BattleCanvasView extends Pane {
             return;
         }
 
-        // 3. 右下 Boss 固定 12s 声波打断按钮
-        if (hitRect(mx, my, SONIC_BTN_X, SONIC_BTN_Y, SONIC_BTN_W, SONIC_BTN_H)) {
+        // 3. 右下 Boss 固定 12s 声波打断按钮（仅 1-3 或 Boss 现身解锁后响应点击）
+        boolean sonicAvailable = fixedSonicSkill != null && fixedSonicSkill.isAvailableForBattle(session.getLevelId(), world);
+        if (sonicAvailable && hitRect(mx, my, SONIC_BTN_X, SONIC_BTN_Y, SONIC_BTN_W, SONIC_BTN_H)) {
             triggerFixedSonicSkill();
             return;
         }
@@ -1103,7 +1122,7 @@ public final class BattleCanvasView extends Pane {
         session.setModalChoicePaused(findPendingBranchCard(session.getWorld()) != null);
         session.getWorld().showToast("获得战地增幅：【" + chosen.title + "】" + chosen.description, 2.4);
         if (audioEngine != null) {
-            audioEngine.playSfx(AssetKeys.SFX_CARD_MERGE);
+            audioEngine.playUiAugmentPickSfx();
         }
         requestCanvasFocus();
         return true;
@@ -1215,10 +1234,11 @@ public final class BattleCanvasView extends Pane {
                     }
                 }
                 if (impactFrameOverlay.isBossExecutionActive()) {
-                    // Boss 2.50s 斩断解体处决期间：逻辑层凝滞不推进 BattleSession，仅驱动表现层、序列帧与 0.04x 微飘尘
+                    // Boss 终结处决：0.20s 强定帧(0.0x) + 1.60s 戏剧性极慢动作(0.15x)，让爆裂火花悬浮拉满张力
                     impactFrameOverlay.update(clampedDt);
-                    juiceManager.update(clampedDt);
-                    parallaxRenderer.update(clampedDt * 0.04, 0.0);
+                    double slowScale = impactFrameOverlay.getExecutionWorldTimeScale();
+                    juiceManager.update(clampedDt * slowScale);
+                    parallaxRenderer.update(clampedDt * slowScale, 0.0);
                     lastLogicMs = (System.nanoTime() - logicStart) / 1_000_000.0;
                     long renderStart = System.nanoTime();
                     renderFrame();
@@ -1227,7 +1247,15 @@ public final class BattleCanvasView extends Pane {
                     return;
                 }
                 if (!overlayBlocking && !session.isReplaying()) {
-                    boolean modalChoiceOpen = hasPendingWaveAugment()
+                    boolean augmentOpen = hasPendingWaveAugment();
+                    if (augmentOpen && !prevWaveAugmentOpen && audioEngine != null) {
+                        audioEngine.playUiAugmentOpenSfx();
+                    }
+                    prevWaveAugmentOpen = augmentOpen;
+                    if (!augmentOpen) {
+                        lastAugmentHoverIndex = -1;
+                    }
+                    boolean modalChoiceOpen = augmentOpen
                             || findPendingBranchCard(session.getWorld()) != null;
                     session.setModalChoicePaused(modalChoiceOpen);
                     if (modalChoiceOpen) {
@@ -1345,13 +1373,22 @@ public final class BattleCanvasView extends Pane {
                             } else {
                                 lowerRunPhase = 0.0;
                             }
-                            if (!Double.isNaN(prevLowerVisualY)) {
+                            if (combatSystem != null) {
+                                lowerVisualVy = combatSystem.getLowerVerticalVelocity();
+                            } else if (!Double.isNaN(prevLowerVisualY)) {
                                 lowerVisualVy = (scaledDt > 1e-4) ? ((lowerSnap.y() - prevLowerVisualY) / scaledDt) : 0.0;
-                                if (prevLowerVisualY < 504.0 && lowerSnap.y() >= 507.5) {
-                                    lowerLandingSquashRemaining = 0.13;
-                                }
                             } else {
                                 lowerVisualVy = 0.0;
+                            }
+                            if (!Double.isNaN(prevLowerVisualY) && prevLowerVisualY < 504.0 && lowerSnap.y() >= 507.5) {
+                                lowerLandingSquashRemaining = 0.13;
+                            }
+                            if (lowerSnap.y() >= 502.0) {
+                                lowerJumpRising = true;
+                            } else if (lowerVisualVy < -85.0) {
+                                lowerJumpRising = true;
+                            } else if (lowerVisualVy >= -45.0) {
+                                lowerJumpRising = false;
                             }
                             prevLowerVisualX = lowerSnap.x();
                             prevLowerVisualY = lowerSnap.y();
@@ -1359,6 +1396,7 @@ public final class BattleCanvasView extends Pane {
                             lowerRunAnimHold = 0.0;
                             lowerRunPhase = 0.0;
                             lowerVisualVy = 0.0;
+                            lowerJumpRising = true;
                             prevLowerVisualX = Double.NaN;
                             prevLowerVisualY = Double.NaN;
                         }
@@ -1718,7 +1756,12 @@ public final class BattleCanvasView extends Pane {
         // Layer 0: 固定单屏前哨阵地背景与柔和飘尘
         parallaxRenderer.render(g, world, elapsedSeconds);
 
-        // Layer 1: 逐关像素对齐前哨信标与 07（1-3 信标移出左墙柱）+ 位移积分阿锈 + 416px Boss 蓄力表
+        // Layer 0.5: 地面环境区域与落点预警圈（必须画在阿锈与敌人之前，避免红圈盖腿！）
+        if (combatSystem != null) {
+            combatSystem.renderGroundPass(g);
+        }
+
+        // Layer 1: 逐关像素对齐前哨信标与 07 + 1-1 阿锈防融背景薄雾 + 位移积分阿锈 + 416px Boss 蓄力表
         PlatformAnchor anchor = resolvePlatformAnchor(session.getLevelId());
         boolean beaconShieldReady = combatSystem != null && combatSystem.hasBeaconProjectileShield();
         double beaconShieldCd = combatSystem != null ? combatSystem.getBeaconProjectileShieldCooldown() : 0.0;
@@ -1730,13 +1773,22 @@ public final class BattleCanvasView extends Pane {
         spriteRenderer.renderUpperCaptain(g, anchor.captainX(), anchor.captainY(),
                 captainCastProgress, captainCastElement, elapsedSeconds);
         PlayerView lv = world.lower();
+        if (session.getLevelId() == 1 && lv != null && lv.active() && !lv.downed()) {
+            // 1-1 黑钢架前垫一层极淡关卡雾色（alpha=0.18），拉开阿锈轮廓可读性
+            g.setFill(MIST_VEIL_L1);
+            g.fillOval(lv.x() - 62.0, lv.y() - 78.0, 124.0, 108.0);
+        }
         boolean lowerAirborne = lv != null && lv.active() && !lv.downed() && lv.y() < 502.0;
-        // 空中非攻击态切换 JUMP（有跳跃表按 vy < -20 取起跳帧、其余取下落帧；无图自动优雅回退 IDLE！）
-        SpriteRenderer.VanguardAnimState vanguardAnim = lowerAttackAnimRemaining > 0.0
+        boolean lowerParrying = combatSystem != null && combatSystem.isLowerParrying();
+        double lowerParryElapsed = lowerParrying ? combatSystem.getLowerParryElapsed() : 0.0;
+        // 动作优先级：铁壁弹反(3帧) > 攻击连斩(6帧) > 跳跃(2帧) > 疾跑(6帧) > 待机
+        SpriteRenderer.VanguardAnimState vanguardAnim = lowerParrying
+                ? SpriteRenderer.VanguardAnimState.PARRY
+                : (lowerAttackAnimRemaining > 0.0
                 ? SpriteRenderer.VanguardAnimState.ATTACK
                 : (lowerAirborne
                 ? SpriteRenderer.VanguardAnimState.JUMP
-                : (lowerRunAnimHold > 0.0 ? SpriteRenderer.VanguardAnimState.RUN : SpriteRenderer.VanguardAnimState.IDLE));
+                : (lowerRunAnimHold > 0.0 ? SpriteRenderer.VanguardAnimState.RUN : SpriteRenderer.VanguardAnimState.IDLE)));
         double targetTiltDeg = 0.0;
         double lowerScaleX = 1.0;
         double lowerScaleY = 1.0;
@@ -1761,9 +1813,18 @@ public final class BattleCanvasView extends Pane {
             smoothedAirTiltDeg = 0.0;
         }
         if (!impactFrameOverlay.isTakingOverVanguard()) {
-            spriteRenderer.renderLowerVanguard(g, lv, vanguardAnim, lowerAttackAnimElapsed, lowerRunPhase,
-                    lowerVisualVy, juiceManager.isPlayerHitWhiteFlashing(),
+            double stateElapsed = vanguardAnim == SpriteRenderer.VanguardAnimState.PARRY
+                    ? lowerParryElapsed
+                    : lowerAttackAnimElapsed;
+            double stableJumpVy = lowerAirborne ? (lowerJumpRising ? -100.0 : 0.0) : 0.0;
+            boolean lowerDashing = combatSystem != null && combatSystem.isLowerDashing();
+            spriteRenderer.renderLowerVanguard(g, lv, vanguardAnim, stateElapsed, lowerRunPhase,
+                    stableJumpVy, juiceManager.isPlayerHitWhiteFlashing(), lowerDashing,
                     smoothedAirTiltDeg, lowerScaleX, lowerScaleY, elapsedSeconds);
+        }
+        // 怪物底层预警红环必须在 renderEnemy 之前绘制，确保红环永远垫在怪物本体背后
+        if (combatSystem != null) {
+            combatSystem.renderEnemyUnderlayPass(g, world);
         }
         boolean enemyFlash = targetBridge != null && targetBridge.getLastHitFlashRemaining() > 0.0;
         boolean bossCharging = combatSystem != null && combatSystem.isBossCharging();
@@ -1782,12 +1843,23 @@ public final class BattleCanvasView extends Pane {
                     bossCharging, bossChargeProgress, bossAttacking, bossAttackProgress, elapsedSeconds);
         }
 
-        // Layer 2: 各业务子系统叠加层（跳过旧版 UpperStrategySystem 黑盒手牌框，改由商业级金属手牌托盘绘制，零双层重影）
+        // 世界层特效统一裁剪在底部 HUD 底座（y < h - 156）以上，严禁绿雾/粒子冲淡手牌对比度
+        double shakeY = juiceManager.getShakeOffsetY();
+        g.save();
+        g.beginPath();
+        g.rect(-80.0, -80.0, LOGICAL_WIDTH + 160.0, (LOGICAL_HEIGHT - 156.0) + 80.0 - shakeY);
+        g.clip();
+
+        // Layer 2: 各业务子系统前景叠加层（跳过旧版 UpperStrategySystem，CombatArenaSystem 仅绘制前景层）
         for (GameSystem system : session.getSystems()) {
             if (system instanceof UpperStrategySystem) {
                 continue;
             }
-            system.render(g, world);
+            if (system instanceof CombatArenaSystem arena) {
+                arena.renderForegroundPass(g, world);
+            } else {
+                system.render(g, world);
+            }
         }
 
         // Layer 2.4: 冲击帧世界舞台底层（Boss 处决压暗黑幕、阿锈穿身 4 青白残影与 gc.clip() 斜切 Boss 两半）
@@ -1801,6 +1873,7 @@ public final class BattleCanvasView extends Pane {
 
         // Layer 4: F4 压测实体群与脉冲粒子批绘制
         stressRunner.render(g);
+        g.restore();
 
         g.restore();
 
@@ -1811,8 +1884,8 @@ public final class BattleCanvasView extends Pane {
         double hudDimAlpha = impactFrameOverlay.getHudDimAlpha();
         tacticalHudRenderer.setHudAlphaScale(hudDimAlpha);
 
-        // Layer 2.8: 战场与 HUD 之间的轻量径向暗角压边
-        tacticalHudRenderer.renderBattlefieldVignette(g);
+        // Layer 2.8: UiKit 分区暗幕（世界层之后、HUD 之前；1-2 亮背景 k=1.0，1-1/1-3 k=0.7）
+        UiKit.scrims(g, LOGICAL_WIDTH, LOGICAL_HEIGHT, session.getLevelId() == 2 ? 1.0 : 0.7);
 
         // Layer 3: 底部金属手牌托盘 + 左右斜切装甲战术操作坞（位于冲击帧之上，全屏冲击帧时自动压暗）
         int selectedSlot = (localInput != null && !session.isReplaying())
@@ -1835,7 +1908,7 @@ public final class BattleCanvasView extends Pane {
                     lowerAutoAssistSupplier.getAsBoolean(), world.blueDust());
         }
         tacticalHudRenderer.renderRightStatusDock(g, world, fixedSonicSkill, session.getLevelId(),
-                session.isReplaying(), lastMouseX, lastMouseY, elapsedSeconds);
+                session.isReplaying(), bossCharging, lastMouseX, lastMouseY, elapsedSeconds);
         if (!impactFrameOverlay.isBossExecutionActive()) {
             if (leftDraggingCard && draggingCardView != null) {
                 renderLeftCardDragFeedback(g, world, draggingCardView, lastMouseX, lastMouseY);
@@ -1958,54 +2031,205 @@ public final class BattleCanvasView extends Pane {
         if (options.isEmpty()) {
             return;
         }
+        double totalW = AUG_CARD_W * 3 + AUG_CARD_GAP * 2;
+        double mx = AUG_START_X - 34.0;
+        double my = AUG_CARD_Y - 88.0;
+        double mw = totalW + 68.0;
+        double mh = AUG_CARD_H + 122.0;
+
         g.save();
-        g.setFill(Color.rgb(6, 12, 18, 0.56));
+        g.setFill(UiKit.alpha(UiKit.INK, 0.72));
         g.fillRect(0.0, 0.0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
 
-        g.setFill(MODAL_BG);
-        g.fillRoundRect(AUG_START_X - 28.0, AUG_CARD_Y - 72.0,
-                AUG_CARD_W * 3 + AUG_CARD_GAP * 2 + 56.0, AUG_CARD_H + 108.0, 16.0, 16.0);
-        g.setStroke(ACCENT_GOLD);
-        g.setLineWidth(2.0);
-        g.strokeRoundRect(AUG_START_X - 28.0, AUG_CARD_Y - 72.0,
-                AUG_CARD_W * 3 + AUG_CARD_GAP * 2 + 56.0, AUG_CARD_H + 108.0, 16.0, 16.0);
+        // 优先加载 Flow 哥特弹窗装饰框（augment_modal_frame.png），否则画双层切角暗金仪式框
+        javafx.scene.image.Image modalFrameImg = assetManager.getImage(AssetManager.UI_AUGMENT_MODAL_FRAME).orElse(null);
+        double headerY;
+        double subY;
+        if (modalFrameImg != null) {
+            double frameW = 1004.0;
+            double frameH = 444.0;
+            double frameX = (LOGICAL_WIDTH - frameW) * 0.5;
+            double frameY = 92.0;
+            // 先垫深墨半透承托层，再叠绘镂空金属外框，确保内部文字清晰可读且无黑块
+            g.setFill(UiKit.alpha(UiKit.INK, 0.90));
+            g.fillRect(frameX + frameW * 0.06, frameY + frameH * 0.19, frameW * 0.88, frameH * 0.70);
+            g.drawImage(modalFrameImg, frameX, frameY, frameW, frameH);
+            headerY = 242.0;
+            subY = 262.0;
+        } else {
+            drawGothicCutPanel(g, mx, my, mw, mh, 14.0, UiKit.alpha(UiKit.INK, 0.96), UiKit.GOLD, 2.0);
+            drawGothicCutPanel(g, mx + 7.0, my + 7.0, mw - 14.0, mh - 14.0, 10.0,
+                    Color.TRANSPARENT, AUG_INNER_HIGHLIGHT, 1.0);
+            // 顶部对称暗金菱形冠饰分隔线
+            double cx = LOGICAL_WIDTH * 0.5;
+            g.setStroke(UiKit.alpha(UiKit.GOLD, 0.65));
+            g.setLineWidth(1.2);
+            g.strokeLine(mx + 60.0, my + 66.0, cx - 18.0, my + 66.0);
+            g.strokeLine(cx + 18.0, my + 66.0, mx + mw - 60.0, my + 66.0);
+            g.setFill(UiKit.GOLD);
+            g.fillPolygon(new double[]{cx, cx + 8.0, cx, cx - 8.0},
+                    new double[]{my + 58.0, my + 66.0, my + 74.0, my + 66.0}, 4);
+            g.setFill(UiKit.CYAN);
+            g.fillPolygon(new double[]{cx, cx + 3.5, cx, cx - 3.5},
+                    new double[]{my + 62.5, my + 66.0, my + 69.5, my + 66.0}, 4);
+            headerY = my + 38.0;
+            subY = my + 56.0;
+        }
 
-        g.setFont(FONT_HUD_TITLE);
-        g.setFill(ACCENT_GOLD);
-        g.fillText(combatSystem.getAugmentTriggerTitle() + "  （点击或按 [1] / [2] / [3] 选取，时间已 0.0x 暂停）",
-                AUG_START_X, AUG_CARD_Y - 38.0);
-        g.setFont(FONT_HUD_SMALL);
-        g.setFill(TEXT_MUTED);
-        g.fillText("所有词条可在本局持续叠加，配合上层附魔形成独特流派", AUG_START_X, AUG_CARD_Y - 16.0);
+        // 居中标题与副引导语
+        g.setTextAlign(javafx.scene.text.TextAlignment.CENTER);
+        UiKit.text(g, combatSystem.getAugmentTriggerTitle() + "  ·  战术时停",
+                LOGICAL_WIDTH * 0.5, headerY, FONT_AUG_HEADER, UiKit.BONE);
+        UiKit.text(g, "选择一项战地增幅（点击卡片或按 [1] / [2] / [3]，本局持续叠加）",
+                LOGICAL_WIDTH * 0.5, subY, FONT_AUG_DESC, UiKit.MUTED);
 
+        javafx.scene.image.Image cardFrameImg = assetManager.getImage(AssetManager.UI_AUGMENT_CARD_FRAME).orElse(null);
+
+        int currentHovered = -1;
         for (int i = 0; i < Math.min(3, options.size()); i++) {
             TacticalAugmentSystem.Augment aug = options.get(i);
             double ax = AUG_START_X + i * (AUG_CARD_W + AUG_CARD_GAP);
             boolean hovered = hitRect(lastMouseX, lastMouseY, ax, AUG_CARD_Y, AUG_CARD_W, AUG_CARD_H);
-            Color accent = i == 0 ? ACCENT_PURIFY : (i == 1 ? ACCENT_SYMBIOSIS : ACCENT_GOLD);
+            if (hovered) {
+                currentHovered = i;
+            }
+            double ay = hovered ? (AUG_CARD_Y - 5.0) : AUG_CARD_Y;
+            double acx = ax + AUG_CARD_W * 0.5;
 
-            g.setFill(hovered ? PANEL_BG_HOVER : PANEL_BG);
-            g.fillRoundRect(ax, AUG_CARD_Y, AUG_CARD_W, AUG_CARD_H, 12.0, 12.0);
-            g.setStroke(accent);
-            g.setLineWidth(hovered ? 2.6 : 1.5);
-            g.strokeRoundRect(ax, AUG_CARD_Y, AUG_CARD_W, AUG_CARD_H, 12.0, 12.0);
-
-            g.setFont(FONT_HUD_TITLE);
-            g.setFill(accent);
-            g.fillText("[" + (i + 1) + "] " + aug.title, ax + 16.0, AUG_CARD_Y + 34.0);
-
-            g.setFont(FONT_HUD_BODY);
-            g.setFill(TEXT_MAIN);
-            String[] descLines = wrapAugmentDescription(aug.description);
-            for (int li = 0; li < descLines.length; li++) {
-                g.fillText(descLines[li], ax + 16.0, AUG_CARD_Y + (descLines.length == 1 ? 86.0 : (76.0 + li * 24.0)));
+            if (cardFrameImg != null) {
+                g.drawImage(cardFrameImg, ax, ay, AUG_CARD_W, AUG_CARD_H);
+                if (hovered) {
+                    drawGothicCutPanel(g, ax + 1.5, ay + 1.5, AUG_CARD_W - 3.0, AUG_CARD_H - 3.0, 14.0,
+                            Color.TRANSPARENT, UiKit.alpha(UiKit.GOLD, 0.88), 2.0);
+                }
+            } else {
+                drawGothicCutPanel(g, ax, ay, AUG_CARD_W, AUG_CARD_H, 10.0,
+                        hovered ? Color.web("#142934") : AUG_CARD_FILL,
+                        hovered ? UiKit.GOLD : AUG_CARD_IDLE_BORDER,
+                        hovered ? 2.2 : 1.3);
+                drawGothicCutPanel(g, ax + 5.0, ay + 5.0, AUG_CARD_W - 10.0, AUG_CARD_H - 10.0, 7.0,
+                        Color.TRANSPARENT, hovered ? UiKit.alpha(UiKit.CREAM, 0.24) : AUG_INNER_HIGHLIGHT, 0.9);
             }
 
-            g.setFont(FONT_HUD_SMALL);
-            g.setFill(TEXT_MUTED);
-            g.fillText("点击此卡确认强化", ax + 16.0, AUG_CARD_Y + AUG_CARD_H - 18.0);
+            // 右上键帽 [1]/[2]/[3]
+            UiKit.keycap(g, String.valueOf(i + 1), ax + AUG_CARD_W - 44.0, ay + 15.0, FONT_AUG_KEY, hovered);
+
+            // 顶部流派/分类徽记槽（优先加载 Flow 徽记图，无图绘制精致矢量徽章）
+            double badgeCy = ay + 41.0;
+            String badgeKey = resolveAugmentBadgeKey(aug);
+            javafx.scene.image.Image badgeImg = assetManager.getImage(badgeKey).orElse(null);
+            if (badgeImg != null) {
+                g.drawImage(badgeImg, acx - 19.0, badgeCy - 19.0, 38.0, 38.0);
+            } else {
+                drawVectorAugmentBadge(g, acx, badgeCy, aug, hovered);
+            }
+
+            // 居中骨白/暗金衬线标题
+            g.setTextAlign(javafx.scene.text.TextAlignment.CENTER);
+            UiKit.text(g, aug.title, acx, ay + 78.0, FONT_AUG_TITLE, hovered ? UiKit.GOLD : UiKit.BONE);
+
+            // 晶尘青核心数值微底纹高亮带
+            String[] split = splitAugmentHighlight(aug.description);
+            g.setFill(AUG_VALUE_BG);
+            g.fillRect(ax + 16.0, ay + 87.0, AUG_CARD_W - 32.0, 24.0);
+            g.setStroke(UiKit.alpha(UiKit.CYAN, hovered ? 0.65 : 0.35));
+            g.setLineWidth(0.9);
+            g.strokeRect(ax + 16.0, ay + 87.0, AUG_CARD_W - 32.0, 24.0);
+            UiKit.text(g, split[0], acx, ay + 104.0, FONT_AUG_VALUE, UiKit.CYAN);
+
+            // 底部克制说明与选中指示条（严格落在 card_frame 内底边框之上）
+            if (!split[1].isEmpty()) {
+                UiKit.text(g, split[1], acx, ay + 126.0, FONT_AUG_DESC, UiKit.MUTED);
+            }
+            UiKit.text(g, hovered ? "▸ 点击立即生效" : augmentTagFor(aug),
+                    acx, ay + AUG_CARD_H - 25.0, FONT_AUG_DESC, hovered ? UiKit.GOLD : UiKit.alpha(UiKit.MUTED, 0.72));
+            if (hovered) {
+                g.setFill(UiKit.GOLD);
+                g.fillRect(ax + 44.0, ay + AUG_CARD_H - 3.0, AUG_CARD_W - 88.0, 2.5);
+            }
         }
+        if (currentHovered != lastAugmentHoverIndex) {
+            lastAugmentHoverIndex = currentHovered;
+            if (currentHovered >= 0 && audioEngine != null) {
+                audioEngine.playUiHoverSfx();
+            }
+        }
+        g.setTextAlign(javafx.scene.text.TextAlignment.LEFT);
         g.restore();
+    }
+
+    private static String resolveAugmentBadgeKey(TacticalAugmentSystem.Augment aug) {
+        return switch (aug) {
+            case OVERCLOCK_DRILL, ARC_FINISHER, BREAK_MASTER -> AssetManager.UI_BADGE_AUGMENT_MELEE;
+            case DODGE_SURGE, IRON_BASTION, EMBER_AEGIS -> AssetManager.UI_BADGE_AUGMENT_MOBILITY;
+            case TWIN_BEACON, TACTICAL_SUPPLY -> AssetManager.UI_BADGE_AUGMENT_STRATEGY;
+        };
+    }
+
+    private static void drawGothicCutPanel(GraphicsContext g, double x, double y, double w, double h,
+                                           double cut, Color fill, Color stroke, double lineWidth) {
+        double[] xs = {x + cut, x + w - cut, x + w, x + w, x + w - cut, x + cut, x, x};
+        double[] ys = {y, y, y + cut, y + h - cut, y + h, y + h, y + h - cut, y + cut};
+        if (fill != Color.TRANSPARENT) {
+            g.setFill(fill);
+            g.fillPolygon(xs, ys, 8);
+        }
+        g.setStroke(stroke);
+        g.setLineWidth(lineWidth);
+        g.strokePolygon(xs, ys, 8);
+    }
+
+    private static void drawVectorAugmentBadge(GraphicsContext g, double cx, double cy,
+                                               TacticalAugmentSystem.Augment aug, boolean hovered) {
+        Color accent = switch (aug) {
+            case OVERCLOCK_DRILL, ARC_FINISHER, BREAK_MASTER -> UiKit.AMBER;
+            case DODGE_SURGE, IRON_BASTION, EMBER_AEGIS -> UiKit.HP;
+            case TWIN_BEACON, TACTICAL_SUPPLY -> UiKit.CYAN;
+        };
+        g.setFill(UiKit.INK);
+        g.fillPolygon(new double[]{cx, cx + 18.0, cx, cx - 18.0},
+                new double[]{cy - 18.0, cy, cy + 18.0, cy}, 4);
+        g.setStroke(hovered ? UiKit.GOLD : accent);
+        g.setLineWidth(1.6);
+        g.strokePolygon(new double[]{cx, cx + 18.0, cx, cx - 18.0},
+                new double[]{cy - 18.0, cy, cy + 18.0, cy}, 4);
+        g.setStroke(accent);
+        g.setLineWidth(2.0);
+        switch (aug) {
+            case OVERCLOCK_DRILL, ARC_FINISHER, BREAK_MASTER -> {
+                g.strokeLine(cx - 7.0, cy + 7.0, cx + 7.0, cy - 7.0);
+                g.strokeLine(cx + 7.0, cy + 7.0, cx - 7.0, cy - 7.0);
+            }
+            case DODGE_SURGE, IRON_BASTION, EMBER_AEGIS -> {
+                g.strokePolygon(new double[]{cx, cx + 7.0, cx + 5.0, cx, cx - 5.0, cx - 7.0},
+                        new double[]{cy - 8.0, cy - 4.0, cy + 4.0, cy + 9.0, cy + 4.0, cy - 4.0}, 6);
+            }
+            case TWIN_BEACON, TACTICAL_SUPPLY -> {
+                g.strokeOval(cx - 7.0, cy - 7.0, 14.0, 14.0);
+                g.setFill(UiKit.CREAM);
+                g.fillOval(cx - 2.5, cy - 2.5, 5.0, 5.0);
+            }
+        }
+    }
+
+    private static String augmentTagFor(TacticalAugmentSystem.Augment aug) {
+        return switch (aug) {
+            case OVERCLOCK_DRILL, ARC_FINISHER, BREAK_MASTER -> "近战强化";
+            case DODGE_SURGE, IRON_BASTION, EMBER_AEGIS -> "机动生存";
+            case TWIN_BEACON, TACTICAL_SUPPLY -> "策略支援";
+        };
+    }
+
+    private static String[] splitAugmentHighlight(String desc) {
+        if (desc == null || desc.isBlank()) {
+            return new String[]{"", ""};
+        }
+        String trimmed = desc.trim();
+        int idx = trimmed.indexOf('，');
+        if (idx > 0 && idx < trimmed.length() - 1) {
+            return new String[]{trimmed.substring(0, idx).trim(), trimmed.substring(idx + 1).trim()};
+        }
+        return new String[]{trimmed, ""};
     }
 
     private static String[] wrapAugmentDescription(String desc) {

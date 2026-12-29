@@ -68,6 +68,7 @@ public final class ArenaHazardZone {
     private boolean sandtideWarningActive;
     private double sandtideWarningProgress;
     private int sandtideTriggeredCount;
+    private com.nwpu.dome.engine.AssetManager assetManager;
 
     public ArenaHazardZone(int levelId, ConfigRepository config) {
         this.levelId = levelId;
@@ -100,6 +101,10 @@ public final class ArenaHazardZone {
         } catch (NumberFormatException ignored) {
             return fallback;
         }
+    }
+
+    public void setAssetManager(com.nwpu.dome.engine.AssetManager assetManager) {
+        this.assetManager = assetManager;
     }
 
     public int getLevelId() {
@@ -202,7 +207,7 @@ public final class ArenaHazardZone {
         if (levelId == 1) {
             renderUpdraftZone(g, elapsedSeconds);
         } else if (levelId == 2) {
-            renderGlassZone(g, lower);
+            renderGlassZone(g, lower, elapsedSeconds);
         } else if (levelId == 3 && sandtideWarningActive) {
             renderSandtideWarning(g, elapsedSeconds);
         }
@@ -214,10 +219,22 @@ public final class ArenaHazardZone {
         g.setFill(UPDRAFT_BG);
         g.fillRect(UPDRAFT_MIN_X, 270.0, w, 258.0);
 
-        g.setFill(UPDRAFT_VENT);
-        g.fillRoundRect(UPDRAFT_MIN_X + 6.0, 523.0, w - 12.0, 6.0, 3.0, 3.0);
+        // 地面贴地处轻叠低透明缓慢旋转的 512px 风旋涡贴图（纯 SRC_OVER）
+        if (assetManager != null) {
+            javafx.scene.image.Image vortex = assetManager
+                    .getImage(com.nwpu.dome.engine.VfxFlipbookEngine.VFX_WIND_VORTEX).orElse(null);
+            if (vortex != null) {
+                g.save();
+                g.translate((UPDRAFT_MIN_X + UPDRAFT_MAX_X) * 0.5, 514.0);
+                g.scale(1.25, 0.24);
+                g.rotate((elapsedSeconds * 42.0) % 360.0);
+                g.setGlobalAlpha(0.24);
+                g.drawImage(vortex, -110.0, -110.0, 220.0, 220.0);
+                g.restore();
+            }
+        }
 
-        // 8 条确定性上升气流流线
+        // 8 条确定性上升气流流线（已移除底部生硬青色实心横条）
         g.setStroke(UPDRAFT_LINE);
         g.setLineWidth(1.8);
         for (int i = 0; i < 8; i++) {
@@ -230,10 +247,20 @@ public final class ArenaHazardZone {
             g.strokeLine(lx, bottomY, lx + Math.sin(elapsedSeconds * 3.0 + i) * 6.0, topY);
         }
         g.setGlobalAlpha(1.0);
-        drawOutlinedLabel(g, "上升气流区 · 起跳滞空对空", (UPDRAFT_MIN_X + UPDRAFT_MAX_X) * 0.5, 286.0, FONT_LABEL, LABEL_LIGHT);
+        // 提示标签开场显示 3.0s，随后 0.8s 柔和淡出，不再常驻屏幕正中
+        double labelAlpha = computeIntroLabelAlpha(elapsedSeconds);
+        if (labelAlpha > 0.01) {
+            g.setGlobalAlpha(labelAlpha);
+            drawOutlinedLabel(g, "上升气流区 · 起跳滞空对空", (UPDRAFT_MIN_X + UPDRAFT_MAX_X) * 0.5, 286.0, FONT_LABEL, LABEL_LIGHT);
+            g.setGlobalAlpha(1.0);
+        }
     }
 
     private void renderGlassZone(GraphicsContext g, PlayerView lower) {
+        renderGlassZone(g, lower, 0.0);
+    }
+
+    private void renderGlassZone(GraphicsContext g, PlayerView lower, double elapsedSeconds) {
         double w = GLASS_MAX_X - GLASS_MIN_X;
         g.setFill(GLASS_SURFACE);
         g.fillRect(GLASS_MIN_X, 514.0, w, 20.0);
@@ -258,7 +285,22 @@ public final class ArenaHazardZone {
             g.fillOval(rx - 9.0, ry + 2.0, 18.0, 5.0);
             g.setGlobalAlpha(1.0);
         }
-        drawOutlinedLabel(g, "玻璃化滑面 · 冲刺滑行 +35%", (GLASS_MIN_X + GLASS_MAX_X) * 0.5, 472.0, FONT_LABEL, LABEL_LIGHT);
+        double labelAlpha = computeIntroLabelAlpha(elapsedSeconds);
+        if (labelAlpha > 0.01) {
+            g.setGlobalAlpha(labelAlpha);
+            drawOutlinedLabel(g, "玻璃化滑面 · 冲刺滑行 +35%", (GLASS_MIN_X + GLASS_MAX_X) * 0.5, 472.0, FONT_LABEL, LABEL_LIGHT);
+            g.setGlobalAlpha(1.0);
+        }
+    }
+
+    private static double computeIntroLabelAlpha(double elapsedSeconds) {
+        if (elapsedSeconds <= 3.0) {
+            return 1.0;
+        }
+        if (elapsedSeconds >= 3.8) {
+            return 0.0;
+        }
+        return (3.8 - elapsedSeconds) / 0.8;
     }
 
     private void renderSandtideWarning(GraphicsContext g, double elapsedSeconds) {

@@ -276,7 +276,7 @@ class V06CodexTieredVfxAndAnimTest {
 
         // 1. VanguardAnimState.JUMP 注册且绘制框一致
         assertEquals(SpriteRenderer.VanguardAnimState.JUMP, SpriteRenderer.VanguardAnimState.valueOf("JUMP"));
-        assertEquals(130.0, SpriteRenderer.resolveLowerVanguardDrawSize(SpriteRenderer.VanguardAnimState.JUMP), 0.001);
+        assertEquals(152.0, SpriteRenderer.resolveLowerVanguardDrawSize(SpriteRenderer.VanguardAnimState.JUMP), 0.001);
 
         // 2. 新动作表热插拔键名完整可查，缺图时优雅回退不抛异常
         assertNotNull(assets.getAutoFlipbookFrames(AssetManager.SHEET_VANGUARD_JUMP));
@@ -287,7 +287,7 @@ class V06CodexTieredVfxAndAnimTest {
         assertNotNull(assets.getAutoFlipbookFrames(AssetManager.SHEET_ENEMY_SPORE_RAT));
         assertNotNull(assets.getAutoFlipbookFrames(AssetManager.SHEET_ENEMY_RUST_HOUND));
         assertNotNull(assets.getAutoFlipbookHitFlashFrames(AssetManager.SHEET_VANGUARD_RUN));
-        assertEquals(4, assets.getAutoFlipbookHitFlashFrames(AssetManager.SHEET_VANGUARD_RUN).orElseThrow().length);
+        assertEquals(6, assets.getAutoFlipbookHitFlashFrames(AssetManager.SHEET_VANGUARD_RUN).orElseThrow().length);
 
         // 3. 动态表检测器可安全查询（无图返回 false，不抛异常）
         for (int defId = 1; defId <= 5; defId++) {

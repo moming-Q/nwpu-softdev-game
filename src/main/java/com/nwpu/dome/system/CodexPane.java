@@ -1,12 +1,15 @@
 package com.nwpu.dome.system;
 
+import com.nwpu.dome.api.AssetKeys;
 import com.nwpu.dome.api.ConfigRepository;
 import com.nwpu.dome.api.ConfigRepository.CardDef;
 import com.nwpu.dome.api.ConfigRepository.EnemyDef;
+import com.nwpu.dome.api.EcologyFaction;
 import com.nwpu.dome.api.Element;
 import com.nwpu.dome.api.EnemyView;
 import com.nwpu.dome.api.PlayerView;
 import com.nwpu.dome.engine.AssetManager;
+import com.nwpu.dome.engine.AudioEngine;
 import com.nwpu.dome.engine.GameJuiceManager;
 import com.nwpu.dome.engine.ImpactFrameOverlay;
 import com.nwpu.dome.engine.P5CutInOverlay;
@@ -16,6 +19,7 @@ import com.nwpu.dome.engine.VfxFlipbookEngine;
 import com.nwpu.dome.strategy.CardEffectDispatcher;
 import javafx.animation.AnimationTimer;
 import javafx.geometry.Insets;
+import javafx.geometry.Point2D;
 import javafx.geometry.Pos;
 import javafx.scene.canvas.Canvas;
 import javafx.scene.canvas.GraphicsContext;
@@ -25,12 +29,20 @@ import javafx.scene.control.ScrollPane;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.control.ToggleGroup;
 import javafx.scene.effect.BlendMode;
+import javafx.scene.image.Image;
+import javafx.scene.image.ImageView;
 import javafx.scene.layout.BorderPane;
+import javafx.scene.layout.ColumnConstraints;
+import javafx.scene.layout.FlowPane;
+import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
+import javafx.scene.layout.Pane;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
+import javafx.scene.text.Text;
+import javafx.scene.text.TextFlow;
 import javafx.scene.paint.Color;
 import javafx.scene.paint.CycleMethod;
 import javafx.scene.paint.LinearGradient;
@@ -57,6 +69,24 @@ public final class CodexPane extends BorderPane {
     public static final int TAB_CREATURES = 0;
     public static final int TAB_SKILLS = 1;
     public static final int TAB_CONTROLS = 2;
+    public static final int TAB_CARDS = 3;
+
+    /** 博物志常规怪标本展示动画倍速（8.5 × 0.55 ≈ 4.68 FPS，自然稳重）。 */
+    public static final double CREATURE_ANIM_TIME_SCALE = 0.55;
+    /** 博物志潮喉 Boss 标本展示动画倍速（6.5 × 0.70 = 4.55 FPS，沉稳流畅）。 */
+    public static final double BOSS_CREATURE_ANIM_TIME_SCALE = 0.70;
+    /** 博物志演武沙盒标靶怪动画倍速。 */
+    public static final double SANDBOX_ENEMY_ANIM_TIME_SCALE = 0.55;
+
+    private static final int[] CARD_DISPLAY_ORDER = {
+            101, 201, 301, 302,
+            102, 202, 303, 304,
+            103, 203, 305, 306,
+            104, 204, 307, 308
+    };
+    private static final Element[] LINEAGE_ELEMENTS = {
+            Element.PURIFY_HEAT, Element.SPORE_SLOW, Element.SONIC_STUN, Element.GALE_KNOCKBACK
+    };
 
     private static final double STAGE_W = 928.0;
     private static final double STAGE_H = 266.0;
@@ -128,14 +158,34 @@ public final class CodexPane extends BorderPane {
                              String combatUsage) {
     }
 
+    /** 16 张全档位进化卡牌图鉴条目数据记录（L1 / L2 / L3 分支 A / L3 分支 B）。 */
+    public record CardTierEntry(int cardDefId,
+                                String name,
+                                Element element,
+                                EcologyFaction faction,
+                                int level,
+                                String tierBadge,
+                                String branchTag,
+                                int baseDamage,
+                                int enhancedDamage,
+                                double effectiveRadius,
+                                double durationSeconds,
+                                int ashMarkDelta,
+                                String effectSummary,
+                                String enchantMorph,
+                                String tacticalRole) {
+    }
+
     private final CoverBackdropCanvas backdrop;
     private final ConfigRepository configRepository;
     private final AssetManager assetManager;
+    private final AudioEngine audioEngine;
     private final SpriteRenderer spriteRenderer;
     private final Runnable onBack;
 
     private final List<CreatureEntry> creatureEntries;
     private final List<SkillEntry> skillEntries;
+    private final List<CardTierEntry> cardCompendiumEntries;
 
     // 独立 60FPS 活体舞台与可点击技能演示沙盒引擎
     private final GameJuiceManager stageJuice = new GameJuiceManager(new Random(20260601L));
@@ -149,10 +199,48 @@ public final class CodexPane extends BorderPane {
     // 页面切换与动态绑定控件
     private final StackPane tabContentHost = new StackPane();
     private final ToggleGroup topTabGroup = new ToggleGroup();
-    private final ToggleButton[] topTabButtons = new ToggleButton[3];
+    private final ToggleButton[] topTabButtons = new ToggleButton[4];
     private final VBox creatureTabRoot;
+    private final ScrollPane cardTabRoot;
     private final VBox skillTabRoot;
-    private final HBox controlsTabRoot;
+    private final ScrollPane controlsTabRoot;
+
+    // Tab 2 卡牌图鉴（16 张全档位：Y 型双分支进化树 + 交互式手动拖牌合成演练台）
+    private static final double MERGE_ARENA_W = 368.0;
+    private static final double MERGE_ARENA_H = 226.0;
+    private static final double MERGE_CARD_W = 104.0;
+    private static final double MERGE_CARD_H = 154.0;
+    private static final double MERGE_HOME_AX = 26.0;
+    private static final double MERGE_HOME_BX = 238.0;
+    private static final double MERGE_HOME_Y = 30.0;
+
+    private final List<ToggleButton> lineageButtons = new ArrayList<>(4);
+    private final ToggleGroup lineageGroup = new ToggleGroup();
+    private final HBox cardEvolutionStrip = new HBox(8);
+    private final Pane cardMergeArena = new Pane();
+    private final Canvas cardMergeBurstCanvas = new Canvas(MERGE_ARENA_W, MERGE_ARENA_H);
+    private final Label cardMergeStatusLabel = new Label();
+    private final HBox cardMergeBranchBox = new HBox(8);
+    private final Button cardMergeResetBtn = UiSupport.secondaryButton("重置合成演示");
+    private final ToggleGroup cardSlotGroup = new ToggleGroup();
+    private final ImageView cardPreviewImage = new ImageView();
+    private final Label cardDetailNameLabel = new Label();
+    private final Label cardTierPill = new Label();
+    private final Label cardFactionPill = new Label();
+    private final Label cardDmgPill = new Label();
+    private final Label cardRadiusPill = new Label();
+    private final Label cardDurationPill = new Label();
+    private final Label cardAshPill = new Label();
+    private final Label cardEffectLabel = new Label();
+    private final Label cardEnchantLabel = new Label();
+    private final Button cardTrySandboxBtn = UiSupport.primaryButton("在演武沙盒中试放此系  ▸");
+    // 0 = Ⅰ+Ⅰ 待合, 1 = Ⅱ+Ⅱ 待合, 2 = Ⅲ 双分支择一, 3 = Ⅲ 满级觉醒
+    private int cardMergeStage = 0;
+    private int cardMergeChosenBranch = -1;
+    private double cardMergeBurstRemaining = 0.0;
+    private Color cardMergeBurstColor = GOLD_BRIGHT;
+    private StackPane dragCardA;
+    private StackPane dragCardB;
 
     // Tab 1 生物详情绑定标签
     private final Label creatureNameLabel = new Label();
@@ -181,7 +269,10 @@ public final class CodexPane extends BorderPane {
     private int activeTabIndex = TAB_CREATURES;
     private int selectedCreatureIndex = 0;
     private int selectedSkillIndex = 0;
+    private int selectedCardLineageIndex = 0;
+    private int selectedCardDefId = 101;
     private boolean creatureChargeDemoActive = false;
+    private double creaturePreviewDamagedRemaining = 0.0;
 
     // 沙盒活体演武状态（标靶怪 + 阿锈 + 07 施法联动）
     private double simTimeSec = 0.0;
@@ -190,6 +281,8 @@ public final class CodexPane extends BorderPane {
     private double sandboxVanguardAttackRemaining = 0.0;
     private double sandboxVanguardAttackElapsed = 0.0;
     private double sandboxParryRemaining = 0.0;
+    private double sandboxParryElapsed = 0.0;
+    private double sandboxDashTrailRemaining = 0.0;
     private Element sandboxVanguardEnchant = null;
     private double sandboxVanguardEnchantRemaining = 0.0;
     private double sandboxVanguardX = 410.0;
@@ -204,15 +297,24 @@ public final class CodexPane extends BorderPane {
     private long lastNanos = 0L;
 
     public CodexPane(ConfigRepository configRepository, Runnable onBack) {
-        this(null, configRepository, null, onBack);
+        this(null, configRepository, null, null, onBack);
     }
 
     public CodexPane(UserSession session,
                      ConfigRepository configRepository,
                      AssetManager sharedAssetManager,
                      Runnable onBack) {
+        this(session, configRepository, sharedAssetManager, null, onBack);
+    }
+
+    public CodexPane(UserSession session,
+                     ConfigRepository configRepository,
+                     AssetManager sharedAssetManager,
+                     AudioEngine sharedAudioEngine,
+                     Runnable onBack) {
         this.configRepository = Objects.requireNonNull(configRepository, "configRepository");
         this.assetManager = sharedAssetManager != null ? sharedAssetManager : new AssetManager();
+        this.audioEngine = sharedAudioEngine;
         this.assetManager.preloadAllKnownSprites();
         this.spriteRenderer = new SpriteRenderer(this.assetManager);
         this.onBack = onBack;
@@ -258,19 +360,21 @@ public final class CodexPane extends BorderPane {
 
         this.creatureEntries = buildCreatureEntries(this.configRepository);
         this.skillEntries = buildSkillEntries(this.configRepository);
+        this.cardCompendiumEntries = buildCardCompendiumEntries(this.configRepository);
 
         getStyleClass().add("m4-root");
         this.backdrop = new CoverBackdropCanvas(CoverBackdropCanvas.ScrimMode.CONTENT_DIM);
         this.backdrop.setManaged(false);
         getChildren().add(0, backdrop);
 
-        // 顶部导航 + 3 页典籍页签条
+        // 顶部导航 + 4 页典籍页签条
         HBox topBar = UiSupport.topBar("落灰原博物志", session, "返回主菜单", this::handleBack);
         HBox tabStrip = buildTopTabStrip();
         VBox header = new VBox(0, topBar, tabStrip);
         setTop(header);
 
         this.creatureTabRoot = buildCreaturesTab();
+        this.cardTabRoot = buildCardsTab();
         this.skillTabRoot = buildSkillsTab();
         this.controlsTabRoot = buildControlsTab();
 
@@ -279,6 +383,7 @@ public final class CodexPane extends BorderPane {
         setCenter(tabContentHost);
 
         selectCreature(0);
+        selectCardLineage(0);
         selectSkill(0);
         selectTab(TAB_CREATURES);
         renderStageFrame();
@@ -296,31 +401,201 @@ public final class CodexPane extends BorderPane {
     private HBox buildTopTabStrip() {
         String[] titles = {
                 "Ⅰ · 落灰原生物图鉴 (5)",
-                "Ⅱ · 战术卡与技能演示 (8)",
-                "Ⅲ · 键位与机制速查"
+                "Ⅱ · 战术卡牌图鉴 (16)",
+                "Ⅲ · 技能演武沙盒 (8)",
+                "Ⅳ · 键位与机制速查"
         };
+        int[] mappedTabIds = {TAB_CREATURES, TAB_CARDS, TAB_SKILLS, TAB_CONTROLS};
         HBox strip = new HBox(10);
         strip.setAlignment(Pos.CENTER_LEFT);
         strip.setPadding(new Insets(10, 26, 10, 26));
         strip.getStyleClass().add("m4-codex-tabstrip");
 
         for (int i = 0; i < titles.length; i++) {
-            final int tabIdx = i;
+            final int tabIdx = mappedTabIds[i];
             ToggleButton btn = new ToggleButton(titles[i]);
             btn.setToggleGroup(topTabGroup);
+            btn.setUserData(tabIdx);
             btn.getStyleClass().add("m4-codex-tab");
             btn.setOnAction(e -> {
                 btn.setSelected(true);
                 selectTab(tabIdx);
             });
+            UiSupport.enhanceInteractiveButton(btn, false);
             topTabButtons[i] = btn;
             strip.getChildren().add(btn);
         }
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
-        Label badge = UiSupport.muted("60FPS 实时引擎渲染 · 支持点击试放 L1 / L2 / L3 满级演出与 P5 Cut-in");
+        Label badge = UiSupport.muted("实时演练场 · 支持拖牌合成与三阶战牌试放");
         strip.getChildren().addAll(spacer, badge);
         return strip;
+    }
+
+    private ScrollPane buildCardsTab() {
+        // 左侧 4 大元素流派栏
+        VBox lineageRail = new VBox(8);
+        lineageRail.setPrefWidth(232);
+        lineageRail.setMinWidth(218);
+        lineageRail.getStyleClass().add("m4-dossier-panel");
+
+        Label railHeader = new Label("四大元素进化系  ·  16");
+        railHeader.getStyleClass().add("m4-serif-subtitle");
+        Region railRule = new Region();
+        railRule.getStyleClass().add("m4-gold-rule");
+        lineageRail.getChildren().addAll(railHeader, railRule);
+
+        String[] lineageNames = {"白垩热熔系 · 4张", "苔庭孢子系 · 4张", "地穹声波系 · 4张", "裂隙气浪系 · 4张"};
+        String[] lineageMeta = {"白垩净化 · 烈焰宽刃", "苔庭共生 · 菌丝吸血刃", "震荡控场 · 音波共振刃", "击退反制 · 旋风突刺枪"};
+        for (int i = 0; i < LINEAGE_ELEMENTS.length; i++) {
+            final int idx = i;
+            ToggleButton btn = new ToggleButton();
+            btn.setToggleGroup(lineageGroup);
+            btn.setMaxWidth(Double.MAX_VALUE);
+            btn.getStyleClass().add("m4-codex-item");
+
+            Label title = new Label(lineageNames[i]);
+            title.getStyleClass().add("m4-codex-item-title");
+            Label meta = new Label(lineageMeta[i]);
+            meta.getStyleClass().add("m4-muted");
+            meta.setWrapText(true);
+            Region dot = new Region();
+            dot.setMinSize(8, 8);
+            dot.setPrefSize(8, 8);
+            dot.setMaxSize(8, 8);
+            String hex = toHex(colorForElement(LINEAGE_ELEMENTS[i]));
+            dot.setStyle("-fx-background-color: " + hex + "; -fx-background-radius: 99px;");
+            HBox titleRow = new HBox(8, dot, title);
+            titleRow.setAlignment(Pos.CENTER_LEFT);
+            btn.setGraphic(new VBox(3, titleRow, meta));
+            btn.setOnAction(e -> {
+                btn.setSelected(true);
+                selectCardLineage(idx);
+            });
+            UiSupport.enhanceInteractiveButton(btn, false);
+            lineageButtons.add(btn);
+            lineageRail.getChildren().add(btn);
+        }
+
+        Label tipNote = new Label("Ⅰ 阶 → Ⅱ 阶 → Ⅲ 阶双分支为二选一平级进化。点击进化树节点可速查属性，也可在右侧拖动大卡面叠合体验升阶合成！");
+        tipNote.getStyleClass().add("m4-muted");
+        tipNote.setWrapText(true);
+        tipNote.setMinHeight(Region.USE_PREF_SIZE);
+        tipNote.setPadding(new Insets(10, 2, 0, 2));
+        Region railSpacer = new Region();
+        VBox.setVgrow(railSpacer, Priority.ALWAYS);
+        lineageRail.getChildren().addAll(railSpacer, tipNote);
+
+        // 右上左半：Y 型双分支拓扑进化树（Ⅰ → Ⅱ → Y 分叉 → 上下并列 ⅢA / ⅢB）
+        Label stripHeading = new Label("进化拓扑树 · Ⅰ → Ⅱ → Ⅲ 双分支平级二选一");
+        stripHeading.getStyleClass().add("m4-serif-subtitle");
+        stripHeading.setWrapText(true);
+        cardEvolutionStrip.setAlignment(Pos.CENTER_LEFT);
+        cardEvolutionStrip.setPadding(new Insets(4, 2, 4, 2));
+        VBox evolutionBox = new VBox(8, stripHeading, cardEvolutionStrip);
+        evolutionBox.getStyleClass().add("m4-dossier-panel");
+        HBox.setHgrow(evolutionBox, Priority.ALWAYS);
+
+        // 右上右半：交互式大卡面拖牌合成演练台
+        Label mergeHeading = new Label("手动拖牌合成演练台");
+        mergeHeading.getStyleClass().add("m4-serif-subtitle");
+        cardMergeResetBtn.setStyle(cardMergeResetBtn.getStyle()
+                + (cardMergeResetBtn.getStyleClass().contains("m4-plate")
+                ? " -fx-padding: 1px 4px; -fx-font-size: 11px;"
+                : " -fx-padding: 3px 10px; -fx-font-size: 11px;"));
+        cardMergeResetBtn.setOnAction(e -> resetCardMergeDemo());
+        Region mergeHeaderSpacer = new Region();
+        HBox.setHgrow(mergeHeaderSpacer, Priority.ALWAYS);
+        HBox mergeHeader = new HBox(8, mergeHeading, mergeHeaderSpacer, cardMergeResetBtn);
+        mergeHeader.setAlignment(Pos.CENTER_LEFT);
+
+        cardMergeArena.getStyleClass().add("m4-codex-merge-arena");
+        cardMergeArena.setMinSize(MERGE_ARENA_W, MERGE_ARENA_H);
+        cardMergeArena.setPrefSize(MERGE_ARENA_W, MERGE_ARENA_H);
+        cardMergeArena.setMaxSize(MERGE_ARENA_W, MERGE_ARENA_H);
+        cardMergeBurstCanvas.setMouseTransparent(true);
+
+        cardMergeStatusLabel.getStyleClass().add("m4-codex-lead");
+        cardMergeStatusLabel.setWrapText(true);
+        cardMergeStatusLabel.setMinHeight(Region.USE_PREF_SIZE);
+        cardMergeStatusLabel.setMaxWidth(MERGE_ARENA_W);
+
+        cardMergeBranchBox.setAlignment(Pos.CENTER);
+        cardMergeBranchBox.setManaged(false);
+        cardMergeBranchBox.setVisible(false);
+
+        VBox mergeBox = new VBox(6, mergeHeader, cardMergeArena, cardMergeBranchBox, cardMergeStatusLabel);
+        mergeBox.getStyleClass().add("m4-dossier-panel");
+        mergeBox.setMinWidth(MERGE_ARENA_W + 44);
+        mergeBox.setPrefWidth(MERGE_ARENA_W + 44);
+
+        HBox topRow = new HBox(12, evolutionBox, mergeBox);
+        topRow.setAlignment(Pos.TOP_LEFT);
+
+        // 右下：放大主预览塔罗卡面 + 自动换行零截断属性面板
+        cardPreviewImage.setFitWidth(140);
+        cardPreviewImage.setFitHeight(210);
+        cardPreviewImage.setPreserveRatio(true);
+        cardPreviewImage.setSmooth(true);
+        StackPane previewFrame = new StackPane(cardPreviewImage);
+        previewFrame.getStyleClass().add("m4-codex-card-preview");
+        previewFrame.setMinSize(152, 222);
+        previewFrame.setPrefSize(152, 222);
+        previewFrame.setMaxSize(152, 222);
+
+        cardDetailNameLabel.getStyleClass().add("m4-page-title");
+        cardDetailNameLabel.setWrapText(true);
+        cardDetailNameLabel.setMinHeight(Region.USE_PREF_SIZE);
+        for (Label p : List.of(cardTierPill, cardFactionPill, cardDmgPill, cardRadiusPill, cardDurationPill, cardAshPill)) {
+            p.getStyleClass().add("m4-codex-stat-pill");
+            p.setWrapText(true);
+            p.setMinHeight(Region.USE_PREF_SIZE);
+        }
+        FlowPane tagRow = new FlowPane(8, 6, cardTierPill, cardFactionPill);
+        FlowPane statRow = new FlowPane(8, 6, cardDmgPill, cardRadiusPill, cardDurationPill, cardAshPill);
+
+        cardEffectLabel.setMinHeight(Region.USE_PREF_SIZE);
+        cardEnchantLabel.setMinHeight(Region.USE_PREF_SIZE);
+        VBox effectCard = createDossierSubCard("核心效果与分支定位", cardEffectLabel);
+        VBox enchantCard = createDossierSubCard("右键附魔武器变身 · 连携建议", cardEnchantLabel);
+        effectCard.setMinWidth(0);
+        enchantCard.setMinWidth(0);
+        HBox.setHgrow(effectCard, Priority.ALWAYS);
+        HBox.setHgrow(enchantCard, Priority.ALWAYS);
+        HBox detailRow = new HBox(10, effectCard, enchantCard);
+        detailRow.setAlignment(Pos.TOP_LEFT);
+
+        cardTrySandboxBtn.setMinWidth(Region.USE_PREF_SIZE);
+        cardTrySandboxBtn.setOnAction(e -> {
+            selectSkill(selectedCardLineageIndex);
+            selectTab(TAB_SKILLS);
+        });
+        HBox actionRow = new HBox(10, cardTrySandboxBtn);
+        actionRow.setAlignment(Pos.CENTER_RIGHT);
+
+        VBox detailRight = new VBox(8, cardDetailNameLabel, tagRow, statRow, detailRow, actionRow);
+        detailRight.setMinWidth(0);
+        HBox.setHgrow(detailRight, Priority.ALWAYS);
+
+        HBox detailBody = new HBox(18, previewFrame, detailRight);
+        detailBody.setAlignment(Pos.TOP_LEFT);
+        VBox detailPanel = new VBox(detailBody);
+        detailPanel.getStyleClass().add("m4-dossier-panel");
+
+        VBox rightCol = new VBox(12, topRow, detailPanel);
+        rightCol.setMinWidth(0);
+        HBox.setHgrow(rightCol, Priority.ALWAYS);
+
+        HBox root = new HBox(14, lineageRail, rightCol);
+        root.setMaxWidth(Double.MAX_VALUE);
+        root.setPadding(new Insets(0, 2, 10, 0));
+
+        ScrollPane scroll = new ScrollPane(root);
+        scroll.setFitToWidth(true);
+        scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        scroll.setVbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
+        scroll.setStyle("-fx-background: transparent; -fx-background-color: transparent;");
+        return scroll;
     }
 
     private VBox buildCreaturesTab() {
@@ -355,6 +630,7 @@ public final class CodexPane extends BorderPane {
                 item.setSelected(true);
                 selectCreature(idx);
             });
+            UiSupport.enhanceInteractiveButton(item, false);
             creatureListButtons.add(item);
             listBox.getChildren().add(item);
         }
@@ -432,6 +708,7 @@ public final class CodexPane extends BorderPane {
                 item.setSelected(true);
                 selectSkill(idx);
             });
+            UiSupport.enhanceInteractiveButton(item, false);
             skillListButtons.add(item);
             listContent.getChildren().add(item);
         }
@@ -490,84 +767,174 @@ public final class CodexPane extends BorderPane {
         return new VBox(split);
     }
 
-    private HBox buildControlsTab() {
+    private ScrollPane buildControlsTab() {
+        // 01 · 操作速查 (42%)
         VBox col1 = createQuickRefColumn(
-                "一 · 左右手黄金分权键位",
+                "01 · 操作速查",
+                "左手控阿锈，右手控高台 07，各自独立不冲突。",
                 "左手键盘 · 地面先锋【阿锈】",
-                "• [A / D] 或 [← / →]：左右机动走位\n"
-                        + "• [W / ↑]：跳跃 / 二段跳（躲贴地冲击波与沙潮）\n"
-                        + "• [Space 按住] / [J]：三段高频连斩（1/2 段微击退）\n"
-                        + "• [Shift / K]：冲刺 / 极限闪避（+10 尘 + 下击必破绽）\n"
-                        + "• [E / U]：电弧剑气（3.5s CD，穿透并斩碎敌方圆弹）\n"
-                        + "• [C / I]：铁壁弹反（115px，3× 反弹圆弹并晕近战）\n"
-                        + "• [G]：阿锈复苏耗尽时耗 35 蓝尘紧急拉起\n"
-                        + "• [V]：开关阿锈自动弹反走砍 AI（指挥官模式默认开）",
-                "右手鼠标 · 高台指挥【拓荒者 07】",
-                "• 滚轮 / [1–6]：切换选中手牌（120ms 防抖）\n"
-                        + "• 左键拖拽塔罗牌：拎起卡面至战场施放，拖至同名卡合成\n"
-                        + "• 左键按住战场：预览真实 L1/L2/L3 范围圈并锁定敌人\n"
-                        + "• 右键单击战场：零拖拽直接将选中牌附魔给阿锈！\n"
-                        + "• [Q] 抽牌 · [F / 中键] 一键合成 · [X] 抑制剂降温\n"
-                        + "• [R] 灰纹共鸣大招 · [T] 12s 声波打断 · [Tab] 0.0x 战术冻结"
+                buildRichFlow(
+                        keyCapText("A / D"), bodyText(" 或 "), keyCapText("← / →"), bodyText("　左右机动走位\n"),
+                        keyCapText("W / ↑"), bodyText("　跳跃与二段跳，躲贴地波与沙潮\n"),
+                        keyCapText("Space"), bodyText(" 按住 / "), keyCapText("J"), bodyText("　持续三段连斩\n"),
+                        keyCapText("Shift / K"), bodyText("　极限闪避，成功返 "), cyanText("+10\u00A0蓝尘"), bodyText(" 并触发必破绽\n"),
+                        keyCapText("E / U"), bodyText("　电弧剑气，穿透敌阵并斩碎圆弹\n"),
+                        keyCapText("C / I"), bodyText("　近身精准弹反，"), goldText("3×\u00A0反弹"), bodyText("圆弹并震晕近战\n"),
+                        keyCapText("G"), bodyText("　复苏耗尽时耗 "), cyanText("35\u00A0蓝尘"), bodyText(" 紧急拉起")
+                ),
+                "右手鼠标 · 高台指挥【拓荒者\u00A007】",
+                buildRichFlow(
+                        bodyText("滚轮 / "), keyCapText("1–6"), bodyText("　快速切换当前选中手牌\n"),
+                        bodyText("左键拖拽 / 按住战场　预览范围并松手施放战牌\n"),
+                        bodyText("右键单击战场　零拖拽直接把选中牌附魔给阿锈\n"),
+                        keyCapText("Q"), bodyText(" 抽牌　"), keyCapText("F"), bodyText(" / 中键 一键合成　"), keyCapText("X"), bodyText(" 降温抑制\n"),
+                        keyCapText("R"), bodyText(" 共鸣爆发　"), keyCapText("T"), bodyText(" 声波打断（1-3\u00A0Boss\u00A0关）\n"),
+                        keyCapText("Tab"), bodyText("　战术冻结部署，展开完整卡面并合成三阶分支")
+                )
         );
 
+        // 02 · 世界观与灰纹 (30%)
         VBox col2 = createQuickRefColumn(
-                "二 · 灰纹四段联动与三结局",
-                "灰纹值（0 – 100）四段体感变化",
-                "• 0 – 35【白垩净化 · 机动强化】：\n"
-                        + "  阿锈移速 +8%、冲刺冷却 -15%、冷白结晶刀光。\n"
-                        + "• 36 – 69【灰纹平衡 · 标准稳态】：\n"
-                        + "  攻防均衡，无暴走风险。\n"
-                        + "• 70 – 99【苔庭共生 · 预知强化】：\n"
-                        + "  敌人前摇与红圈预警提前 +0.35s、受击无敌帧 +0.10s、荧绿菌丝刀光与四角生态暗角。\n"
-                        + "• 100【暴走过载 · 危险惩罚】：\n"
-                        + "  全场暴走爆发并锁牌 5s！请及时按 [X] 用抑制剂或白垩净化牌降温。",
-                "1-3 通关三结局分支判定",
-                "• 灰纹 ≤ 30：【白垩黎明】高热净化地表灰雾\n"
-                        + "• 灰纹 31–69：【归穹平衡】地下与地表共存呼吸\n"
-                        + "• 灰纹 ≥ 70：【苔庭开门】菌丝让路推开共生之门"
+                "02 · 世界观与灰纹",
+                "地穹裂隙之下，净化与共生的天平由你掌控。",
+                "灰纹四段体感联动（0–100）",
+                buildRichFlow(
+                        goldText("0–35 白垩净化"), bodyText("　移速 "), cyanText("+8%"), bodyText("，冲刺冷却 "), cyanText("-15%"), bodyText("，冷白刀光\n"),
+                        bodyText("36–69 灰纹平衡　标准攻防节奏，无过载风险\n"),
+                        cyanText("70–99 苔庭共生"), bodyText("　预警提前\u00A0"), cyanText("0.35s"), bodyText("，无敌帧\u00A0"), cyanText("+0.10s"), bodyText("，菌丝暗角\n"),
+                        bodyText("100 暴走过载　全场锁牌\u00A05s，请及时按 "), keyCapText("X"), bodyText(" 降温")
+                ),
+                "1-3 通关三结局分支",
+                buildRichFlow(
+                        bodyText("灰纹 ≤\u00A030　"), goldText("【白垩黎明】"), bodyText("高热净化地表灰雾\n"),
+                        bodyText("灰纹 31–69　"), bodyText("【归穹平衡】地下与地表共存呼吸\n"),
+                        bodyText("灰纹 ≥\u00A070　"), cyanText("【苔庭开门】"), bodyText("菌丝让路开启共生之门")
+                )
         );
 
+        // 03 · 战斗策略 (28%)
         VBox col3 = createQuickRefColumn(
-                "三 · 胜负法则与核心闭环",
-                "圆弹 vs 尖弹 · 消弹爆蓝尘法则",
-                "• 【圆弹】（收缩红圈落点）：可被铁壁弹反 [C]、电弧剑气 [E]、声波震碎、气浪 3× 反弹；每消除/反弹 1 颗原地爆 +3 蓝尘飞回 07！\n"
-                        + "• 【尖弹】（闪蛾细红预瞄菱针）与【贴地沙潮/岩刺波】：不可弹反，必须靠跳跃 [W] 或冲刺极闪规避！\n"
-                        + "• 信标自带 1 层每 10s 自动恢复的被动防流弹青盾。",
-                "三阶合成质变 · 词条 · 胜负条件",
-                "• L1 基准 → L2 伤害跃升 2.2× / 半径 +45px → L3 满级核爆 4.6× / 半径 +95px + 真名宣召特写！\n"
-                        + "• 第 2 / 3 波自动弹出【战地增幅三选一】（0.0x 暂停），词条可叠加构筑流派。\n"
-                        + "• 清空全部 3 波（含精英与潮喉 Boss）判胜；前哨信标血量归零判败。"
+                "03 · 战斗策略",
+                "看懂圆弹与尖弹，用消弹回尘滚起三阶雪球。",
+                "圆弹 vs 尖弹 · 消弹回尘",
+                buildRichFlow(
+                        goldText("圆弹"), bodyText("（红圈预警）：弹反 / 剑气 / 声波 / 气浪均可消除，每颗爆 "), cyanText("+3\u00A0蓝尘"), bodyText(" 飞回\u00A007\n"),
+                        bodyText("尖弹与贴地波：不可弹反，必须靠 "), keyCapText("W"), bodyText(" 起跳或 "), keyCapText("Shift"), bodyText(" 闪避\n"),
+                        bodyText("前哨信标自带被动青盾，每\u00A0"), cyanText("10s"), bodyText(" 自动恢复")
+                ),
+                "三阶质变 · 增幅 · 胜负",
+                buildRichFlow(
+                        bodyText("一阶基础 → 二阶 "), goldText("2.2×"), bodyText(" → 三阶真名 "), goldText("4.6×"), bodyText(" 核爆演出\n"),
+                        bodyText("第\u00A02/3\u00A0波触发战地增幅三选一，可叠加流派词条\n"),
+                        bodyText("清空全部\u00A03\u00A0波判胜，前哨信标生命归零判败")
+                )
         );
 
-        HBox.setHgrow(col1, Priority.ALWAYS);
-        HBox.setHgrow(col2, Priority.ALWAYS);
-        HBox.setHgrow(col3, Priority.ALWAYS);
-        HBox grid = new HBox(14, col1, col2, col3);
-        grid.setAlignment(Pos.TOP_CENTER);
-        return grid;
+        GridPane grid = new GridPane();
+        grid.setHgap(14);
+        grid.setMaxWidth(Double.MAX_VALUE);
+        ColumnConstraints c1 = new ColumnConstraints();
+        c1.setPercentWidth(42.0);
+        c1.setFillWidth(true);
+        ColumnConstraints c2 = new ColumnConstraints();
+        c2.setPercentWidth(30.0);
+        c2.setFillWidth(true);
+        ColumnConstraints c3 = new ColumnConstraints();
+        c3.setPercentWidth(28.0);
+        c3.setFillWidth(true);
+        grid.getColumnConstraints().addAll(c1, c2, c3);
+
+        GridPane.setHgrow(col1, Priority.ALWAYS);
+        GridPane.setHgrow(col2, Priority.ALWAYS);
+        GridPane.setHgrow(col3, Priority.ALWAYS);
+        GridPane.setVgrow(col1, Priority.ALWAYS);
+        GridPane.setVgrow(col2, Priority.ALWAYS);
+        GridPane.setVgrow(col3, Priority.ALWAYS);
+        grid.add(col1, 0, 0);
+        grid.add(col2, 1, 0);
+        grid.add(col3, 2, 0);
+
+        ScrollPane scroll = new ScrollPane(grid);
+        scroll.setFitToWidth(true);
+        scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        scroll.getStyleClass().add("m4-scroll");
+        return scroll;
     }
 
     private VBox createQuickRefColumn(String mainTitle,
-                                      String sec1Title, String sec1Body,
-                                      String sec2Title, String sec2Body) {
-        VBox col = new VBox(12);
+                                      String intro,
+                                      String sec1Title, TextFlow sec1Flow,
+                                      String sec2Title, TextFlow sec2Flow) {
+        VBox col = new VBox(10);
         col.getStyleClass().add("m4-dossier-panel");
         col.setMaxWidth(Double.MAX_VALUE);
+        col.setMinWidth(0);
 
         Label title = new Label(mainTitle);
         title.getStyleClass().add("m4-section-title");
+        title.setWrapText(true);
+        title.setMinHeight(Region.USE_PREF_SIZE);
+
+        Label lead = new Label(intro);
+        lead.getStyleClass().add("m4-codex-lead");
+        lead.setWrapText(true);
+        lead.setMinHeight(Region.USE_PREF_SIZE);
+
         Region rule = new Region();
         rule.getStyleClass().add("m4-gold-rule");
 
-        Label b1 = new Label(sec1Body);
-        Label b2 = new Label(sec2Body);
-        VBox box1 = createDossierSubCard(sec1Title, b1);
-        VBox box2 = createDossierSubCard(sec2Title, b2);
+        VBox box1 = createDossierFlowSubCard(sec1Title, sec1Flow);
+        VBox box2 = createDossierFlowSubCard(sec2Title, sec2Flow);
         VBox.setVgrow(box1, Priority.ALWAYS);
 
-        col.getChildren().addAll(title, rule, box1, box2);
+        col.getChildren().addAll(title, lead, rule, box1, box2);
         return col;
+    }
+
+    private VBox createDossierFlowSubCard(String heading, TextFlow flow) {
+        Label h = new Label(heading);
+        h.getStyleClass().add("m4-codex-card-heading");
+        h.setWrapText(true);
+        h.setMinHeight(Region.USE_PREF_SIZE);
+        flow.setLineSpacing(5.0);
+        flow.setMinWidth(0);
+        flow.setMaxWidth(Double.MAX_VALUE);
+        VBox box = new VBox(7, h, flow);
+        box.getStyleClass().add("m4-codex-subcard");
+        box.setMinWidth(0);
+        return box;
+    }
+
+    private static TextFlow buildRichFlow(javafx.scene.Node... nodes) {
+        return new TextFlow(nodes);
+    }
+
+    private static Text bodyText(String s) {
+        Text t = new Text(s);
+        t.setFill(Color.web("#C8CBC4"));
+        t.setFont(Font.font("Microsoft YaHei UI", 12.0));
+        return t;
+    }
+
+    private static Text cyanText(String s) {
+        Text t = new Text(s);
+        t.setFill(Color.web("#5EEAD4"));
+        t.setFont(Font.font("Microsoft YaHei UI", FontWeight.BOLD, 12.0));
+        return t;
+    }
+
+    private static Text goldText(String s) {
+        Text t = new Text(s);
+        t.setFill(Color.web("#C6A468"));
+        t.setFont(Font.font("Microsoft YaHei UI", FontWeight.BOLD, 12.0));
+        return t;
+    }
+
+    private static Label keyCapText(String key) {
+        Label cap = new Label(key);
+        cap.getStyleClass().add("m4-codex-keycap");
+        cap.setMinWidth(Region.USE_PREF_SIZE);
+        return cap;
     }
 
     private VBox createDossierSubCard(String heading, Label bodyLabel) {
@@ -583,17 +950,520 @@ public final class CodexPane extends BorderPane {
     // ==================== 交互控制 API（同时支持按钮点击与无头单测） ====================
 
     public void selectTab(int tabIndex) {
-        int clamped = Math.max(0, Math.min(2, tabIndex));
+        int clamped = Math.max(0, Math.min(3, tabIndex));
         this.activeTabIndex = clamped;
-        if (topTabButtons[clamped] != null) {
-            topTabButtons[clamped].setSelected(true);
+        for (ToggleButton btn : topTabButtons) {
+            if (btn != null && btn.getUserData() instanceof Integer id && id == clamped) {
+                btn.setSelected(true);
+                break;
+            }
         }
         switch (clamped) {
             case TAB_CREATURES -> tabContentHost.getChildren().setAll(creatureTabRoot);
+            case TAB_CARDS -> tabContentHost.getChildren().setAll(cardTabRoot);
             case TAB_SKILLS -> tabContentHost.getChildren().setAll(skillTabRoot);
             default -> tabContentHost.getChildren().setAll(controlsTabRoot);
         }
         renderStageFrame();
+    }
+
+    /** 切换 16 卡图鉴左侧四大元素流派（0=白垩热熔, 1=苔庭孢子, 2=地穹声波, 3=裂隙气浪）。 */
+    public void selectCardLineage(int elementIndex) {
+        int clamped = Math.max(0, Math.min(LINEAGE_ELEMENTS.length - 1, elementIndex));
+        this.selectedCardLineageIndex = clamped;
+        if (clamped < lineageButtons.size()) {
+            lineageButtons.get(clamped).setSelected(true);
+        }
+        Element targetEl = LINEAGE_ELEMENTS[clamped];
+        List<CardTierEntry> lineageCards = cardCompendiumEntries.stream()
+                .filter(c -> c.element() == targetEl)
+                .toList();
+        cardEvolutionStrip.getChildren().clear();
+        cardSlotGroup.getToggles().clear();
+
+        if (lineageCards.size() >= 4) {
+            CardTierEntry l1 = lineageCards.get(0);
+            CardTierEntry l2 = lineageCards.get(1);
+            CardTierEntry l3a = lineageCards.get(2);
+            CardTierEntry l3b = lineageCards.get(3);
+
+            ToggleButton tile1 = buildEvolutionTile(l1, 76, 114, 112);
+            Label arrow1 = new Label("━━▸");
+            arrow1.getStyleClass().add("m4-codex-card-arrow");
+            ToggleButton tile2 = buildEvolutionTile(l2, 76, 114, 112);
+
+            Canvas yConnector = buildYBranchConnectorCanvas(colorForElement(targetEl));
+
+            ToggleButton tile3a = buildBranchRowTile(l3a, "分支 A");
+            ToggleButton tile3b = buildBranchRowTile(l3b, "分支 B");
+            VBox branchStack = new VBox(12, tile3a, tile3b);
+            branchStack.setAlignment(Pos.CENTER_LEFT);
+
+            cardEvolutionStrip.getChildren().addAll(tile1, arrow1, tile2, yConnector, branchStack);
+        } else {
+            for (int i = 0; i < lineageCards.size(); i++) {
+                CardTierEntry card = lineageCards.get(i);
+                cardEvolutionStrip.getChildren().add(buildEvolutionTile(card, 76, 114, 112));
+                if (i < lineageCards.size() - 1) {
+                    Label arrow = new Label("▸");
+                    arrow.getStyleClass().add("m4-codex-card-arrow");
+                    cardEvolutionStrip.getChildren().add(arrow);
+                }
+            }
+        }
+
+        if (!lineageCards.isEmpty()) {
+            selectCardById(lineageCards.getFirst().cardDefId());
+        }
+        resetCardMergeDemo();
+    }
+
+    private ToggleButton buildEvolutionTile(CardTierEntry card, double imgW, double imgH, double maxTextW) {
+        ToggleButton tile = new ToggleButton();
+        tile.setToggleGroup(cardSlotGroup);
+        tile.setUserData(card.cardDefId());
+        tile.getStyleClass().add("m4-codex-card-tile");
+        tile.setPadding(new Insets(7, 8, 7, 8));
+
+        ImageView thumb = new ImageView();
+        assetManager.getCardArtImage(card.cardDefId(), card.element()).ifPresent(thumb::setImage);
+        thumb.setFitWidth(imgW);
+        thumb.setFitHeight(imgH);
+        thumb.setPreserveRatio(true);
+        thumb.setSmooth(true);
+
+        Label tierLbl = new Label(card.tierBadge());
+        tierLbl.getStyleClass().add("m4-codex-card-tier");
+        Label nameLbl = new Label(formatTwoLineCardName(card.name()));
+        nameLbl.getStyleClass().add("m4-codex-card-tile-name");
+        nameLbl.setWrapText(true);
+        nameLbl.setMaxWidth(maxTextW);
+        nameLbl.setMinHeight(Region.USE_PREF_SIZE);
+        nameLbl.setAlignment(Pos.CENTER);
+
+        VBox box = new VBox(4, tierLbl, thumb, nameLbl);
+        box.setAlignment(Pos.CENTER);
+        tile.setGraphic(box);
+        tile.setOnAction(e -> {
+            tile.setSelected(true);
+            selectCardById(card.cardDefId());
+        });
+        UiSupport.enhanceInteractiveButton(tile, false);
+        return tile;
+    }
+
+    private ToggleButton buildBranchRowTile(CardTierEntry card, String branchLabel) {
+        ToggleButton tile = new ToggleButton();
+        tile.setToggleGroup(cardSlotGroup);
+        tile.setUserData(card.cardDefId());
+        tile.getStyleClass().add("m4-codex-card-tile");
+        tile.setPadding(new Insets(6, 10, 6, 8));
+        tile.setPrefWidth(210);
+        tile.setMinWidth(196);
+
+        ImageView thumb = new ImageView();
+        assetManager.getCardArtImage(card.cardDefId(), card.element()).ifPresent(thumb::setImage);
+        thumb.setFitWidth(56);
+        thumb.setFitHeight(84);
+        thumb.setPreserveRatio(true);
+        thumb.setSmooth(true);
+
+        Label tierLbl = new Label("Ⅲ 满级 · " + branchLabel + "（二选一）");
+        tierLbl.getStyleClass().add("m4-codex-card-tier");
+        tierLbl.setWrapText(true);
+        tierLbl.setMinHeight(Region.USE_PREF_SIZE);
+
+        Label nameLbl = new Label(formatTwoLineCardName(card.name()));
+        nameLbl.getStyleClass().add("m4-codex-card-tile-name");
+        nameLbl.setWrapText(true);
+        nameLbl.setTextAlignment(TextAlignment.LEFT);
+        nameLbl.setAlignment(Pos.CENTER_LEFT);
+        nameLbl.setMinHeight(Region.USE_PREF_SIZE);
+        nameLbl.setMaxWidth(128);
+
+        VBox textCol = new VBox(4, tierLbl, nameLbl);
+        textCol.setAlignment(Pos.CENTER_LEFT);
+        HBox row = new HBox(8, thumb, textCol);
+        row.setAlignment(Pos.CENTER_LEFT);
+        tile.setGraphic(row);
+        tile.setOnAction(e -> {
+            tile.setSelected(true);
+            selectCardById(card.cardDefId());
+        });
+        UiSupport.enhanceInteractiveButton(tile, false);
+        return tile;
+    }
+
+    /** 绘制明确的 Y 型双分叉暗金连线，直观呈现 ⅢA 与 ⅢB 是平级二选一关系。 */
+    private static Canvas buildYBranchConnectorCanvas(Color accent) {
+        double cw = 40.0;
+        double ch = 216.0;
+        Canvas c = new Canvas(cw, ch);
+        GraphicsContext g = c.getGraphicsContext2D();
+        g.save();
+        g.setGlobalBlendMode(BlendMode.SRC_OVER);
+        double midY = ch * 0.5;
+        double topY = 52.0;
+        double botY = ch - 52.0;
+        double forkX = 18.0;
+
+        g.setStroke(GOLD_BRASS);
+        g.setLineWidth(2.0);
+        g.strokeLine(0, midY, forkX, midY);
+        g.strokeLine(forkX, topY, forkX, botY);
+        g.strokeLine(forkX, topY, cw - 4.0, topY);
+        g.strokeLine(forkX, botY, cw - 4.0, botY);
+
+        // 箭头尖端
+        g.setFill(GOLD_BRIGHT);
+        g.fillPolygon(new double[]{cw, cw - 7, cw - 7}, new double[]{topY, topY - 4.5, topY + 4.5}, 3);
+        g.fillPolygon(new double[]{cw, cw - 7, cw - 7}, new double[]{botY, botY - 4.5, botY + 4.5}, 3);
+
+        // 分叉枢纽菱形节点
+        g.setFill(INK_DARK);
+        g.fillPolygon(new double[]{forkX, forkX + 5.5, forkX, forkX - 5.5},
+                new double[]{midY - 5.5, midY, midY + 5.5, midY}, 4);
+        g.setStroke(accent);
+        g.setLineWidth(1.5);
+        g.strokePolygon(new double[]{forkX, forkX + 5.5, forkX, forkX - 5.5},
+                new double[]{midY - 5.5, midY, midY + 5.5, midY}, 4);
+        g.restore();
+        return c;
+    }
+
+    private static String formatTwoLineCardName(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        int openCn = raw.indexOf('（');
+        if (openCn > 0) {
+            return raw.substring(0, openCn) + "\n" + raw.substring(openCn);
+        }
+        int openEn = raw.indexOf('(');
+        if (openEn > 0) {
+            return raw.substring(0, openEn) + "\n" + raw.substring(openEn);
+        }
+        return raw;
+    }
+
+    private List<CardTierEntry> currentLineageCards() {
+        Element targetEl = LINEAGE_ELEMENTS[Math.max(0, Math.min(LINEAGE_ELEMENTS.length - 1, selectedCardLineageIndex))];
+        return cardCompendiumEntries.stream().filter(c -> c.element() == targetEl).toList();
+    }
+
+    /** 重置当前元素系的交互式手动拖牌合成演练台至 Ⅰ + Ⅰ。 */
+    public void resetCardMergeDemo() {
+        this.cardMergeStage = 0;
+        this.cardMergeChosenBranch = -1;
+        this.cardMergeBurstRemaining = 0.0;
+        rebuildMergeArena();
+    }
+
+    /** 以程序方式执行一次当前阶段的合成（便于按钮或无头单测驱动：0→1 或 1→2）。 */
+    public boolean performCardMergeStep() {
+        List<CardTierEntry> lineage = currentLineageCards();
+        if (lineage.size() < 4) {
+            return false;
+        }
+        if (cardMergeStage == 0) {
+            cardMergeStage = 1;
+            triggerMergeAlchemyBurst(colorForElement(lineage.get(1).element()));
+            selectCardById(lineage.get(1).cardDefId());
+            rebuildMergeArena();
+            return true;
+        }
+        if (cardMergeStage == 1) {
+            cardMergeStage = 2;
+            triggerMergeAlchemyBurst(GOLD_BRIGHT);
+            rebuildMergeArena();
+            return true;
+        }
+        return false;
+    }
+
+    /** 在 Ⅱ + Ⅱ 合成后的分叉选择阶段择一唤醒 Ⅲ 阶真名卡面（0=分支 A, 1=分支 B）。 */
+    public boolean chooseCardMergeBranch(int branchIndex) {
+        List<CardTierEntry> lineage = currentLineageCards();
+        if (cardMergeStage != 2 || lineage.size() < 4) {
+            return false;
+        }
+        int clamped = branchIndex == 1 ? 1 : 0;
+        this.cardMergeChosenBranch = clamped;
+        this.cardMergeStage = 3;
+        CardTierEntry chosen = lineage.get(2 + clamped);
+        triggerMergeAlchemyBurst(colorForElement(chosen.element()));
+        selectCardById(chosen.cardDefId());
+        rebuildMergeArena();
+        return true;
+    }
+
+    public int getCardMergeStage() {
+        return cardMergeStage;
+    }
+
+    public int getCardMergeChosenBranch() {
+        return cardMergeChosenBranch;
+    }
+
+    private void triggerMergeAlchemyBurst(Color color) {
+        this.cardMergeBurstColor = color != null ? color : GOLD_BRIGHT;
+        this.cardMergeBurstRemaining = 0.55;
+        if (audioEngine != null) {
+            audioEngine.playSfx(AssetKeys.SFX_CARD_MERGE);
+        }
+        renderMergeBurstCanvas();
+    }
+
+    private void rebuildMergeArena() {
+        cardMergeArena.getChildren().clear();
+        cardMergeBranchBox.getChildren().clear();
+        cardMergeBranchBox.setVisible(false);
+        cardMergeBranchBox.setManaged(false);
+        dragCardA = null;
+        dragCardB = null;
+
+        List<CardTierEntry> lineage = currentLineageCards();
+        if (lineage.size() < 4) {
+            return;
+        }
+
+        if (cardMergeStage == 0 || cardMergeStage == 1) {
+            CardTierEntry card = lineage.get(cardMergeStage == 0 ? 0 : 1);
+            Label plus = new Label("＋");
+            plus.setStyle("-fx-text-fill: #c6a468; -fx-font-size: 26px; -fx-font-weight: bold;");
+            plus.setLayoutX(MERGE_ARENA_W * 0.5 - 14.0);
+            plus.setLayoutY(MERGE_HOME_Y + MERGE_CARD_H * 0.5 - 20.0);
+            plus.setMouseTransparent(true);
+
+            Label hint = new Label("← 拖动任意大卡面叠合到另一张上 →");
+            hint.setStyle("-fx-text-fill: #8e9a96; -fx-font-size: 11px;");
+            hint.setLayoutX(84.0);
+            hint.setLayoutY(MERGE_ARENA_H - 26.0);
+            hint.setMouseTransparent(true);
+
+            dragCardA = createDraggableTarotCard(card, MERGE_HOME_AX, MERGE_HOME_Y, true);
+            dragCardB = createDraggableTarotCard(card, MERGE_HOME_BX, MERGE_HOME_Y, false);
+            cardMergeArena.getChildren().addAll(plus, hint, dragCardA, dragCardB, cardMergeBurstCanvas);
+
+            cardMergeStatusLabel.setText(cardMergeStage == 0
+                    ? "第 1 步：拖动两张同系「Ⅰ 初阶」卡面叠合，晋升为「Ⅱ 进阶」！"
+                    : "第 2 步：再次拖动两张「Ⅱ 进阶」卡面叠合，开启「Ⅲ 满级双分支」二选一！");
+        } else if (cardMergeStage == 2) {
+            CardTierEntry l3a = lineage.get(2);
+            CardTierEntry l3b = lineage.get(3);
+            StackPane previewA = createStaticTarotCard(l3a, 34.0, 26.0, MERGE_CARD_W, MERGE_CARD_H);
+            StackPane previewB = createStaticTarotCard(l3b, 230.0, 26.0, MERGE_CARD_W, MERGE_CARD_H);
+            previewA.setCursor(javafx.scene.Cursor.HAND);
+            previewB.setCursor(javafx.scene.Cursor.HAND);
+            previewA.setOnMouseClicked(e -> chooseCardMergeBranch(0));
+            previewB.setOnMouseClicked(e -> chooseCardMergeBranch(1));
+
+            Label orLbl = new Label("二\n选\n一");
+            orLbl.setStyle("-fx-text-fill: #5eead4; -fx-font-size: 12px; -fx-font-weight: bold;");
+            orLbl.setLayoutX(MERGE_ARENA_W * 0.5 - 7.0);
+            orLbl.setLayoutY(74.0);
+            orLbl.setMouseTransparent(true);
+
+            cardMergeArena.getChildren().addAll(orLbl, previewA, previewB, cardMergeBurstCanvas);
+
+            Button pickA = new Button("选分支 A · " + shortBranchName(l3a.name()));
+            pickA.getStyleClass().add("m4-codex-branch-btn");
+            pickA.setOnAction(e -> chooseCardMergeBranch(0));
+            UiSupport.enhanceInteractiveButton(pickA, false);
+
+            Button pickB = new Button("选分支 B · " + shortBranchName(l3b.name()));
+            pickB.getStyleClass().add("m4-codex-branch-btn");
+            pickB.setOnAction(e -> chooseCardMergeBranch(1));
+            UiSupport.enhanceInteractiveButton(pickB, false);
+
+            cardMergeBranchBox.getChildren().setAll(pickA, pickB);
+            cardMergeBranchBox.setVisible(true);
+            cardMergeBranchBox.setManaged(true);
+            cardMergeStatusLabel.setText("进化共鸣达成！点击上方卡面或下方按钮，择一显现满级真名大卡面。");
+        } else {
+            CardTierEntry chosen = lineage.get(cardMergeChosenBranch == 1 ? 3 : 2);
+            double bigW = 122.0;
+            double bigH = 182.0;
+            StackPane awakened = createStaticTarotCard(
+                    chosen, (MERGE_ARENA_W - bigW) * 0.5, 16.0, bigW, bigH);
+            awakened.setStyle("-fx-background-color: #0e2029; -fx-border-color: #e2c285; -fx-border-width: 2px; -fx-border-radius: 3px; -fx-background-radius: 3px;");
+
+            Label tag = new Label("✦ 满级真名已觉醒：" + chosen.name() + " ✦");
+            tag.setStyle("-fx-text-fill: #e2c285; -fx-font-family: 'STSong', 'SimSun', serif; -fx-font-size: 12px; -fx-font-weight: bold;");
+            tag.setMaxWidth(MERGE_ARENA_W - 12.0);
+            tag.setAlignment(Pos.CENTER);
+            tag.setLayoutX(6.0);
+            tag.setLayoutY(MERGE_ARENA_H - 22.0);
+            tag.setMouseTransparent(true);
+
+            cardMergeArena.getChildren().addAll(awakened, tag, cardMergeBurstCanvas);
+            cardMergeStatusLabel.setText("已完成 Ⅰ → Ⅱ → Ⅲ 完整合成链演示；下方已同步完整属性，可点击右上「重置合成演示」再试另一分支。");
+        }
+        renderMergeBurstCanvas();
+    }
+
+    private static String shortBranchName(String name) {
+        if (name == null) {
+            return "";
+        }
+        int openCn = name.indexOf('（');
+        if (openCn > 0) {
+            return name.substring(0, openCn);
+        }
+        int openEn = name.indexOf('(');
+        if (openEn > 0) {
+            return name.substring(0, openEn);
+        }
+        return name;
+    }
+
+    private StackPane createStaticTarotCard(CardTierEntry card, double x, double y, double w, double h) {
+        ImageView iv = new ImageView();
+        assetManager.getCardArtImage(card.cardDefId(), card.element()).ifPresent(iv::setImage);
+        iv.setFitWidth(w - 10.0);
+        iv.setFitHeight(h - 26.0);
+        iv.setPreserveRatio(true);
+        iv.setSmooth(true);
+
+        Label tier = new Label(card.tierBadge() + (card.branchTag().isEmpty() ? "" : "·" + card.branchTag()));
+        tier.setStyle("-fx-text-fill: #c6a468; -fx-font-size: 10px; -fx-font-weight: bold;");
+
+        VBox content = new VBox(3, tier, iv);
+        content.setAlignment(Pos.CENTER);
+        StackPane frame = new StackPane(content);
+        frame.setPrefSize(w, h);
+        frame.setMinSize(w, h);
+        frame.setMaxSize(w, h);
+        frame.setLayoutX(x);
+        frame.setLayoutY(y);
+        frame.setStyle("-fx-background-color: #0e2029; -fx-border-color: #c6a468; -fx-border-width: 1.5px; -fx-border-radius: 3px; -fx-background-radius: 3px;");
+        return frame;
+    }
+
+    private StackPane createDraggableTarotCard(CardTierEntry card, double homeX, double homeY, boolean isA) {
+        StackPane cardNode = createStaticTarotCard(card, homeX, homeY, MERGE_CARD_W, MERGE_CARD_H);
+        cardNode.setCursor(javafx.scene.Cursor.OPEN_HAND);
+        final double[] dragOffset = new double[2];
+
+        cardNode.setOnMousePressed(e -> {
+            Point2D local = cardMergeArena.sceneToLocal(e.getSceneX(), e.getSceneY());
+            dragOffset[0] = local.getX() - cardNode.getLayoutX();
+            dragOffset[1] = local.getY() - cardNode.getLayoutY();
+            cardNode.toFront();
+            cardMergeBurstCanvas.toFront();
+            cardNode.setCursor(javafx.scene.Cursor.CLOSED_HAND);
+            if (audioEngine != null) {
+                audioEngine.playUiClickSfx();
+            }
+            e.consume();
+        });
+        cardNode.setOnMouseDragged(e -> {
+            Point2D local = cardMergeArena.sceneToLocal(e.getSceneX(), e.getSceneY());
+            double nx = Math.max(0.0, Math.min(MERGE_ARENA_W - MERGE_CARD_W, local.getX() - dragOffset[0]));
+            double ny = Math.max(0.0, Math.min(MERGE_ARENA_H - MERGE_CARD_H, local.getY() - dragOffset[1]));
+            cardNode.setLayoutX(nx);
+            cardNode.setLayoutY(ny);
+            e.consume();
+        });
+        cardNode.setOnMouseReleased(e -> {
+            cardNode.setCursor(javafx.scene.Cursor.OPEN_HAND);
+            StackPane other = isA ? dragCardB : dragCardA;
+            if (other != null) {
+                double dx = (cardNode.getLayoutX() + MERGE_CARD_W * 0.5) - (other.getLayoutX() + MERGE_CARD_W * 0.5);
+                double dy = (cardNode.getLayoutY() + MERGE_CARD_H * 0.5) - (other.getLayoutY() + MERGE_CARD_H * 0.5);
+                if (Math.hypot(dx, dy) < 112.0) {
+                    performCardMergeStep();
+                    e.consume();
+                    return;
+                }
+            }
+            cardNode.setLayoutX(homeX);
+            cardNode.setLayoutY(homeY);
+            e.consume();
+        });
+        return cardNode;
+    }
+
+    private void renderMergeBurstCanvas() {
+        GraphicsContext g = cardMergeBurstCanvas.getGraphicsContext2D();
+        if (g == null) {
+            return;
+        }
+        g.save();
+        g.setGlobalBlendMode(BlendMode.SRC_OVER);
+        g.clearRect(0, 0, MERGE_ARENA_W, MERGE_ARENA_H);
+        if (cardMergeBurstRemaining > 0.0) {
+            double progress = 1.0 - (cardMergeBurstRemaining / 0.55);
+            double alpha = Math.max(0.0, 1.0 - progress);
+            double cx = MERGE_ARENA_W * 0.5;
+            double cy = MERGE_ARENA_H * 0.45;
+            double r1 = 22.0 + progress * 116.0;
+            double r2 = 14.0 + progress * 76.0;
+
+            g.setGlobalAlpha(alpha * 0.30);
+            g.setFill(cardMergeBurstColor);
+            g.fillOval(cx - r2, cy - r2, r2 * 2.0, r2 * 2.0);
+
+            g.setGlobalAlpha(alpha * 0.90);
+            g.setStroke(Color.web("#FFF6E8"));
+            g.setLineWidth(3.0 * (1.0 - progress * 0.5));
+            g.strokeOval(cx - r1, cy - r1, r1 * 2.0, r1 * 2.0);
+
+            g.setStroke(cardMergeBurstColor);
+            g.setLineWidth(2.0);
+            g.strokeOval(cx - r2, cy - r2, r2 * 2.0, r2 * 2.0);
+        }
+        g.restore();
+    }
+
+    /** 根据卡牌定义 ID 选中 16 卡图鉴中对应的档位卡面并刷新右侧详情。 */
+    public void selectCardById(int cardDefId) {
+        CardTierEntry found = null;
+        for (CardTierEntry c : cardCompendiumEntries) {
+            if (c.cardDefId() == cardDefId) {
+                found = c;
+                break;
+            }
+        }
+        if (found == null) {
+            return;
+        }
+        this.selectedCardDefId = found.cardDefId();
+        for (var toggle : cardSlotGroup.getToggles()) {
+            if (toggle.getUserData() instanceof Integer id && id == cardDefId) {
+                toggle.setSelected(true);
+                break;
+            }
+        }
+        Image art = assetManager.getCardArtImage(found.cardDefId(), found.element()).orElse(null);
+        cardPreviewImage.setImage(art);
+        cardDetailNameLabel.setText(found.name());
+        cardTierPill.setText(found.tierBadge() + (found.branchTag().isEmpty() ? "" : " · " + found.branchTag()));
+        cardFactionPill.setText(switch (found.faction()) {
+            case CHALK_PURIFY -> "白垩净化";
+            case MOSS_SYMBIOSIS -> "苔庭共生";
+            case NEUTRAL -> "通用中立";
+        });
+        cardDmgPill.setText("实战伤害 " + found.enhancedDamage() + "（基准 " + found.baseDamage() + "）");
+        cardRadiusPill.setText("作用半径 " + (int) Math.round(found.effectiveRadius()) + "px");
+        cardDurationPill.setText(String.format(Locale.ROOT, "控场 %.1fs", found.durationSeconds()));
+        String ashStr = found.ashMarkDelta() > 0 ? ("+" + found.ashMarkDelta()) : String.valueOf(found.ashMarkDelta());
+        cardAshPill.setText("灰纹 " + ashStr);
+        cardEffectLabel.setText(found.effectSummary());
+        cardEnchantLabel.setText(found.enchantMorph() + "\n" + found.tacticalRole());
+    }
+
+    public List<CardTierEntry> getCardCompendiumEntries() {
+        return cardCompendiumEntries;
+    }
+
+    public CardTierEntry getSelectedCardEntry() {
+        for (CardTierEntry c : cardCompendiumEntries) {
+            if (c.cardDefId() == selectedCardDefId) {
+                return c;
+            }
+        }
+        return cardCompendiumEntries.isEmpty() ? null : cardCompendiumEntries.getFirst();
     }
 
     public int getActiveTabIndex() {
@@ -697,6 +1567,7 @@ public final class CodexPane extends BorderPane {
     public void triggerCreatureHitDemo() {
         CreatureEntry e = creatureEntries.get(selectedCreatureIndex);
         stageJuice.triggerEnemySquash(e.defId());
+        creaturePreviewDamagedRemaining = 1.6;
         double cx = STAGE_W * 0.5;
         double cy = e.boss() ? 156.0 : (e.airborne() ? 132.0 : 176.0);
         stageJuice.spawnHitImpactFlipbook(cx, cy);
@@ -765,6 +1636,7 @@ public final class CodexPane extends BorderPane {
             }
             case "vanguard_parry" -> {
                 sandboxParryRemaining = 0.48;
+                sandboxParryElapsed = 0.0;
                 sandboxJuice.spawnBreakImpactFlipbook(sandboxVanguardX + 42.0, 488.0);
                 sandboxJuice.spawnResonanceBeam(sandboxVanguardX + 42.0, 488.0, dummyX, 492.0, PARRY_GOLD_STROKE);
                 sandboxJuice.spawnBreakStamp(dummyX, 464.0, true);
@@ -780,6 +1652,7 @@ public final class CodexPane extends BorderPane {
                 sandboxJuice.spawnDashAfterimage(510.0, 508.0, 1);
                 sandboxVanguardX = 600.0;
                 sandboxVanguardDashReturnTimer = 0.72;
+                sandboxDashTrailRemaining = 0.22;
                 sandboxVanguardAttackRemaining = 0.30;
                 sandboxVanguardAttackElapsed = 0.0;
                 sandboxJuice.spawnShockwave(560.0, 496.0, 96.0, CYAN_ACCENT);
@@ -810,13 +1683,20 @@ public final class CodexPane extends BorderPane {
 
     private void triggerUltimateDemo(int ashMark) {
         sandboxImpact.cancelAndRestoreAudio();
+        P5CutInOverlay.Theme theme = P5CutInOverlay.resolveTheme(ashMark);
+        Element elem = switch (theme) {
+            case PURIFY -> Element.PURIFY_HEAT;
+            case SYMBIOSIS -> Element.SPORE_SLOW;
+            case RESONANCE -> Element.SONIC_STUN;
+        };
         sandboxCaptainCastRemaining = 0.45;
-        sandboxCaptainCastElement = Element.SONIC_STUN;
+        sandboxCaptainCastElement = elem;
         sandboxCutIn.trigger(ashMark, () -> {
             sandboxJuice.addTrauma(0.75);
+            sandboxJuice.triggerUltimateThemeVfx(theme);
             sandboxJuice.spawnShockwave(640.0, 380.0, 520.0, CYAN_ACCENT);
             sandboxJuice.spawnShockwave(640.0, 380.0, 340.0, GOLD_BRIGHT);
-            applyDummyHit(260, Element.SONIC_STUN, true);
+            applyDummyHit(260, elem, true);
             sandboxDummyStunRemaining = 2.4;
         });
     }
@@ -866,6 +1746,8 @@ public final class CodexPane extends BorderPane {
         sandboxVanguardX = 410.0;
         sandboxVanguardDashReturnTimer = 0.0;
         sandboxParryRemaining = 0.0;
+        sandboxParryElapsed = 0.0;
+        sandboxDashTrailRemaining = 0.0;
         sandboxVanguardAttackRemaining = 0.0;
         sandboxCaptainCastRemaining = 0.0;
     }
@@ -924,6 +1806,10 @@ public final class CodexPane extends BorderPane {
         }
         if (sandboxParryRemaining > 0.0) {
             sandboxParryRemaining = Math.max(0.0, sandboxParryRemaining - clamped);
+            sandboxParryElapsed += clamped;
+        }
+        if (sandboxDashTrailRemaining > 0.0) {
+            sandboxDashTrailRemaining = Math.max(0.0, sandboxDashTrailRemaining - clamped);
         }
         if (sandboxVanguardEnchantRemaining > 0.0) {
             sandboxVanguardEnchantRemaining = Math.max(0.0, sandboxVanguardEnchantRemaining - clamped);
@@ -949,14 +1835,22 @@ public final class CodexPane extends BorderPane {
                 sandboxDummyHp = sandboxDummyMaxHp;
             }
         }
+        if (creaturePreviewDamagedRemaining > 0.0) {
+            creaturePreviewDamagedRemaining = Math.max(0.0, creaturePreviewDamagedRemaining - clamped);
+        }
+        if (cardMergeBurstRemaining > 0.0) {
+            cardMergeBurstRemaining = Math.max(0.0, cardMergeBurstRemaining - clamped);
+        }
     }
 
-    /** 立即渲染当前激活页签的 60FPS Canvas 画面。 */
+    /** 立即渲染当前激活页签的实时 Canvas 画面。 */
     public void renderStageFrame() {
         if (activeTabIndex == TAB_CREATURES) {
             renderCreatureStage(creatureStageCanvas.getGraphicsContext2D());
         } else if (activeTabIndex == TAB_SKILLS) {
             renderSkillSandbox(skillSandboxCanvas.getGraphicsContext2D());
+        } else if (activeTabIndex == TAB_CARDS) {
+            renderMergeBurstCanvas();
         }
     }
 
@@ -984,13 +1878,17 @@ public final class CodexPane extends BorderPane {
         double sx = stageJuice.getEnemyScaleX(entry.defId());
         double sy = stageJuice.getEnemyScaleY(entry.defId());
 
-        double bossChargeProg = creatureChargeDemoActive ? ((simTimeSec * 0.55) % 1.0) : 0.0;
+        double specimenAnimTime = simTimeSec * (entry.boss() ? BOSS_CREATURE_ANIM_TIME_SCALE : CREATURE_ANIM_TIME_SCALE);
+        double bossChargeProg = creatureChargeDemoActive ? ((simTimeSec * 0.42) % 1.0) : 0.0;
+        int displayHp = creaturePreviewDamagedRemaining > 0.0
+                ? Math.max(1, (int) Math.round(entry.enhancedL1Hp() * 0.72))
+                : entry.enhancedL1Hp();
         if (entry.boss()) {
             // 416px 潮喉整体等比缩放 0.55× 完整收纳进 266px 高舞台，蓄力剑锋与地面裂纹零裁切
             EnemyView bossView = new EnemyView(
                     entry.defId(), 5, entry.name(),
                     cx, 478.0, 46.0,
-                    entry.enhancedL1Hp(), entry.enhancedL1Hp(),
+                    displayHp, entry.enhancedL1Hp(),
                     false, creatureChargeDemoActive, creatureChargeDemoActive ? 220 : 0,
                     false, false, true, creatureChargeDemoActive ? 3 : 1);
             g.save();
@@ -998,7 +1896,7 @@ public final class CodexPane extends BorderPane {
             g.scale(0.55, 0.55);
             g.translate(-cx, -524.0);
             spriteRenderer.renderEnemy(g, bossView, hitFlash, sx, sy,
-                    creatureChargeDemoActive, bossChargeProg, false, 0.0, simTimeSec);
+                    creatureChargeDemoActive, bossChargeProg, false, 0.0, specimenAnimTime);
             g.restore();
         } else {
             double entityY = entry.airborne() ? 132.0 : 174.0;
@@ -1010,18 +1908,32 @@ public final class CodexPane extends BorderPane {
             EnemyView view = new EnemyView(
                     entry.defId(), entry.defId(), entry.name(),
                     cx, entityY, radius,
-                    entry.enhancedL1Hp(), entry.enhancedL1Hp(),
+                    displayHp, entry.enhancedL1Hp(),
                     entry.airborne(), entry.shielded(), entry.shielded() ? 140 : 0,
                     false, false, false, 0);
 
             if (creatureChargeDemoActive) {
-                double wp = (simTimeSec * 1.4) % 1.0;
-                double wr = entry.visualSizePx() * 0.44 + wp * 22.0;
-                g.setFill(DANGER_FILL);
-                g.fillOval(cx - wr, entityY - wr, wr * 2.0, wr * 2.0);
-                g.setStroke(DANGER_RED);
-                g.setLineWidth(3.0);
-                g.strokeOval(cx - wr, entityY - wr, wr * 2.0, wr * 2.0);
+                double wp = (simTimeSec * 0.85) % 1.0;
+                double pulse = 0.5 + 0.5 * Math.sin(wp * Math.PI);
+                Image chargeRing = assetManager.getImage(VfxFlipbookEngine.VFX_CHARGE_TELEGRAPH).orElse(null);
+                if (chargeRing != null) {
+                    double rSz = entry.visualSizePx() * 1.30 * 1.14 * (0.96 + 0.06 * pulse);
+                    g.save();
+                    g.translate(cx, entityY - 4.0);
+                    g.rotate((simTimeSec * 72.0) % 360.0);
+                    g.setGlobalAlpha(0.62 + 0.08 * pulse);
+                    g.drawImage(chargeRing, -rSz * 0.5, -rSz * 0.5, rSz, rSz);
+                    g.restore();
+                } else {
+                    double wr = entry.visualSizePx() * 0.65;
+                    g.setFill(DANGER_FILL);
+                    g.setGlobalAlpha(0.66);
+                    g.fillOval(cx - wr, entityY - wr, wr * 2.0, wr * 2.0);
+                    g.setStroke(DANGER_RED);
+                    g.setLineWidth(3.0);
+                    g.strokeOval(cx - wr, entityY - wr, wr * 2.0, wr * 2.0);
+                    g.setGlobalAlpha(1.0);
+                }
             }
 
             // 居中略放大展示细节笔触，保留不同怪之间的真实体型落差（战狼 134px 远大于灰螨 78px）
@@ -1029,7 +1941,7 @@ public final class CodexPane extends BorderPane {
             g.translate(cx, 208.0);
             g.scale(1.14, 1.14);
             g.translate(-cx, -196.0);
-            spriteRenderer.renderEnemy(g, view, hitFlash, sx, sy, false, 0.0, false, 0.0, simTimeSec);
+            spriteRenderer.renderEnemy(g, view, hitFlash, sx, sy, false, 0.0, false, 0.0, specimenAnimTime);
             g.restore();
         }
 
@@ -1085,18 +1997,36 @@ public final class CodexPane extends BorderPane {
             PlayerView vanguard = new PlayerView(
                     true, sandboxVanguardX, 508.0, 1, 100, 100, false,
                     sandboxVanguardEnchant, sandboxVanguardEnchantRemaining);
-            SpriteRenderer.VanguardAnimState vState = sandboxVanguardAttackRemaining > 0.0
+            SpriteRenderer.VanguardAnimState vState = sandboxParryRemaining > 0.0
+                    ? SpriteRenderer.VanguardAnimState.PARRY
+                    : (sandboxVanguardAttackRemaining > 0.0
                     ? SpriteRenderer.VanguardAnimState.ATTACK
-                    : SpriteRenderer.VanguardAnimState.IDLE;
-            spriteRenderer.renderLowerVanguard(g, vanguard, vState, sandboxVanguardAttackElapsed,
-                    0.0, 0.0, false, 0.0, 1.0, 1.0, simTimeSec);
+                    : SpriteRenderer.VanguardAnimState.IDLE);
+            double vElapsed = vState == SpriteRenderer.VanguardAnimState.PARRY
+                    ? sandboxParryElapsed
+                    : sandboxVanguardAttackElapsed;
+            spriteRenderer.renderLowerVanguard(g, vanguard, vState, vElapsed,
+                    0.0, 0.0, false, sandboxDashTrailRemaining > 0.0, 0.0, 1.0, 1.0, simTimeSec);
             if (sandboxParryRemaining > 0.0) {
-                double pr = 86.0;
-                g.setFill(PARRY_GOLD_FILL);
-                g.fillOval(sandboxVanguardX - pr, 492.0 - pr, pr * 2.0, pr * 2.0);
-                g.setStroke(PARRY_GOLD_STROKE);
-                g.setLineWidth(3.4);
-                g.strokeOval(sandboxVanguardX - pr, 492.0 - pr, pr * 2.0, pr * 2.0);
+                double parryProg = Math.min(1.0, sandboxParryElapsed / 0.48);
+                Image parryImg = assetManager.getImage(VfxFlipbookEngine.VFX_PARRY_FLASH).orElse(null);
+                if (parryImg != null) {
+                    double expand = 0.78 + 0.36 * (1.0 - Math.pow(1.0 - Math.min(1.0, parryProg * 2.4), 3.0));
+                    double sz = 196.0 * expand;
+                    double alpha = parryProg < 0.70 ? 0.94 : Math.max(0.0, 0.94 * (1.0 - (parryProg - 0.70) / 0.30));
+                    g.save();
+                    g.translate(sandboxVanguardX + 20.0, 492.0);
+                    g.setGlobalAlpha(alpha);
+                    g.drawImage(parryImg, -sz * 0.5, -sz * 0.5, sz, sz);
+                    g.restore();
+                } else {
+                    double pr = 86.0;
+                    g.setFill(PARRY_GOLD_FILL);
+                    g.fillOval(sandboxVanguardX - pr, 492.0 - pr, pr * 2.0, pr * 2.0);
+                    g.setStroke(PARRY_GOLD_STROKE);
+                    g.setLineWidth(3.4);
+                    g.strokeOval(sandboxVanguardX - pr, 492.0 - pr, pr * 2.0, pr * 2.0);
+                }
             }
         }
 
@@ -1112,7 +2042,7 @@ public final class CodexPane extends BorderPane {
                     sandboxJuice.isEnemyHitFlashing(999),
                     sandboxJuice.getEnemyScaleX(999),
                     sandboxJuice.getEnemyScaleY(999),
-                    false, 0.0, false, 0.0, simTimeSec);
+                    false, 0.0, false, 0.0, simTimeSec * SANDBOX_ENEMY_ANIM_TIME_SCALE);
         }
 
         // 冲击帧世界舞台底层 -> 序列帧 VFX -> 冲击帧前景层
@@ -1240,6 +2170,73 @@ public final class CodexPane extends BorderPane {
                 "蓄力喷吐时立刻按 [T] 固定 12s 声波打断或【震荡共鸣钟】强断造巨额破绽！贴地波按 [W] 起跳躲避，满级 L3【白垩焚天矩阵】倾泻核爆输出。",
                 "三千年灰潮的守门巨颚，也是地面重生的试炼场。"));
         return List.copyOf(out);
+    }
+
+    /** 构建 16 张全档位战术卡牌图鉴清单（4 元素系 × L1 / L2 / L3 分支 A / L3 分支 B）。 */
+    public static List<CardTierEntry> buildCardCompendiumEntries(ConfigRepository repo) {
+        CardEffectDispatcher calc = new CardEffectDispatcher(new com.nwpu.dome.engine.SimpleEventBus(), repo);
+        calc.setEnhancedCombatMode(true);
+        List<CardDef> defs = repo.loadCards();
+        List<CardTierEntry> list = new ArrayList<>(CARD_DISPLAY_ORDER.length);
+        for (int id : CARD_DISPLAY_ORDER) {
+            CardDef def = findCard(defs, id);
+            if (def == null) {
+                continue;
+            }
+            int tier = def.level();
+            String tierBadge = tier == 1 ? "Ⅰ 初阶" : (tier == 2 ? "Ⅱ 进阶" : "Ⅲ 满级");
+            String branchTag = tier < 3 ? "" : ((id % 2 == 1) ? "分支 A" : "分支 B");
+            int baseDmg = (int) Math.round(def.powerValue());
+            int enhDmg = calc.effectiveDamageFor(def);
+            double radius = CardEffectDispatcher.resolveEffectiveRadius(def.element(), tier, true);
+            String morph = switch (def.element()) {
+                case PURIFY_HEAT -> "右键附魔 →【烈焰宽刃】：射程 +32px，每次命中附加 +18 高热融甲。";
+                case SPORE_SLOW -> "右键附魔 →【菌丝吸血刃】：每次命中回血 +6 并施加 2.5s 孢子减速。";
+                case SONIC_STUN -> "右键附魔 →【音波共振刃】：普攻额外射出穿透电弧波并切碎圆弹。";
+                case GALE_KNOCKBACK -> "右键附魔 →【旋风突刺枪】：+48px 长枪射程与强力击退控线。";
+            };
+            String effect = describeCardEffect(def);
+            String role = describeCardRole(def);
+            list.add(new CardTierEntry(def.id(), def.name(), def.element(), def.faction(),
+                    tier, tierBadge, branchTag, baseDmg, enhDmg, radius, def.durationSeconds(),
+                    def.ashMarkDelta(), effect, morph, role));
+        }
+        return List.copyOf(list);
+    }
+
+    private static String describeCardEffect(CardDef def) {
+        return switch (def.effectType()) {
+            case "AOE_BURN" -> "高热爆燃：范围灼烧伤害并融化重甲护盾，小幅降低灰纹温度。";
+            case "AOE_SLOW" -> "孢子扩散：大范围减速并挂破绽易伤，小幅提高灰纹向苔庭共生倾斜。";
+            case "AOE_STUN" -> "高频声震：眩晕敌人并震碎范围内全部敌方圆弹，每颗爆 +3 蓝尘。";
+            case "AOE_KNOCKBACK" -> "裂隙气浪：强击退、击落高空闪蛾并 3× 反弹范围内圆弹爆蓝尘。";
+            case "AOE_NUKE" -> "真名核爆（分支 A）：超大范围三连火柱爆发，清群主力与 Boss 输出巅峰。";
+            case "SHIELD_BREAKER" -> "破甲专精（分支 B）：专克重甲锈犬与潮喉深渊护盾，高效熔解蓝盾。";
+            case "SOOTHE_ROOT" -> "安抚定身（分支 A）：强控定身与大范围花潮滞留，为阿锈创造无风险输出窗。";
+            case "DEEP_SLOW_DOT" -> "极寒滞留（分支 B）：超长 7.5s 腐孢缓速并持续蚀血，拉满苔庭预知优势。";
+            case "BOSS_INTERRUPT" -> "强打断（分支 A）：远距震荡巨钟强行打断潮喉蓄力重砸与自爆孢鼠引信。";
+            case "GLOBAL_BREAK" -> "全员易伤（分支 B）：为全场敌人标记破绽雷达，配合阿锈收割暴击伤害。";
+            case "GROUND_AIR" -> "全屏击落（分支 A）：狂澜风暴把高空闪蛾全数击落地面，彻底解除狙击威胁。";
+            case "BEACON_SHIELD" -> "信标修复（分支 B）：释放回响风障护盾并修补前哨信标，稳守极限波次。";
+            default -> "元素战术强化，可与同名同级卡牌合成升阶。";
+        };
+    }
+
+    private static String describeCardRole(CardDef def) {
+        if (def.level() == 1) {
+            return "起手过渡牌：优先保留一对同名卡按 [F] 升至 II 阶，伤害即跃升 2.2×。";
+        }
+        if (def.level() == 2) {
+            return "核心战力牌：再合一张可在战术冻结态弹出真名双分支二选一进化！";
+        }
+        return "终局真名牌：触发专属斜切横幅与强化序列帧演出，决定本局流派走向。";
+    }
+
+    private static String toHex(Color c) {
+        return String.format(Locale.ROOT, "#%02X%02X%02X",
+                (int) Math.round(c.getRed() * 255.0),
+                (int) Math.round(c.getGreen() * 255.0),
+                (int) Math.round(c.getBlue() * 255.0));
     }
 
     private static CreatureEntry createCreature(EnemyDef def, int defId,

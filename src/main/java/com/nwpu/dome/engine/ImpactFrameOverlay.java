@@ -63,6 +63,13 @@ public final class ImpactFrameOverlay {
     public static final double BOSS_MEGA_WHITE_FLASH_END = 1.275;
     public static final double BOSS_BANNER_START = 1.75;
     public static final double BOSS_EXEC_TOTAL_DURATION = 2.50;
+    /** 强定帧（Hitstop）时长：0.20s，随后进入 1.60s 0.15x 戏剧性极慢动作。 */
+    public static final double BOSS_HITSTOP_SECONDS = 0.20;
+    public static final double BOSS_SLOWMO_START = 0.20;
+    public static final double BOSS_SLOWMO_END = 1.80;
+    public static final double BOSS_SLOWMO_TIME_SCALE = 0.15;
+    /** 防止战斗收尾误触跳过处决的保护门槛（0.85s 后允许 ESC/点击跳过，Space 永不跳过）。 */
+    public static final double BOSS_USER_SKIP_GUARD_SECONDS = 0.85;
 
     /** Boss 斩线角度（-28° 对角线，从左下贯通至右上）与画布锚定尺寸。 */
     public static final double BOSS_CUT_ANGLE_DEG = -28.0;
@@ -381,8 +388,9 @@ public final class ImpactFrameOverlay {
         this.megaExplosionFired = false;
         this.bannerAudioRestored = false;
 
-        // 0.00s：BGM 瞬间压至 0% 静默 + 清冽拔刀破风音
+        // 0.00s：BGM 瞬间压至 0% 静默 + 0.20s 强定帧 + 清冽拔刀破风音
         callbacks.onDuckBgm(0.0, BOSS_BANNER_START);
+        callbacks.onTriggerHitstop(BOSS_HITSTOP_SECONDS);
         callbacks.onPlaySwordSheathe();
     }
 
@@ -616,7 +624,7 @@ public final class ImpactFrameOverlay {
                 callbacks.onTriggerHitstop(8.0 / 60.0);
                 callbacks.onPlayImpactBoom();
                 spawnArmorShards(bossX, BOSS_CENTER_Y, MEGA_SHARD_COUNT, 1.25);
-                spawnRisingEmbers(bossX, BOSS_CENTER_Y + 40.0, 30);
+                spawnRisingEmbers(bossX, BOSS_CENTER_Y + 40.0, 44);
             }
         } else if (elapsed < BOSS_EXEC_TOTAL_DURATION) {
             state = State.BANNER_FADE;
@@ -887,7 +895,16 @@ public final class ImpactFrameOverlay {
     }
 
     private void renderBossExecutionForeground(GraphicsContext g) {
-        if (state == State.SLASH_LINE) {
+        if (state == State.ANTICIPATION) {
+            // 0.00 - 0.20s 强定帧白/金斩闪光刃提示，强化终结瞬间张力
+            double flash = clamp01(1.0 - elapsed / BOSS_HITSTOP_SECONDS);
+            if (flash > 0.05) {
+                g.setGlobalAlpha(0.32 * flash);
+                g.setFill(COLOR_BANNER_GOLD_BRIGHT);
+                g.fillRect(-160.0, -160.0, LOGICAL_WIDTH + 320.0, LOGICAL_HEIGHT + 320.0);
+                g.setGlobalAlpha(1.0);
+            }
+        } else if (state == State.SLASH_LINE) {
             double slashT = clamp01((elapsed - BOSS_ANTICIPATION_END) / (BOSS_SLASH_END - BOSS_ANTICIPATION_END));
             double extend = easeOutCubic(clamp01(slashT / 0.45));
             double taper = clamp01((slashT - 0.45) / 0.55);
@@ -896,11 +913,10 @@ public final class ImpactFrameOverlay {
             boolean frame1White = elapsed < BOSS_FLASH_F1_END;
             boolean frame4CyanTint = elapsed >= BOSS_FLASH_END - 0.018;
             if (frame1White) {
-                // F1（第 1 帧）：全屏纯白 #FFFFFF + Boss 极黑剪影（错位）+ 纯黑斩线
+                // F1（第 1 帧）：全屏纯白 #FFFFFF + Boss 极黑剪影（错位）+ 纯黑斩线（移除右下角畸形反白小人）
                 g.setFill(COLOR_PURE_WHITE);
                 g.fillRect(-160.0, -160.0, LOGICAL_WIDTH + 320.0, LOGICAL_HEIGHT + 320.0);
                 renderBossBisected(g, 8.0, -4.0, -8.0, 4.0, 0.0, 0.0, false, true, 1.0);
-                renderVanguardCrouched(g, vanguardEndX, vanguardY, false, true, 1.0);
                 drawMonochromeSlashLine(g, bossX, BOSS_CENTER_Y, COLOR_PURE_WHITE, 16.0);
                 drawMonochromeSlashLine(g, bossX, BOSS_CENTER_Y, COLOR_SILHOUETTE_INK, 6.0);
             } else {
@@ -909,7 +925,6 @@ public final class ImpactFrameOverlay {
                 g.fillRect(-160.0, -160.0, LOGICAL_WIDTH + 320.0, LOGICAL_HEIGHT + 320.0);
                 drawRadialConcentrationLines(g, bossX, BOSS_CENTER_Y, true, frame4CyanTint);
                 renderBossBisected(g, 11.0, -6.0, -11.0, 6.0, 0.0, 0.0, true, false, 1.0);
-                renderVanguardCrouched(g, vanguardEndX, vanguardY, true, false, 1.0);
                 // 极黑切缝 + 锐白斩线，清晰展现胸口一刀两断的错位裂痕
                 drawMonochromeSlashLine(g, bossX, BOSS_CENTER_Y, COLOR_PITCH_BLACK, 14.0);
                 drawMonochromeSlashLine(g, bossX, BOSS_CENTER_Y,
@@ -1194,11 +1209,12 @@ public final class ImpactFrameOverlay {
         return assetManager.getImage(AssetKeys.BOSS_TIDE_THROAT).orElse(null);
     }
 
-    /** 0.00–0.28s：阿锈从 Boss 左侧高速穿身至右侧，留 4 个渐隐青白残影 + 落地收刀低姿。 */
+    /** 0.00–0.28s：阿锈从 Boss 左侧高速穿身至右侧，留 4 个等比单帧青白残影 + 正常比例斩击与收刀姿。 */
     private void renderVanguardDashThrough(GraphicsContext g, double progress01) {
         double p = easeOutCubic(clamp01(progress01));
         double curX = vanguardStartX + (vanguardEndX - vanguardStartX) * p;
-        Image cyanGhost = resolveVanguardImage(true, false, false);
+        double runSize = SpriteRenderer.resolveLowerVanguardDrawSize(SpriteRenderer.VanguardAnimState.RUN);
+        double atkSize = SpriteRenderer.resolveLowerVanguardDrawSize(SpriteRenderer.VanguardAnimState.ATTACK);
 
         // 高速穿身残影拖尾青白切线
         g.setGlobalAlpha(0.55 * (1.0 - p * 0.4));
@@ -1209,21 +1225,20 @@ public final class ImpactFrameOverlay {
         g.setLineWidth(1.8);
         g.strokeLine(vanguardStartX + 18.0, vanguardY - 34.0, curX, vanguardY - 34.0);
 
-        // 4 个等距渐隐青白残影
+        // 4 个等距渐隐单帧青白奔跑残影（零畸变、零双人切片）
         for (int i = 0; i < 4; i++) {
             double ghostFrac = (i + 1) / 5.0;
             if (p < ghostFrac * 0.55) {
                 continue;
             }
             double gx = vanguardStartX + (vanguardEndX - vanguardStartX) * ghostFrac;
-            double fade = (0.18 + 0.14 * i) * (1.0 - 0.35 * p);
+            double fade = (0.16 + 0.12 * i) * (1.0 - 0.35 * p);
+            Image cyanGhost = resolveVanguardDashGhostImage(i);
             g.save();
             g.setGlobalAlpha(fade);
             if (cyanGhost != null) {
-                double size = 148.0;
                 g.translate(gx, vanguardY + 22.0);
-                g.scale(1.0, 0.90);
-                g.drawImage(cyanGhost, -size * 0.5, -size, size, size);
+                g.drawImage(cyanGhost, -runSize * 0.5, -runSize, runSize, runSize);
             } else {
                 g.setFill(COLOR_SLASH_CYAN);
                 g.fillRoundRect(gx - 18.0, vanguardY - 56.0, 36.0, 72.0, 8.0, 8.0);
@@ -1232,21 +1247,37 @@ public final class ImpactFrameOverlay {
         }
         g.setGlobalAlpha(1.0);
 
-        // 当前阿锈主体（穿身后半程面向左回望 Boss，摆收刀低姿）
-        renderVanguardCrouched(g, curX, vanguardY, false, false, 1.0);
+        // 穿身前半程播放正常比例彩色单帧连斩划过 Boss，末段切至落地侧回望收刀
+        if (p < 0.78) {
+            Image slashImg = resolveVanguardDashSlashImage();
+            g.save();
+            g.translate(curX, vanguardY + 22.0);
+            if (slashImg != null) {
+                double drawSz = (slashImg == resolveVanguardLandingImage())
+                        ? SpriteRenderer.resolveLowerVanguardDrawSize(SpriteRenderer.VanguardAnimState.IDLE)
+                        : atkSize;
+                g.drawImage(slashImg, -drawSz * 0.5, -drawSz, drawSz, drawSz);
+            } else {
+                g.setFill(COLOR_VANGUARD_FALLBACK);
+                g.fillRoundRect(-18.0, -68.0, 36.0, 68.0, 8.0, 8.0);
+            }
+            g.restore();
+        } else {
+            renderVanguardCrouched(g, curX, vanguardY, false, false, 1.0);
+        }
     }
 
     private void renderVanguardCrouched(GraphicsContext g, double x, double y,
                                         boolean whiteSilhouette, boolean blackSilhouette, double alpha) {
-        Image img = resolveVanguardImage(false, whiteSilhouette, blackSilhouette);
+        Image img = resolveVanguardLandingSilhouette(whiteSilhouette, blackSilhouette);
+        double idleSize = SpriteRenderer.resolveLowerVanguardDrawSize(SpriteRenderer.VanguardAnimState.IDLE);
         g.save();
         g.setGlobalAlpha(alpha);
         g.translate(x, y + 22.0);
-        // 朝左回望被斩断的 Boss，压低重心摆收刀姿态
-        g.scale(-1.0, 0.88);
+        // 朝左回望被斩断的 Boss，严格 1:1 正常身高比例（彻底去除 0.88 压扁与双人残次切片）
+        g.scale(-1.0, 1.0);
         if (img != null) {
-            double size = 152.0;
-            g.drawImage(img, -size * 0.5, -size, size, size);
+            g.drawImage(img, -idleSize * 0.5, -idleSize, idleSize, idleSize);
         } else {
             g.setFill(whiteSilhouette ? COLOR_PURE_WHITE
                     : (blackSilhouette ? COLOR_SILHOUETTE_INK : COLOR_VANGUARD_FALLBACK));
@@ -1255,34 +1286,46 @@ public final class ImpactFrameOverlay {
         g.restore();
     }
 
-    private Image resolveVanguardImage(boolean cyanSilhouette, boolean whiteSilhouette, boolean blackSilhouette) {
+    private Image resolveVanguardDashSlashImage() {
         if (assetManager == null) {
             return null;
         }
-        if (cyanSilhouette) {
-            Optional<Image[]> sheet = assetManager.getSpriteSheetCyanSilhouetteFrames(AssetManager.SHEET_VANGUARD_ATTACK, 3);
-            if (sheet.isPresent() && sheet.get().length >= 3) {
-                return sheet.get()[2];
-            }
-            return assetManager.getCyanSilhouetteImage(AssetKeys.CHAR_LOWER_VANGUARD).orElse(null);
+        Optional<Image[]> sheet = assetManager.getAutoFlipbookFrames(AssetManager.SHEET_VANGUARD_ATTACK);
+        if (sheet.isPresent() && sheet.get().length > 0) {
+            Image[] frames = sheet.get();
+            return frames[Math.min(4, frames.length - 1)];
+        }
+        return resolveVanguardLandingImage();
+    }
+
+    private Image resolveVanguardDashGhostImage(int ghostIdx) {
+        if (assetManager == null) {
+            return null;
+        }
+        Optional<Image[]> sheet = assetManager.getAutoFlipbookCyanSilhouetteFrames(AssetManager.SHEET_VANGUARD_RUN);
+        if (sheet.isPresent() && sheet.get().length > 0) {
+            Image[] frames = sheet.get();
+            return frames[Math.floorMod(ghostIdx, frames.length)];
+        }
+        return assetManager.getCyanSilhouetteImage(AssetKeys.CHAR_LOWER_VANGUARD).orElse(null);
+    }
+
+    private Image resolveVanguardLandingImage() {
+        if (assetManager == null) {
+            return null;
+        }
+        return assetManager.getImage(AssetKeys.CHAR_LOWER_VANGUARD).orElse(null);
+    }
+
+    private Image resolveVanguardLandingSilhouette(boolean whiteSilhouette, boolean blackSilhouette) {
+        if (assetManager == null) {
+            return null;
         }
         if (whiteSilhouette) {
-            Optional<Image[]> sheet = assetManager.getSpriteSheetHitFlashFrames(AssetManager.SHEET_VANGUARD_ATTACK, 3);
-            if (sheet.isPresent() && sheet.get().length >= 3) {
-                return sheet.get()[2];
-            }
             return assetManager.getHitFlashImage(AssetKeys.CHAR_LOWER_VANGUARD).orElse(null);
         }
         if (blackSilhouette) {
-            Optional<Image[]> sheet = assetManager.getSpriteSheetBlackSilhouetteFrames(AssetManager.SHEET_VANGUARD_ATTACK, 3);
-            if (sheet.isPresent() && sheet.get().length >= 3) {
-                return sheet.get()[2];
-            }
             return assetManager.getBlackSilhouetteImage(AssetKeys.CHAR_LOWER_VANGUARD).orElse(null);
-        }
-        Optional<Image[]> sheet = assetManager.getSpriteSheetFrames(AssetManager.SHEET_VANGUARD_ATTACK, 3);
-        if (sheet.isPresent() && sheet.get().length >= 3) {
-            return sheet.get()[2];
         }
         return assetManager.getImage(AssetKeys.CHAR_LOWER_VANGUARD).orElse(null);
     }
@@ -1744,6 +1787,25 @@ public final class ImpactFrameOverlay {
     /** 当前是否处于全屏覆盖演出态（用于压暗 HUD 及抑制 P5 Cut-in 重复白闪）。 */
     public boolean isFullScreenOverlayActive() {
         return state != State.IDLE && mode != Mode.LOCAL_MICRO_FLASH;
+    }
+
+    /** Boss 处决期间的戏剧性世界时间流速：0.20s 强定帧(0.0x) → 1.60s 极慢动作(0.15x) → 尾段恢复(0.65x)。 */
+    public double getExecutionWorldTimeScale() {
+        if (mode != Mode.BOSS_EXECUTION || state == State.IDLE) {
+            return 1.0;
+        }
+        if (elapsed < BOSS_SLOWMO_START) {
+            return 0.0;
+        }
+        if (elapsed < BOSS_SLOWMO_END) {
+            return BOSS_SLOWMO_TIME_SCALE;
+        }
+        return 0.65;
+    }
+
+    /** 防止战斗收尾狂按按键误跳终结处决（0.85s 后允许 ESC / 鼠标点击跳过）。 */
+    public boolean canUserSkip() {
+        return isBossExecutionActive() && elapsed >= BOSS_USER_SKIP_GUARD_SECONDS;
     }
 
     /** Boss 处决期间隐藏原有实体渲染层中的 Boss 本体，改由斜切动画接管，零重影。 */

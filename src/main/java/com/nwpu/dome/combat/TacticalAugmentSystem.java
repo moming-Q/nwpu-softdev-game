@@ -15,7 +15,7 @@ import java.util.Random;
 public final class TacticalAugmentSystem {
 
     public enum Augment {
-        OVERCLOCK_DRILL("过载钻刃", "阿锈攻速 +22%，近战伤害 +20%"),
+        OVERCLOCK_DRILL("过载刃", "阿锈攻速 +22%，近战伤害 +20%"),
         ARC_FINISHER("三段电弧", "第 3 段重斩自动射出穿透电弧剑气"),
         BREAK_MASTER("破绽大师", "破绽暴击倍率 +0.6x"),
         DODGE_SURGE("极闪充能", "冲刺/剑气冷却 -25%，极闪额外 +8 蓝尘"),

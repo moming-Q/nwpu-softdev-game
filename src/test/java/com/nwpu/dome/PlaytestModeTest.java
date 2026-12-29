@@ -243,7 +243,8 @@ class PlaytestModeTest {
                     "试玩模式主菜单应仅展示 3 个纯游戏菜单项");
 
             List<String> labelTexts = collectVisibleLabels(playtestMenu).stream().map(Label::getText).toList();
-            assertTrue(labelTexts.contains(PlaytestMode.BADGE_TEXT), "右上角应显示试玩测试版徽标");
+            assertEquals(1, labelTexts.stream().filter(t -> t.contains("v0.7.0")).count(),
+                    "主菜单仅应在右下角保留唯一一处 v0.7.0 版本号");
             assertTrue(labelTexts.stream().anyMatch(t -> t.contains("战斗内按 [H] 随时呼出键位与机制指南")));
             assertTrue(labelTexts.stream().noneMatch(t -> t.contains("pioneer07") || t.contains("拓荒者玩家")),
                     "试玩模式主菜单不得暴露课程测试账号");

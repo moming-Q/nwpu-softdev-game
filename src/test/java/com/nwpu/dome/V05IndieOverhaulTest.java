@@ -195,9 +195,9 @@ class V05IndieOverhaulTest {
         engine.update(0.05);
         engine.clear();
 
-        // 验证自动正方形横排切帧在现有 3 帧 / 4 帧精灵表上正常工作
-        assertEquals(4, assets.getAutoFlipbookFrames(AssetManager.SHEET_VANGUARD_RUN).orElseThrow().length);
-        assertEquals(3, assets.getAutoFlipbookFrames(AssetManager.SHEET_VANGUARD_ATTACK).orElseThrow().length);
+        // 验证自动正方形横排切帧在现有 6 帧 / 6 帧 / 3 帧精灵表上正常工作
+        assertEquals(6, assets.getAutoFlipbookFrames(AssetManager.SHEET_VANGUARD_RUN).orElseThrow().length);
+        assertEquals(6, assets.getAutoFlipbookFrames(AssetManager.SHEET_VANGUARD_ATTACK).orElseThrow().length);
         assertEquals(3, assets.getAutoFlipbookFrames(AssetManager.SHEET_BOSS_TIDE_THROAT).orElseThrow().length);
     }
 
@@ -205,12 +205,12 @@ class V05IndieOverhaulTest {
     void allNineVfxFlipbookSheetsSliceWithExpectedFrameCountsAndDriveCombatJuice() {
         AssetManager assets = new AssetManager();
         assertFlipbook(assets, VfxFlipbookEngine.VFX_HEAT_PILLAR, 4, 512);
-        assertFlipbook(assets, VfxFlipbookEngine.VFX_SPORE_BURST, 8, 256);
-        assertFlipbook(assets, VfxFlipbookEngine.VFX_SONIC_BLAST, 12, 256);
+        assertFlipbook(assets, VfxFlipbookEngine.VFX_SPORE_BURST, 1, 512);
+        assertFlipbook(assets, VfxFlipbookEngine.VFX_SONIC_BLAST, 1, 512);
         assertFlipbook(assets, VfxFlipbookEngine.VFX_GALE_SLASH, 12, 512);
-        assertFlipbook(assets, VfxFlipbookEngine.VFX_ARC_WAVE, 6, 256);
-        assertFlipbook(assets, VfxFlipbookEngine.VFX_HIT_IMPACT, 6, 256);
-        assertFlipbook(assets, VfxFlipbookEngine.VFX_BREAK_IMPACT, 8, 256);
+        assertFlipbook(assets, VfxFlipbookEngine.VFX_ARC_WAVE, 1, 512);
+        assertFlipbook(assets, VfxFlipbookEngine.VFX_HIT_IMPACT, 1, 512);
+        assertFlipbook(assets, VfxFlipbookEngine.VFX_BREAK_IMPACT, 1, 512);
         assertFlipbook(assets, VfxFlipbookEngine.VFX_PROJ_FIRE, 8, 256);
         assertFlipbook(assets, VfxFlipbookEngine.VFX_PROJ_ACID, 8, 256);
 
@@ -280,9 +280,9 @@ class V05IndieOverhaulTest {
     @Test
     void vanguardScaleConsistencyAirTiltSmoothnessAndBossAttackAnimLinkageWork() {
         // P1: 阿锈三态绘制框精确校准（脚底对齐 y+22，攻击态不缩水）
-        assertEquals(120.0, SpriteRenderer.resolveLowerVanguardDrawSize(SpriteRenderer.VanguardAnimState.RUN), 0.001);
+        assertEquals(158.0, SpriteRenderer.resolveLowerVanguardDrawSize(SpriteRenderer.VanguardAnimState.RUN), 0.001);
         assertEquals(130.0, SpriteRenderer.resolveLowerVanguardDrawSize(SpriteRenderer.VanguardAnimState.IDLE), 0.001);
-        assertEquals(156.0, SpriteRenderer.resolveLowerVanguardDrawSize(SpriteRenderer.VanguardAnimState.ATTACK), 0.001);
+        assertEquals(220.0, SpriteRenderer.resolveLowerVanguardDrawSize(SpriteRenderer.VanguardAnimState.ATTACK), 0.001);
 
         // P2: 滞空倾角在 vy=-10 附近完全连续（彻底消除 -4° <-> +5° 跳变抽搐）且钳制在 [-5°, +5°]
         double below = BattleCanvasView.computeTargetAirTiltDeg(-11.0);
@@ -344,10 +344,10 @@ class V05IndieOverhaulTest {
     }
 
     @Test
-    void vanguardRunSheetIsPresentAndFourFrames() {
+    void vanguardRunSheetIsPresentAndSixFrames() {
         AssetManager manager = new AssetManager();
-        Image[] frames = manager.getSpriteSheetFrames(AssetManager.SHEET_VANGUARD_RUN, 4).orElseThrow();
-        assertEquals(4, frames.length);
+        Image[] frames = manager.getSpriteSheetFrames(AssetManager.SHEET_VANGUARD_RUN, 6).orElseThrow();
+        assertEquals(6, frames.length);
         for (Image frame : frames) {
             assertEquals(512.0, frame.getWidth(), 0.01);
             assertEquals(512.0, frame.getHeight(), 0.01);

@@ -4,6 +4,7 @@ import com.nwpu.dome.api.AssetKeys;
 import com.nwpu.dome.api.Element;
 import com.nwpu.dome.api.EnemyView;
 import com.nwpu.dome.api.PlayerView;
+import com.nwpu.dome.ui.UiKit;
 import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.effect.BlendMode;
 import javafx.scene.image.Image;
@@ -42,7 +43,8 @@ public final class SpriteRenderer {
         IDLE,
         RUN,
         ATTACK,
-        JUMP
+        JUMP,
+        PARRY
     }
 
     // 通用预缓存颜色与字体（零每帧分配）
@@ -55,16 +57,18 @@ public final class SpriteRenderer {
 
     // 水平精灵表资源键与帧数常量（三级降级：精灵表 -> 单图 -> 分层矢量剪影）
     private static final String SHEET_VANGUARD_ATTACK = AssetManager.SHEET_VANGUARD_ATTACK;
-    private static final int SHEET_VANGUARD_ATTACK_FRAMES = 3;
+    private static final int SHEET_VANGUARD_ATTACK_FRAMES = 6;
     private static final String SHEET_VANGUARD_RUN = AssetManager.SHEET_VANGUARD_RUN;
-    private static final int SHEET_VANGUARD_RUN_FRAMES = 4;
+    private static final int SHEET_VANGUARD_RUN_FRAMES = 6;
     private static final String SHEET_VANGUARD_JUMP = AssetManager.SHEET_VANGUARD_JUMP;
+    private static final String SHEET_VANGUARD_PARRY = AssetManager.SHEET_VANGUARD_PARRY;
     private static final String SHEET_CAPTAIN_CAST = AssetManager.SHEET_CAPTAIN_CAST;
     private static final String SHEET_ENEMY_ASH_MITE = AssetManager.SHEET_ENEMY_ASH_MITE;
     private static final String SHEET_ENEMY_FLASH_MOTH = AssetManager.SHEET_ENEMY_FLASH_MOTH;
     private static final String SHEET_ENEMY_SPORE_RAT = AssetManager.SHEET_ENEMY_SPORE_RAT;
     private static final String SHEET_ENEMY_RUST_HOUND = AssetManager.SHEET_ENEMY_RUST_HOUND;
     private static final String SHEET_BOSS_TIDE_THROAT = AssetManager.SHEET_BOSS_TIDE_THROAT;
+    private static final String SHEET_BOSS_TIDE_THROAT_CHARGE = AssetManager.SHEET_BOSS_TIDE_THROAT_CHARGE;
     private static final int ENEMY_SHEET_FRAMES = 3;
 
     /** 落灰原各类怪物纯视觉绘制框边长（零碰撞半径改动）。 */
@@ -82,10 +86,35 @@ public final class SpriteRenderer {
     /** 6 帧丝滑潮喉 Boss 行走播放帧率（fps）。 */
     public static final double BOSS_WALK_SHEET_FPS = 6.5;
 
-    private static final double VANGUARD_RUN_FPS = 10.5;
-    private static final double BOSS_DRAW_SIZE = 416.0;
-    private static final double BOSS_FOOT_Y = 524.0;
+    private static final double VANGUARD_RUN_FPS = 12.0;
+    public static final double BOSS_DRAW_SIZE = 416.0;
+    public static final double BOSS_FOOT_Y = 524.0;
     private static final double BOSS_HP_BAR_Y = 264.0;
+    private static final Color SHIELD_FILL_TINT = UiKit.alpha(UiKit.CYAN, 0.10);
+    private static final Color SHIELD_OUTER_INK = UiKit.alpha(UiKit.INK, 0.45);
+    private static final Color SHIELD_SPECULAR = UiKit.alpha(UiKit.CREAM, 0.55);
+    private static final Color ELITE_BADGE_BG = UiKit.alpha(UiKit.INK, 0.84);
+    private static final Font ELITE_BADGE_FONT = Font.font("Microsoft YaHei UI", FontWeight.BOLD, 10.0);
+
+    /** 敌方能量护盾包裹椭圆参数（纯计算，保证贴图怪与 Boss 居中包裹全身不落入腹腔）。 */
+    public record ShieldBounds(double cx, double cy, double rx, double ry) {
+    }
+
+    /** 根据实体贴图尺寸与脚底对齐规则计算能量护盾包裹范围。 */
+    public static ShieldBounds computeEnemyShieldBounds(EnemyView enemy, double bodyY, double drawSize, boolean hasSprite) {
+        double r = Math.max(10.0, enemy.radius());
+        if (!hasSprite) {
+            return new ShieldBounds(enemy.x(), bodyY, r + 8.0, r + 8.0);
+        }
+        if (enemy.boss()) {
+            return new ShieldBounds(enemy.x(), BOSS_FOOT_Y - drawSize * 0.33, drawSize * 0.46, drawSize * 0.36);
+        }
+        if (enemy.airborne()) {
+            return new ShieldBounds(enemy.x(), bodyY, drawSize * 0.50, drawSize * 0.36);
+        }
+        double footY = bodyY + r * 0.95;
+        return new ShieldBounds(enemy.x(), footY - drawSize * 0.31, drawSize * 0.52, drawSize * 0.34);
+    }
     private static final Color BOSS_CHARGE_GLOW = Color.rgb(229, 50, 75, 0.42);
     private static final Color BOSS_CHARGE_CYAN = Color.rgb(82, 214, 184, 0.50);
     private static final Color BOSS_CHARGE_RING = Color.web("#E5324B");
@@ -242,19 +271,32 @@ public final class SpriteRenderer {
             g.fillOval(x - 3.5, y - 51.5, 7.0, 7.0);
         }
 
-        // 紧贴塔顶水晶的纤细双弧护盾/无敌环（32px，全量纯 SRC_OVER 零黑框）
+        // 紧贴塔顶水晶的护盾/无敌环（优先 512px 圣域青金盾贴图，缺图回落双弧）
         double tipY = y - 88.0;
         if (projectileShieldReady && !invincible) {
-            double sr = 30.0 + pulse * 2.0;
-            double spin = (timeSec * 52.0) % 360.0;
-            g.save();
-            g.setGlobalBlendMode(BlendMode.SRC_OVER);
-            g.setStroke(BEACON_SHIELD_RING);
-            g.setLineWidth(2.0);
-            g.setGlobalAlpha(0.54 + 0.24 * pulse);
-            g.strokeArc(x - sr, tipY - sr, sr * 2.0, sr * 2.0, spin, 105.0, ArcType.OPEN);
-            g.strokeArc(x - sr, tipY - sr, sr * 2.0, sr * 2.0, spin + 180.0, 105.0, ArcType.OPEN);
-            g.restore();
+            Optional<Image> beaconShieldOpt = assetManager.getImage(VfxFlipbookEngine.VFX_BEACON_SHIELD_LOOP);
+            if (beaconShieldOpt.isPresent()) {
+                double breathe = 1.0 + 0.045 * Math.sin(timeSec * 3.4);
+                double drawSz = 84.0 * breathe;
+                g.save();
+                g.setGlobalBlendMode(BlendMode.SRC_OVER);
+                g.translate(x, tipY + 12.0);
+                g.rotate((timeSec * 24.0) % 360.0);
+                g.setGlobalAlpha(0.76 + 0.18 * pulse);
+                g.drawImage(beaconShieldOpt.get(), -drawSz * 0.5, -drawSz * 0.5, drawSz, drawSz);
+                g.restore();
+            } else {
+                double sr = 30.0 + pulse * 2.0;
+                double spin = (timeSec * 52.0) % 360.0;
+                g.save();
+                g.setGlobalBlendMode(BlendMode.SRC_OVER);
+                g.setStroke(BEACON_SHIELD_RING);
+                g.setLineWidth(2.0);
+                g.setGlobalAlpha(0.54 + 0.24 * pulse);
+                g.strokeArc(x - sr, tipY - sr, sr * 2.0, sr * 2.0, spin, 105.0, ArcType.OPEN);
+                g.strokeArc(x - sr, tipY - sr, sr * 2.0, sr * 2.0, spin + 180.0, 105.0, ArcType.OPEN);
+                g.restore();
+            }
         }
         if (invincible) {
             double ringR = 32.0 + pulse * 2.5;
@@ -516,6 +558,17 @@ public final class SpriteRenderer {
                                     VanguardAnimState animState, double animTimeSec, double runPhase,
                                     double verticalVelocity, boolean hitFlash,
                                     double tiltDeg, double extraScaleX, double extraScaleY, double timeSec) {
+        renderLowerVanguard(g, player, animState, animTimeSec, runPhase, verticalVelocity, hitFlash,
+                false, tiltDeg, extraScaleX, extraScaleY, timeSec);
+    }
+
+    /**
+     * 渲染下层近战先锋（完整 v0.7.3 精修重载：支持 {@code isDashing} 极闪冲刺瞬间青金眼眸拖尾，全量纯 {@code SRC_OVER}）。
+     */
+    public void renderLowerVanguard(GraphicsContext g, PlayerView player,
+                                    VanguardAnimState animState, double animTimeSec, double runPhase,
+                                    double verticalVelocity, boolean hitFlash, boolean isDashing,
+                                    double tiltDeg, double extraScaleX, double extraScaleY, double timeSec) {
         if (player == null || !player.active()) {
             return;
         }
@@ -634,6 +687,11 @@ public final class SpriteRenderer {
         }
         g.restore();
 
+        // 仅在 [Shift] 极闪冲刺瞬间于护目镜高度向后拉出 4 段渐隐细长青金微光拖尾（#5EEAD4）
+        if (!downed && isDashing) {
+            renderDashVisorTrail(g, x, y + bob, facing);
+        }
+
         // 附魔态轻量上升微尘/火星包裹角色（前景层，零对象分配）
         if (resolvedFrame != null && !downed && player.enchant() != null) {
             renderEnchantRisingSparks(g, x, y + 18.0, bladeColor, timeSec);
@@ -687,18 +745,50 @@ public final class SpriteRenderer {
     }
 
     /**
-     * 按阿锈三态精灵有效人物像素高度（RUN 326/512、IDLE 298/512、ATTACK 248/512）返回脚底对齐绘制框边长，
-     * 保持三态躯干视觉高度一致（约 76px）并拉满太刀挥砍张力。
+     * 按阿锈各状态精灵真实人形身高（头顶到靴底，排除剑弧与飘带外扩）反向归一化返回脚底对齐绘制框边长，
+     * 确保切换任意动作时阿锈本人身高像素级一致、绝不缩水。
      */
     public static double resolveLowerVanguardDrawSize(VanguardAnimState state) {
         if (state == null) {
             return 130.0;
         }
         return switch (state) {
-            case RUN -> 120.0;
-            case IDLE, JUMP -> 130.0;
-            case ATTACK -> 156.0;
+            case IDLE -> 130.0;
+            case JUMP -> 152.0;
+            case RUN -> 158.0;
+            case PARRY -> 184.0;
+            case ATTACK -> 220.0;
         };
+    }
+
+    /** 仅在 [Shift] 极闪冲刺瞬间渲染 4 段渐隐细长青金护目镜拖尾（#5EEAD4，Alpha 0.65 -> 0）。 */
+    private static void renderDashVisorTrail(GraphicsContext g, double x, double y, double facing) {
+        double visorX = x + facing * 26.0;
+        double visorY = y - 55.0;
+        double[] segLen = {16.0, 20.0, 22.0, 24.0};
+        double[] alphas = {0.65, 0.44, 0.24, 0.08};
+        double[] widths = {3.2, 2.3, 1.5, 0.9};
+        double curX = visorX;
+        g.save();
+        g.setGlobalBlendMode(BlendMode.SRC_OVER);
+        for (int i = 0; i < 4; i++) {
+            double nextX = curX - facing * segLen[i];
+            double cyStart = visorY + i * 0.45;
+            double cyEnd = visorY + (i + 1) * 0.45;
+            g.setGlobalAlpha(alphas[i]);
+            g.setStroke(Color.web("#5EEAD4"));
+            g.setLineWidth(widths[i]);
+            g.strokeLine(curX, cyStart, nextX, cyEnd);
+            if (i < 3) {
+                g.setGlobalAlpha(0.50 * (1.0 - i / 3.0));
+                g.setStroke(Color.web("#E6FFFA"));
+                g.setLineWidth(Math.max(0.6, widths[i] * 0.42));
+                g.strokeLine(curX, cyStart, nextX, cyEnd);
+            }
+            curX = nextX;
+        }
+        g.restore();
+        g.setGlobalAlpha(1.0);
     }
 
     private void renderReviveReconstructionCircle(GraphicsContext g, double cx, double cy, double timeSec) {
@@ -737,9 +827,30 @@ public final class SpriteRenderer {
     }
 
     private void renderEnchantFootAura(GraphicsContext g, double cx, double cy, Color accent, double timeSec) {
+        double pulse = 0.72 + 0.28 * Math.sin(timeSec * 6.4);
+        Optional<Image> auraOpt = assetManager.getImage(VfxFlipbookEngine.VFX_BLADE_ENCHANT_LOOP);
+        if (auraOpt.isPresent()) {
+            double breathe = 1.0 + 0.06 * Math.sin(timeSec * 5.2);
+            double drawW = 104.0 * breathe;
+            double drawH = 44.0 * breathe;
+            // 保留极淡元素底色光晕以便一眼区分热熔/孢子/声波/气浪 4 系附魔
+            g.save();
+            g.setGlobalBlendMode(BlendMode.SRC_OVER);
+            g.setGlobalAlpha(0.22 * pulse);
+            g.setFill(accent);
+            g.fillOval(cx - 42.0, cy - 12.0, 84.0, 24.0);
+            g.translate(cx, cy - 4.0);
+            g.scale(1.0, 0.42);
+            g.rotate((timeSec * 82.0) % 360.0);
+            g.setGlobalAlpha(0.78 + 0.18 * pulse);
+            double ringSz = drawW;
+            g.drawImage(auraOpt.get(), -ringSz * 0.5, -ringSz * 0.5, ringSz, ringSz);
+            g.restore();
+            g.setGlobalAlpha(1.0);
+            return;
+        }
         double rx = 38.0;
         double ry = 11.0;
-        double pulse = 0.72 + 0.28 * Math.sin(timeSec * 6.4);
         double spin = (timeSec * 165.0) % 360.0;
 
         // 外层深岩青墨托衬，保证亮白/暗红三关地面均清晰可见
@@ -805,12 +916,31 @@ public final class SpriteRenderer {
 
     private Image resolveLowerVanguardFrame(VanguardAnimState animState, double animTimeSec,
                                             double runPhase, double verticalVelocity, boolean hitFlash, double timeSec) {
-        if (animState == VanguardAnimState.ATTACK) {
+        if (animState == VanguardAnimState.PARRY) {
+            Optional<Image[]> parryOpt = hitFlash
+                    ? assetManager.getAutoFlipbookHitFlashFrames(SHEET_VANGUARD_PARRY)
+                    : assetManager.getAutoFlipbookFrames(SHEET_VANGUARD_PARRY);
+            if (parryOpt.isPresent() && parryOpt.get().length > 0) {
+                Image[] frames = parryOpt.get();
+                if (frames.length >= 3) {
+                    int idx = animTimeSec < 0.08 ? 0 : (animTimeSec < 0.34 ? 1 : 2);
+                    return frames[idx];
+                }
+                return frames[0];
+            }
+        } else if (animState == VanguardAnimState.ATTACK) {
             Optional<Image[]> attackOpt = hitFlash
-                    ? assetManager.getSpriteSheetHitFlashFrames(SHEET_VANGUARD_ATTACK, SHEET_VANGUARD_ATTACK_FRAMES)
-                    : assetManager.getSpriteSheetFrames(SHEET_VANGUARD_ATTACK, SHEET_VANGUARD_ATTACK_FRAMES);
-            if (attackOpt.isPresent() && attackOpt.get().length >= 3) {
-                // 非均匀打击感切帧：快起手(0..0.055s) -> 爆发定格斩(0.055..0.185s) -> 利落收刀(>=0.185s)
+                    ? assetManager.getAutoFlipbookHitFlashFrames(SHEET_VANGUARD_ATTACK)
+                    : assetManager.getAutoFlipbookFrames(SHEET_VANGUARD_ATTACK);
+            if (attackOpt.isPresent() && attackOpt.get().length >= 6) {
+                // 6 帧非均匀打击感切帧：抬刀 -> 扫斩 -> 上挑 -> 蓄势回旋 -> 爆发贯闪 -> 利落收势
+                int idx = animTimeSec < 0.04 ? 0
+                        : (animTimeSec < 0.085 ? 1
+                        : (animTimeSec < 0.13 ? 2
+                        : (animTimeSec < 0.18 ? 3
+                        : (animTimeSec < 0.24 ? 4 : 5))));
+                return attackOpt.get()[idx];
+            } else if (attackOpt.isPresent() && attackOpt.get().length >= 3) {
                 int idx = (animTimeSec < 0.055) ? 0 : (animTimeSec < 0.185 ? 1 : 2);
                 return attackOpt.get()[idx];
             } else if (attackOpt.isPresent() && attackOpt.get().length > 0) {
@@ -823,15 +953,15 @@ public final class SpriteRenderer {
             if (jumpOpt.isPresent() && jumpOpt.get().length > 0) {
                 Image[] frames = jumpOpt.get();
                 if (frames.length >= 2) {
-                    return verticalVelocity < -20.0 ? frames[0] : frames[1];
+                    return verticalVelocity < -45.0 ? frames[0] : frames[1];
                 }
                 return frames[0];
             }
             // 无跳跃表时优雅回退至 IDLE 单图（保留受击闪白支持）
         } else if (animState == VanguardAnimState.RUN) {
             Optional<Image[]> runOpt = hitFlash
-                    ? assetManager.getSpriteSheetHitFlashFrames(SHEET_VANGUARD_RUN, SHEET_VANGUARD_RUN_FRAMES)
-                    : assetManager.getSpriteSheetFrames(SHEET_VANGUARD_RUN, SHEET_VANGUARD_RUN_FRAMES);
+                    ? assetManager.getAutoFlipbookHitFlashFrames(SHEET_VANGUARD_RUN)
+                    : assetManager.getAutoFlipbookFrames(SHEET_VANGUARD_RUN);
             if (runOpt.isPresent() && runOpt.get().length > 0) {
                 if (runPhase >= 0.0) {
                     int idx = Math.floorMod((int) Math.floor(runPhase), runOpt.get().length);
@@ -984,6 +1114,52 @@ public final class SpriteRenderer {
             drawBossStompDust(g, x, BOSS_FOOT_Y - 4.0, timeSec);
         }
 
+        // 2.5 Boss 416px 蓄力态底层单环猩红奥术蓄力环（严格画在 Boss 本体背后，1.30x 视觉框，Alpha <= 0.70，严禁葫芦双环）
+        if (enemy.boss() && bossCharging && resolvedSprite != null) {
+            double chestX = x + bossChargeShakeX;
+            double chestY = BOSS_FOOT_Y - drawSize * 0.48;
+            double pulse = 0.5 + 0.5 * Math.sin(timeSec * 14.0);
+            double spin = (timeSec * 64.0) % 360.0;
+
+            // 地面墨色冲击裂纹（垫在本体下方）
+            g.setStroke(INK_OUTLINE);
+            g.setLineWidth(3.2);
+            g.setGlobalAlpha(0.55 + 0.35 * chargeProg);
+            for (int c = 0; c < 6; c++) {
+                double ang = c * Math.PI / 3.0 + 0.2;
+                double reach = (44.0 + chargeProg * 58.0) * (c % 2 == 0 ? 1.0 : 0.72);
+                g.strokeLine(x, BOSS_FOOT_Y - 2.0, x + Math.cos(ang) * reach * 1.4, BOSS_FOOT_Y - 2.0 + Math.sin(ang) * reach * 0.22);
+            }
+
+            Optional<Image> chargeRingOpt = assetManager.getImage(VfxFlipbookEngine.VFX_CHARGE_TELEGRAPH);
+            if (chargeRingOpt.isPresent()) {
+                Image ringImg = chargeRingOpt.get();
+                double ringSize = drawSize * 1.30 * (0.97 + 0.05 * pulse);
+                g.save();
+                g.setGlobalBlendMode(BlendMode.SRC_OVER);
+                g.translate(chestX, chestY);
+                g.rotate(spin);
+                g.setGlobalAlpha(0.62 + 0.08 * pulse);
+                g.drawImage(ringImg, -ringSize * 0.5, -ringSize * 0.5, ringSize, ringSize);
+                g.restore();
+            } else {
+                double vortexR = drawSize * 0.56 * (0.95 + 0.08 * pulse);
+                g.save();
+                g.setGlobalBlendMode(BlendMode.SRC_OVER);
+                g.setGlobalAlpha(0.66);
+                g.setStroke(BOSS_CHARGE_RING);
+                g.setLineWidth(4.0);
+                g.strokeArc(chestX - vortexR, chestY - vortexR, vortexR * 2.0, vortexR * 2.0, spin, 118.0, ArcType.OPEN);
+                g.strokeArc(chestX - vortexR, chestY - vortexR, vortexR * 2.0, vortexR * 2.0, spin + 180.0, 118.0, ArcType.OPEN);
+                g.setStroke(BOSS_CHARGE_CYAN);
+                g.setLineWidth(2.4);
+                double innerR = vortexR * 0.72;
+                g.strokeArc(chestX - innerR, chestY - innerR, innerR * 2.0, innerR * 2.0, -spin * 1.5, 130.0, ArcType.OPEN);
+                g.restore();
+            }
+            g.setGlobalAlpha(1.0);
+        }
+
         // 3. 本体绘制（精灵表 -> 单图 -> 分层矢量剪影；Boss 以脚底 y=532 为缩放锚点防止悬空）
         double anchorY = (enemy.boss() && resolvedSprite != null) ? BOSS_FOOT_Y : bodyY;
         double totalTiltDeg = enemy.boss() ? bossStompTiltDeg : hopTiltDeg;
@@ -1020,83 +1196,80 @@ public final class SpriteRenderer {
         }
         g.restore();
 
-        // 3.5 Boss 416px 蓄力态纯 SRC_OVER 暗红/电青聚能旋涡 + 地面墨色裂纹
-        if (enemy.boss() && bossCharging && resolvedSprite != null) {
-            double swordTipX = x + 48.0 + bossChargeShakeX;
-            double swordTipY = BOSS_FOOT_Y - drawSize + 44.0;
-            double chestX = x + bossChargeShakeX;
-            double chestY = BOSS_FOOT_Y - drawSize * 0.44;
-            double pulse = 0.65 + 0.35 * Math.sin(timeSec * 24.0);
-            double spin = (timeSec * 210.0) % 360.0;
-            double vortexR = 38.0 + (1.0 - chargeProg) * 52.0 + pulse * 8.0;
-
-            // 地面墨色冲击裂纹
-            g.setStroke(INK_OUTLINE);
-            g.setLineWidth(3.2);
-            g.setGlobalAlpha(0.55 + 0.35 * chargeProg);
-            for (int c = 0; c < 6; c++) {
-                double ang = c * Math.PI / 3.0 + 0.2;
-                double reach = (44.0 + chargeProg * 58.0) * (c % 2 == 0 ? 1.0 : 0.72);
-                g.strokeLine(x, BOSS_FOOT_Y - 2.0, x + Math.cos(ang) * reach * 1.4, BOSS_FOOT_Y - 2.0 + Math.sin(ang) * reach * 0.22);
-            }
-
-            g.save();
-            g.setGlobalBlendMode(BlendMode.SRC_OVER);
-            Image glow = assetManager.getSoftGlowOrb();
-            if (glow != null) {
-                g.setGlobalAlpha(0.46 + 0.30 * chargeProg);
-                double halo = 110.0 + chargeProg * 90.0 + pulse * 18.0;
-                g.drawImage(glow, swordTipX - halo * 0.5, swordTipY - halo * 0.5, halo, halo);
-                g.setGlobalAlpha(0.28 + 0.24 * chargeProg);
-                double chestHalo = 160.0 + chargeProg * 80.0;
-                g.drawImage(glow, chestX - chestHalo * 0.5, chestY - chestHalo * 0.5, chestHalo, chestHalo);
-            }
-            // 双层旋转聚能旋涡（猩红 + 冷青电弧）
-            g.setGlobalAlpha(0.88);
-            g.setStroke(BOSS_CHARGE_RING);
-            g.setLineWidth(3.8);
-            g.strokeArc(swordTipX - vortexR, swordTipY - vortexR, vortexR * 2.0, vortexR * 2.0, spin, 118.0, ArcType.OPEN);
-            g.strokeArc(swordTipX - vortexR, swordTipY - vortexR, vortexR * 2.0, vortexR * 2.0, spin + 180.0, 118.0, ArcType.OPEN);
-            g.setStroke(BOSS_CHARGE_CYAN);
-            g.setLineWidth(2.4);
-            double innerR = vortexR * 0.66;
-            g.strokeArc(swordTipX - innerR, swordTipY - innerR, innerR * 2.0, innerR * 2.0, -spin * 1.5, 130.0, ArcType.OPEN);
-            g.setFill(BOSS_CHARGE_CORE);
-            g.fillOval(swordTipX - 9.0, swordTipY - 9.0, 18.0, 18.0);
-            g.restore();
-            g.setGlobalAlpha(1.0);
-        }
-
-        // 4. 护盾外圈（跟随实体垂直位置）
+        // 4. 护盾外圈（优先 512px 中心掏透青晶六边形穹顶，严格 1:1 正圆 1.28x 外包 + Alpha 0.42..0.50，保证本体 100% 清晰可见）
         if (enemy.shielded() && enemy.shieldHp() > 0) {
-            double shieldCy = (enemy.boss() && resolvedSprite != null) ? (BOSS_FOOT_Y - drawSize * 0.42) : bodyY;
-            double shieldR = (enemy.boss() && resolvedSprite != null) ? (drawSize * 0.36) : (r + 4.0);
-            g.setStroke(SHIELD_CYAN);
-            g.setLineWidth(enemy.boss() ? 2.8 : 2.2);
-            g.setGlobalAlpha(0.75);
-            g.strokeOval(x - shieldR, shieldCy - shieldR, shieldR * 2.0, shieldR * 2.0);
-            g.setGlobalAlpha(1.0);
+            ShieldBounds sb = computeEnemyShieldBounds(enemy, bodyY, drawSize, resolvedSprite != null);
+            Optional<Image> shieldTexOpt = assetManager.getImage(VfxFlipbookEngine.VFX_ENEMY_SHIELD_LOOP);
+            if (shieldTexOpt.isPresent()) {
+                double breathe = 1.0 + 0.032 * Math.sin(timeSec * 3.8 + enemyId * 0.7);
+                double swayDeg = Math.sin(timeSec * 2.2 + enemyId) * 2.0;
+                double baseSpan = (resolvedSprite != null) ? drawSize : (r * 2.0);
+                double side = baseSpan * 1.28 * breathe;
+                g.save();
+                g.setGlobalBlendMode(BlendMode.SRC_OVER);
+                g.translate(sb.cx(), sb.cy());
+                g.rotate(swayDeg);
+                g.setGlobalAlpha(0.42 + 0.08 * (0.5 + 0.5 * Math.sin(timeSec * 4.2 + enemyId)));
+                g.drawImage(shieldTexOpt.get(), -side * 0.5, -side * 0.5, side, side);
+                g.restore();
+                g.setGlobalAlpha(1.0);
+            } else {
+                double sxLeft = sb.cx() - sb.rx();
+                double syTop = sb.cy() - sb.ry();
+                double sw = sb.rx() * 2.0;
+                double sh = sb.ry() * 2.0;
+                g.setFill(SHIELD_FILL_TINT);
+                g.fillOval(sxLeft, syTop, sw, sh);
+                g.setStroke(SHIELD_OUTER_INK);
+                g.setLineWidth(enemy.boss() ? 5.2 : 4.2);
+                g.strokeOval(sxLeft, syTop, sw, sh);
+                g.setStroke(UiKit.CYAN);
+                g.setLineWidth(enemy.boss() ? 2.8 : 2.2);
+                g.strokeOval(sxLeft, syTop, sw, sh);
+                g.setStroke(SHIELD_SPECULAR);
+                g.setLineWidth(1.4);
+                g.strokeArc(sxLeft + 3.0, syTop + 3.0, Math.max(4.0, sw - 6.0), Math.max(4.0, sh - 6.0),
+                        42.0, 96.0, ArcType.OPEN);
+            }
         }
 
-        // 5. 头顶血条与护盾条（416px Boss 贴图模式统一移交顶部魂系大血条，避免压脸/出屏）
+        // 5. 头顶血条与护盾条（小怪满血自动隐藏，深红 #9C3B46 + 暗槽；精英改小菱形徽记去生硬黄圈）
         boolean suppressBossFloatingBar = enemy.boss() && resolvedSprite != null;
-        double barW = enemy.boss() ? Math.max(148.0, r * 2.5) : Math.max(40.0, r * 2.0);
-        double barH = enemy.boss() ? 8.5 : 5.0;
+        double barW = enemy.boss() ? Math.max(148.0, r * 2.5) : Math.max(44.0, r * 2.1);
+        double barH = enemy.boss() ? 8.5 : 4.0;
         double barY;
         if (enemy.boss() && resolvedSprite != null) {
             barY = BOSS_HP_BAR_Y;
         } else if (resolvedSprite != null && !enemy.airborne()) {
             double footY = bodyY + r * 0.95;
-            barY = Math.min(bodyY - r - 13.0, footY - drawSize * 0.80 - 6.0);
+            barY = Math.min(bodyY - r - 13.0, footY - drawSize * 0.68 - 8.0);
         } else {
             barY = bodyY - r - (enemy.boss() ? 22.0 : 13.0);
         }
+        double hpRatio = safeRatio(enemy.hp(), enemy.maxHp());
         if (!suppressBossFloatingBar) {
-            drawBar(g, x, barY, barW, barH, safeRatio(enemy.hp(), enemy.maxHp()),
-                    enemy.boss() ? HP_BOSS : HP_ENEMY);
+            if (enemy.boss()) {
+                drawBar(g, x, barY, barW, barH, hpRatio, HP_BOSS);
+            } else {
+                UiKit.enemyHp(g, x, barY, barW, hpRatio);
+            }
             if (enemy.shielded() && enemy.shieldHp() > 0) {
                 double shieldRatio = Math.min(1.0, (double) enemy.shieldHp() / Math.max(1, enemy.maxHp()));
-                drawBar(g, x, barY - 5.0, barW, 3.2, shieldRatio, SHIELD_CYAN);
+                drawBar(g, x, barY - 6.0, barW, 3.0, shieldRatio, UiKit.CYAN);
+            }
+            if (isElite) {
+                boolean barVisible = hpRatio > 0.0 && hpRatio < 1.0;
+                double dCx = barVisible ? (x - barW * 0.5 - 9.0) : (x - 16.0);
+                double dCy = barVisible ? (barY + 2.0) : (barY - 3.0);
+                g.setFill(UiKit.GOLD);
+                g.fillPolygon(new double[]{dCx, dCx + 5.5, dCx, dCx - 5.5},
+                        new double[]{dCy - 5.5, dCy, dCy + 5.5, dCy}, 4);
+                g.setFill(UiKit.CYAN);
+                g.fillPolygon(new double[]{dCx, dCx + 2.8, dCx, dCx - 2.8},
+                        new double[]{dCy - 2.8, dCy, dCy + 2.8, dCy}, 4);
+                if (!barVisible) {
+                    UiKit.text(g, "精英", dCx + 8.0, dCy + 3.5, ELITE_BADGE_FONT, UiKit.GOLD);
+                }
             }
             if (enemy.boss()) {
                 g.setFill(FLASH_WHITE);
@@ -1143,6 +1316,17 @@ public final class SpriteRenderer {
                         : assetManager.getImage(AssetManager.BOSS_TIDE_THROAT_SLAM);
                 if (slamOpt.isPresent()) {
                     return slamOpt.get();
+                }
+            }
+            if (bossCharging) {
+                Optional<Image[]> chargeOpt = hitFlash
+                        ? assetManager.getAutoFlipbookHitFlashFrames(SHEET_BOSS_TIDE_THROAT_CHARGE)
+                        : assetManager.getAutoFlipbookFrames(SHEET_BOSS_TIDE_THROAT_CHARGE);
+                if (chargeOpt.isPresent() && chargeOpt.get().length > 0) {
+                    Image[] frames = chargeOpt.get();
+                    int idx = Math.min(frames.length - 1,
+                            Math.max(0, (int) Math.floor(Math.max(0.0, Math.min(0.999, bossChargeProgress)) * frames.length)));
+                    return frames[idx];
                 }
             }
             if (bossCharging || bossAttacking) {

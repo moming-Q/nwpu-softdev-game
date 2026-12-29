@@ -144,8 +144,8 @@ class V070FullAssetAndPolishTest {
 
     @Test
     void allFiveBgmAndFourteenSfxWavsExistAs44100Hz16BitPcmAndAudioRoutingThrottleWork() throws IOException {
-        assertEquals(5, AudioEngine.KNOWN_BGM_KEYS.size(), "应声明全部 5 首 Lyria 4 BGM");
-        assertEquals(14, AudioEngine.KNOWN_SFX_KEYS.size(), "应声明全部 14 条写实 SFX");
+        assertEquals(6, AudioEngine.KNOWN_BGM_KEYS.size(), "应声明全部 6 首无损 BGM（含战败结语曲）");
+        assertEquals(18, AudioEngine.KNOWN_SFX_KEYS.size(), "应声明全部 18 条写实与 UI SFX");
 
         for (String bgmKey : AudioEngine.KNOWN_BGM_KEYS) {
             assertValid44100Pcm16Wav(bgmKey);
@@ -165,6 +165,8 @@ class V070FullAssetAndPolishTest {
             assertEquals(AssetKeys.BGM_UNDERGROUND_MENU, starter.getAudioEngine().getCurrentBgmKey());
             starter.playVictoryBgm();
             assertEquals(AudioEngine.BGM_VICTORY_ENDING, starter.getAudioEngine().getCurrentBgmKey());
+            starter.playDefeatBgm();
+            assertEquals(AudioEngine.BGM_DEFEAT_ENDING, starter.getAudioEngine().getCurrentBgmKey());
             starter.playMenuBgm();
             assertEquals(AssetKeys.BGM_UNDERGROUND_MENU, starter.getAudioEngine().getCurrentBgmKey());
         } finally {

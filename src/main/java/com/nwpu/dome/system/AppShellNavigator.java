@@ -84,12 +84,20 @@ public final class AppShellNavigator {
         this.matchRecordDao = new MatchRecordDao(database);
         this.statsDao = new StatsDao(database);
         this.battleStarter = battleStarter == null ? new EngineBattleStarter(configRepository) : battleStarter;
+        if (this.battleStarter instanceof EngineBattleStarter engineStarter) {
+            UiSupport.bindUiAudio(engineStarter.getAudioEngine());
+        }
         this.replayDirectory = replayDir;
-        this.scene = new Scene(root, 1280, 720);
+        boolean undecorated = DarkWindowChrome.tryApplyUndecorated(stage);
+        Parent scaledRoot = ViewportScaler.wrap(root);
+        Parent chromeRoot = undecorated ? DarkWindowChrome.wrap(stage, scaledRoot) : scaledRoot;
+        double initH = undecorated ? (720.0 + DarkWindowChrome.TITLE_BAR_HEIGHT) : 720.0;
+        this.scene = new Scene(chromeRoot, 1280, initH);
         SystemStyles.apply(scene);
         TacticalCursorFactory.applyToScene(scene);
+        ViewportScaler.installFullscreenHotkeys(scene, stage);
         stage.setMinWidth(1100);
-        stage.setMinHeight(700);
+        stage.setMinHeight(undecorated ? 730 : 700);
         stage.setTitle(PlaytestMode.isEnabled() ? "地穹之上 · 试玩测试版" : "地穹之上 · 登入");
     }
 
@@ -109,6 +117,7 @@ public final class AppShellNavigator {
             stage.show();
         }
         stage.centerOnScreen();
+        ViewportScaler.configureStageForFullscreen(stage, true);
     }
 
     public UserSession currentSession() {
@@ -194,10 +203,13 @@ public final class AppShellNavigator {
             showLogin();
             return;
         }
-        com.nwpu.dome.engine.AssetManager sharedAssets = (battleStarter instanceof EngineBattleStarter engineStarter)
-                ? engineStarter.getAssetManager()
-                : null;
-        showPage(new CodexPane(session, configRepository, sharedAssets, this::showMainMenu), "落灰原博物志");
+        com.nwpu.dome.engine.AssetManager sharedAssets = null;
+        com.nwpu.dome.engine.AudioEngine sharedAudio = null;
+        if (battleStarter instanceof EngineBattleStarter engineStarter) {
+            sharedAssets = engineStarter.getAssetManager();
+            sharedAudio = engineStarter.getAudioEngine();
+        }
+        showPage(new CodexPane(session, configRepository, sharedAssets, sharedAudio, this::showMainMenu), "落灰原博物志");
     }
 
     private void showLevelSelect() {
@@ -348,7 +360,7 @@ public final class AppShellNavigator {
             if (pendingOutcome.result() != null && pendingOutcome.result().victory()) {
                 engineStarter.playVictoryBgm();
             } else {
-                engineStarter.playMenuBgm();
+                engineStarter.playDefeatBgm();
             }
         }
         ResultPane pane = new ResultPane(
@@ -429,7 +441,11 @@ public final class AppShellNavigator {
         activePageFade = applyPageFadeIn(page);
         stage.setTitle("地穹之上 · " + title);
         if (stage.getScene() != scene) {
+            boolean wasFullScreen = stage.isFullScreen();
             stage.setScene(scene);
+            if (wasFullScreen) {
+                ViewportScaler.configureStageForFullscreen(stage, true);
+            }
         }
     }
 

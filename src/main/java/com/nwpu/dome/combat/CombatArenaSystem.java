@@ -166,6 +166,7 @@ public final class CombatArenaSystem implements GameSystem {
     private double bossGroundWaveCooldown = 5.4;
     private double bossMeteorCooldown = 4.6;
     private double bossAttackAnimRemaining;
+    private com.nwpu.dome.engine.AssetManager assetManager;
     private IntConsumer blueDustGrantHandler = ignored -> { };
     private IntConsumer ultimatePointGrantHandler = ignored -> { };
     private final ProjectileManager.HitCallbacks activeHitCallbacks;
@@ -1219,10 +1220,99 @@ public final class CombatArenaSystem implements GameSystem {
         if (g == null) {
             return;
         }
-        g.save();
+        renderGroundPass(g);
+        renderEnemyUnderlayPass(g, world);
+        renderForegroundPass(g, world);
+    }
 
-        // 0. 三关环境差异化区域（1-1 上升气流 / 1-2 玻璃滑面及倒影 / 1-3 沙潮预警）
+    /** 怪物底层预警渲染（攻击前摇/孢鼠自爆蓄力红环严格垫在怪物本体背后，1.30x 视觉框，Alpha <= 0.70）。 */
+    public void renderEnemyUnderlayPass(GraphicsContext g, WorldView world) {
+        if (g == null) {
+            return;
+        }
+        javafx.scene.image.Image chargeRingImg = assetManager != null
+                ? assetManager.getImage(com.nwpu.dome.engine.VfxFlipbookEngine.VFX_CHARGE_TELEGRAPH).orElse(null)
+                : null;
+        g.save();
+        g.setGlobalBlendMode(javafx.scene.effect.BlendMode.SRC_OVER);
+        for (EnemyEntity enemy : enemyCombatSystem.getAliveEnemiesSorted()) {
+            if (enemy.isBoss()) {
+                // Boss 蓄力环由 SpriteRenderer 在 Boss 本体底层统一单环绘制，绝不重复叠加形成“葫芦”
+                continue;
+            }
+            boolean isElite = enemy.getName() != null && enemy.getName().contains("精英");
+            double visSize = com.nwpu.dome.engine.SpriteRenderer.resolveEnemyDrawSize(enemy.getEnemyDefId())
+                    * (isElite ? 1.12 : 1.0);
+            double r = WaveSpawner.radiusFor(enemy.getEnemyDefId());
+            boolean airborne = (enemy.getEnemyDefId() == 2);
+            double depthOffsetY = !airborne ? ((Math.floorMod(enemy.getId(), 3) - 1) * 4.5) : 0.0;
+            double bodyY = enemy.getY() + depthOffsetY;
+            double centerY = airborne ? bodyY : (bodyY + r * 0.95 - visSize * 0.46);
+
+            if (enemyWindupTimers.containsKey(enemy.getId())) {
+                double windupDenom = getEffectiveWindupSeconds(world);
+                double wp = Math.min(1.0, enemyWindupTimers.get(enemy.getId()) / windupDenom);
+                double pulse = 0.5 + 0.5 * Math.sin(elapsedSeconds * 20.0);
+                if (chargeRingImg != null) {
+                    double rSz = visSize * 1.30 * (0.96 + 0.06 * pulse);
+                    g.save();
+                    g.translate(enemy.getX(), centerY);
+                    g.rotate((elapsedSeconds * 92.0 + enemy.getId() * 37.0) % 360.0);
+                    g.setGlobalAlpha(0.62 + 0.08 * pulse);
+                    g.drawImage(chargeRingImg, -rSz * 0.5, -rSz * 0.5, rSz, rSz);
+                    g.restore();
+                } else {
+                    double wr = visSize * 0.58 + wp * 10.0;
+                    g.setFill(COLOR_WINDUP_FILL);
+                    g.setGlobalAlpha(0.35 + 0.25 * wp);
+                    g.fillOval(enemy.getX() - wr, centerY - wr, wr * 2.0, wr * 2.0);
+                    g.setGlobalAlpha(0.68);
+                    g.setStroke(COLOR_WINDUP_RED);
+                    g.setLineWidth(3.4);
+                    g.strokeOval(enemy.getX() - wr, centerY - wr, wr * 2.0, wr * 2.0);
+                }
+            }
+            if (enemy.getState() == EnemyState.EXPLODING && rushExplosionFuses.containsKey(enemy.getId())) {
+                double remaining = rushExplosionFuses.get(enemy.getId());
+                double progress = Math.max(0.0, Math.min(1.0, 1.0 - remaining / RushExplodeBehavior.TEMP_FUSE_SECONDS));
+                double fuseR = RushExplodeBehavior.TEMP_EXPLOSION_RADIUS * (0.35 + 0.65 * progress);
+                if (chargeRingImg != null) {
+                    double rSz = Math.max(visSize * 1.30, fuseR * 2.15);
+                    g.save();
+                    g.translate(enemy.getX(), centerY);
+                    g.rotate((elapsedSeconds * 135.0) % 360.0);
+                    g.setGlobalAlpha(0.62 + 0.08 * progress);
+                    g.drawImage(chargeRingImg, -rSz * 0.5, -rSz * 0.5, rSz, rSz);
+                    g.restore();
+                } else {
+                    g.setFill(COLOR_RAT_FUSE_FILL);
+                    g.fillOval(enemy.getX() - fuseR, centerY - fuseR, fuseR * 2.0, fuseR * 2.0);
+                    g.setStroke(COLOR_RAT_FUSE_STROKE);
+                    g.setLineWidth(2.0);
+                    g.strokeOval(enemy.getX() - fuseR, centerY - fuseR, fuseR * 2.0, fuseR * 2.0);
+                }
+            }
+        }
+        g.restore();
+    }
+
+    /** 地面底层渲染：三关环境区域 + 地面落点预警圈（必须画在角色与敌人之前）。 */
+    public void renderGroundPass(GraphicsContext g) {
+        if (g == null) {
+            return;
+        }
+        g.save();
         hazardZone.render(g, lowerPlayerController.snapshot(), elapsedSeconds);
+        projectileManager.renderLandingMarks(g);
+        g.restore();
+    }
+
+    /** 前景战斗提示与弹幕本体层（绘制在角色与敌人之后）。 */
+    public void renderForegroundPass(GraphicsContext g, WorldView world) {
+        if (g == null) {
+            return;
+        }
+        g.save();
 
         // 1. 信标受击警示弧与前哨防线屏障 x=240 受击裂纹 + 攻城火花（直观交代怪物在啃防线而非尸体）
         boolean enemyAtGate = false;
@@ -1263,43 +1353,33 @@ public final class CombatArenaSystem implements GameSystem {
         }
         if (beaconManager.getShieldRippleRemaining() > 0.0) {
             double p = 1.0 - beaconManager.getShieldRippleRemaining() / BeaconManager.SHIELD_RIPPLE_DURATION;
-            double rr = 48.0 + p * 44.0;
-            g.setGlobalAlpha((1.0 - p) * 0.85);
-            g.setStroke(COLOR_BEACON_SHIELD);
-            g.setLineWidth(3.6);
-            g.strokeOval(BEACON_X - rr, BEACON_Y - 46.0 - rr, rr * 2.0, rr * 2.0);
+            javafx.scene.image.Image rippleImg = assetManager != null
+                    ? assetManager.getImage(com.nwpu.dome.engine.VfxFlipbookEngine.VFX_BEACON_SHIELD_LOOP).orElse(null)
+                    : null;
+            if (rippleImg != null) {
+                double rSz = 88.0 + p * 84.0;
+                g.save();
+                g.translate(BEACON_X, BEACON_Y - 56.0);
+                g.rotate(p * 65.0);
+                g.setGlobalAlpha((1.0 - p) * 0.90);
+                g.drawImage(rippleImg, -rSz * 0.5, -rSz * 0.5, rSz, rSz);
+                g.restore();
+            } else {
+                double rr = 48.0 + p * 44.0;
+                g.setGlobalAlpha((1.0 - p) * 0.85);
+                g.setStroke(COLOR_BEACON_SHIELD);
+                g.setLineWidth(3.6);
+                g.strokeOval(BEACON_X - rr, BEACON_Y - 46.0 - rr, rr * 2.0, rr * 2.0);
+            }
         }
 
-        // 2. 孢鼠自爆引信警告圈、锈犬前冲预警线、精英光环与敌人攻击前摇红圈
+        // 2. 前景仅保留头顶清晰 "!" 警示与锈犬冲锋预警线（红环本体已移入 renderEnemyUnderlayPass 置于怪物背后）
         g.setGlobalAlpha(1.0);
         for (EnemyEntity enemy : enemyCombatSystem.getAliveEnemiesSorted()) {
-            if (eliteEnemyIds.contains(enemy.getId())) {
-                double er = WaveSpawner.radiusFor(enemy.getEnemyDefId()) + 12.0;
-                g.setStroke(COLOR_ELITE_AURA);
-                g.setLineWidth(2.8);
-                g.strokeOval(enemy.getX() - er, enemy.getY() - er, er * 2.0, er * 2.0);
-                g.setFont(FONT_WARN_TINY);
-                g.setTextAlign(TextAlignment.CENTER);
-                g.setFill(COLOR_ELITE_TAG);
-                g.fillText("精英", enemy.getX(), enemy.getY() - er - 14.0);
-            }
-            if (enemyWindupTimers.containsKey(enemy.getId())) {
+            if (enemyWindupTimers.containsKey(enemy.getId()) && !enemy.isBoss()) {
                 double windupDenom = getEffectiveWindupSeconds(world);
                 double wp = Math.min(1.0, enemyWindupTimers.get(enemy.getId()) / windupDenom);
                 double wr = WaveSpawner.radiusFor(enemy.getEnemyDefId()) + 10.0 + wp * 16.0;
-                double pulse = 0.72 + 0.28 * Math.sin(elapsedSeconds * 26.0);
-                // 更醒目的 0.45s 红光蓄力预警圈（暗红透底 + 亮红双环 + 描边感叹号，全量纯 SRC_OVER）
-                g.setFill(COLOR_WINDUP_FILL);
-                g.setGlobalAlpha(0.65 + 0.35 * wp);
-                g.fillOval(enemy.getX() - wr, enemy.getY() - wr, wr * 2.0, wr * 2.0);
-                g.setGlobalAlpha(pulse);
-                g.setStroke(COLOR_WINDUP_RED);
-                g.setLineWidth(3.8);
-                g.strokeOval(enemy.getX() - wr, enemy.getY() - wr, wr * 2.0, wr * 2.0);
-                g.setStroke(COLOR_WINDUP_CORE);
-                g.setLineWidth(1.6);
-                double innerR = wr * (0.42 + 0.50 * wp);
-                g.strokeOval(enemy.getX() - innerR, enemy.getY() - innerR, innerR * 2.0, innerR * 2.0);
                 g.setGlobalAlpha(1.0);
                 g.setFont(FONT_WARN_TINY);
                 g.setTextAlign(TextAlignment.CENTER);
@@ -1308,16 +1388,6 @@ public final class CombatArenaSystem implements GameSystem {
                 g.strokeText("!", enemy.getX(), enemy.getY() - wr - 5.0);
                 g.setFill(COLOR_WINDUP_CORE);
                 g.fillText("!", enemy.getX(), enemy.getY() - wr - 5.0);
-            }
-            if (enemy.getState() == EnemyState.EXPLODING && rushExplosionFuses.containsKey(enemy.getId())) {
-                double remaining = rushExplosionFuses.get(enemy.getId());
-                double progress = Math.max(0.0, Math.min(1.0, 1.0 - remaining / RushExplodeBehavior.TEMP_FUSE_SECONDS));
-                double r = RushExplodeBehavior.TEMP_EXPLOSION_RADIUS * (0.35 + 0.65 * progress);
-                g.setFill(COLOR_RAT_FUSE_FILL);
-                g.fillOval(enemy.getX() - r, enemy.getY() - r, r * 2.0, r * 2.0);
-                g.setStroke(COLOR_RAT_FUSE_STROKE);
-                g.setLineWidth(2.0);
-                g.strokeOval(enemy.getX() - r, enemy.getY() - r, r * 2.0, r * 2.0);
             } else if (RustHoundArmorBehavior.isRustHound(enemy)
                     && rustHoundArmorBehavior.isWindingUp(enemy.getId())) {
                 double dir = rustHoundArmorBehavior.getChargeDirX(enemy.getId());
@@ -1357,18 +1427,37 @@ public final class CombatArenaSystem implements GameSystem {
             double ly = lowerPlayerController.getY() - 16.0;
             if (lowerPlayerController.isParrying()) {
                 double pr = ProjectileManager.PARRY_SHIELD_RADIUS;
-                g.setFill(COLOR_PARRY_FILL);
-                g.fillOval(lx - pr, ly - pr, pr * 2.0, pr * 2.0);
-                g.setStroke(COLOR_PARRY_ARC);
-                g.setLineWidth(3.4);
-                g.strokeOval(lx - pr, ly - pr, pr * 2.0, pr * 2.0);
+                double parryElapsed = lowerPlayerController.getParryElapsed();
+                double parryProg = Math.min(1.0, parryElapsed / LowerPlayerController.PARRY_WINDOW_SECONDS);
+                javafx.scene.image.Image parryImg = assetManager != null
+                        ? assetManager.getImage(com.nwpu.dome.engine.VfxFlipbookEngine.VFX_PARRY_FLASH).orElse(null)
+                        : null;
+                if (parryImg != null) {
+                    double facing = lowerPlayerController.getFacing() >= 0 ? 1.0 : -1.0;
+                    double expand = 0.78 + 0.34 * (1.0 - Math.pow(1.0 - Math.min(1.0, parryProg * 2.5), 3.0));
+                    double sz = pr * 1.95 * expand;
+                    double alpha = parryProg < 0.72 ? 0.94 : Math.max(0.0, 0.94 * (1.0 - (parryProg - 0.72) / 0.28));
+                    g.save();
+                    g.translate(lx + facing * 18.0, ly);
+                    g.scale(facing, 1.0);
+                    g.setGlobalAlpha(alpha);
+                    g.drawImage(parryImg, -sz * 0.5, -sz * 0.5, sz, sz);
+                    g.restore();
+                } else {
+                    g.setFill(COLOR_PARRY_FILL);
+                    g.fillOval(lx - pr, ly - pr, pr * 2.0, pr * 2.0);
+                    g.setStroke(COLOR_PARRY_ARC);
+                    g.setLineWidth(3.4);
+                    g.strokeOval(lx - pr, ly - pr, pr * 2.0, pr * 2.0);
+                }
+                g.setGlobalAlpha(1.0);
                 g.setFont(FONT_WARN_TINY);
                 g.setTextAlign(TextAlignment.CENTER);
                 g.setStroke(COLOR_WINDUP_INK);
                 g.setLineWidth(3.0);
-                g.strokeText("铁壁弹反", lx, ly - pr - 6.0);
+                g.strokeText("铁壁弹反", lx, ly - pr * 0.85 - 6.0);
                 g.setFill(COLOR_RESONANCE_GOLD);
-                g.fillText("铁壁弹反", lx, ly - pr - 6.0);
+                g.fillText("铁壁弹反", lx, ly - pr * 0.85 - 6.0);
             }
             if (lowerPlayerController.getPerfectDodgeFlashRemaining() > 0.0) {
                 double da = Math.min(1.0, lowerPlayerController.getPerfectDodgeFlashRemaining() / 0.45);
@@ -1380,8 +1469,8 @@ public final class CombatArenaSystem implements GameSystem {
             }
         }
 
-        // 4.8 对象池弹幕与落石红圈预警
-        projectileManager.render(g);
+        // 4.8 对象池弹幕本体（地面落点预警圈已在 renderGroundPass 提前绘制于角色之前）
+        projectileManager.renderProjectiles(g);
 
         g.setGlobalAlpha(1.0);
         g.restore();
@@ -1661,9 +1750,27 @@ public final class CombatArenaSystem implements GameSystem {
         return bossController.getCompletedBlastCount();
     }
 
-    /** 注入资源管理器至弹幕渲染管线（启用软光彗尾与羽化剑气贴图）。 */
+    public boolean isLowerParrying() {
+        return lowerPlayerController.isParrying();
+    }
+
+    public double getLowerParryElapsed() {
+        return lowerPlayerController.getParryElapsed();
+    }
+
+    public boolean isLowerDashing() {
+        return lowerPlayerController.isDashing();
+    }
+
+    public double getLowerVerticalVelocity() {
+        return lowerPlayerController.getVy();
+    }
+
+    /** 注入资源管理器至弹幕、环境区与战斗前景特效渲染管线。 */
     public void setAssetManager(com.nwpu.dome.engine.AssetManager assetManager) {
+        this.assetManager = assetManager;
         projectileManager.setAssetManager(assetManager);
+        hazardZone.setAssetManager(assetManager);
     }
 
     // ===== 同包测试与组件只读访问 =====

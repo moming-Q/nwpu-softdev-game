@@ -5,6 +5,7 @@ import com.nwpu.dome.api.Element;
 import com.nwpu.dome.api.EnemyView;
 import com.nwpu.dome.api.EventBus;
 import com.nwpu.dome.api.GameEvent;
+import com.nwpu.dome.ui.UiKit;
 import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.effect.BlendMode;
 import javafx.scene.image.Image;
@@ -68,6 +69,8 @@ public final class GameJuiceManager {
     public static final double PLAYER_HURT_FLASH_DURATION = 0.24;
     /** 阿锈受击纯白闪帧时长（0.10s）。 */
     public static final double PLAYER_HIT_WHITE_DURATION = 0.10;
+    /** 3 主题全屏大招专属动态主图演出时长（0.80s）。 */
+    public static final double ULTIMATE_THEME_VFX_DURATION = 0.80;
     /** COMBO 连击维持窗口（秒）。 */
     public static final double COMBO_WINDOW_SECONDS = 2.5;
 
@@ -247,6 +250,9 @@ public final class GameJuiceManager {
     private String level3BannerTitle = "";
     private double playerHurtFlashRemaining = 0.0;
     private double playerHitWhiteRemaining = 0.0;
+    private boolean ultimateThemeActive = false;
+    private double ultimateThemeElapsed = 0.0;
+    private P5CutInOverlay.Theme ultimateTheme = P5CutInOverlay.Theme.RESONANCE;
 
     // 4. 受击挤压拉伸 + 闪白计时表（经对象池复用 SquashState）
     private final Map<Integer, SquashState> enemySquashes = new HashMap<>();
@@ -739,6 +745,7 @@ public final class GameJuiceManager {
                         VfxFlipbookEngine.VFX_GALE_SLASH, x, y - 6.0, size,
                         22.0 * fScale, rotationDeg, BlendMode.SRC_OVER);
                 if (ok && Math.abs(rotationDeg) < 0.1) {
+                    spawnFlipbookAccent(x, y, clampedR * scale, element, 0.48);
                     spawnHitSparks(x, y, 1, COLOR_GALE_OUTER, 4);
                 }
                 yield ok;
@@ -1491,6 +1498,13 @@ public final class GameJuiceManager {
         if (playerHitWhiteRemaining > 0.0) {
             playerHitWhiteRemaining = Math.max(0.0, playerHitWhiteRemaining - dt);
         }
+        if (ultimateThemeActive) {
+            ultimateThemeElapsed += dt;
+            if (ultimateThemeElapsed >= ULTIMATE_THEME_VFX_DURATION) {
+                ultimateThemeActive = false;
+                ultimateThemeElapsed = 0.0;
+            }
+        }
 
         if (vfxFlipbookEngine != null) {
             vfxFlipbookEngine.update(dt);
@@ -1511,6 +1525,7 @@ public final class GameJuiceManager {
         renderResonanceBeams(g);
         renderTurretLasers(g);
         renderElementalSpellVfx(g);
+        renderUltimateThemeVfx(g);
         if (vfxFlipbookEngine != null) {
             vfxFlipbookEngine.render(g);
         }
@@ -1526,42 +1541,12 @@ public final class GameJuiceManager {
         if (activeTurretLasers.isEmpty()) {
             return;
         }
-        Image softGlow = assetManager != null ? assetManager.getSoftGlowOrb() : null;
         g.save();
         g.setGlobalBlendMode(BlendMode.SRC_OVER);
         for (int i = 0; i < activeTurretLasers.size(); i++) {
             BeaconLaserBeam l = activeTurretLasers.get(i);
             double t = clamp01(l.age / l.life);
-            double alpha = 1.0 - t * t;
-
-            // 外层宽青蓝软光主束 + 内层极细纯白电浆芯（全量纯 SRC_OVER）
-            g.setGlobalAlpha(alpha * 0.56);
-            g.setStroke(l.color);
-            g.setLineWidth(7.5 * (1.0 - t * 0.65));
-            g.strokeLine(l.x1, l.y1, l.x2, l.y2);
-
-            g.setGlobalAlpha(alpha * 0.96);
-            g.setStroke(COLOR_PURE_WHITE);
-            g.setLineWidth(2.2 * (1.0 - t * 0.45));
-            g.strokeLine(l.x1, l.y1, l.x2, l.y2);
-
-            // 发射口菱形结晶闪光 + 命中辉光闪斑
-            g.setGlobalAlpha(alpha * 0.80);
-            if (softGlow != null) {
-                double mSize = 36.0 * (1.0 - t * 0.45);
-                g.drawImage(softGlow, l.x1 - mSize * 0.5, l.y1 - mSize * 0.5, mSize, mSize);
-                double hSize = 46.0 * (0.65 + 0.55 * t);
-                g.drawImage(softGlow, l.x2 - hSize * 0.5, l.y2 - hSize * 0.5, hSize, hSize);
-            }
-            double d = 8.0 * (1.0 - t * 0.5);
-            g.setFill(COLOR_PURE_WHITE);
-            g.beginPath();
-            g.moveTo(l.x1, l.y1 - d);
-            g.lineTo(l.x1 + d, l.y1);
-            g.lineTo(l.x1, l.y1 + d);
-            g.lineTo(l.x1 - d, l.y1);
-            g.closePath();
-            g.fill();
+            UiKit.beam(g, l.x1, l.y1, l.x2, l.y2, 1.0 - t);
         }
         g.restore();
     }
@@ -1922,17 +1907,135 @@ public final class GameJuiceManager {
         g.fillPolygon(starX, starY, 4);
     }
 
+    /**
+     * 触发 3 主题全屏大招专属 {@code 0.80s} 动态主图演出 + 微震屏 + 已有序列帧叠加增强层次。
+     * （纯 {@code BlendMode.SRC_OVER}，零黑框，零 {@code setEffect}。）
+     */
+    public void triggerUltimateThemeVfx(P5CutInOverlay.Theme theme) {
+        this.ultimateTheme = (theme != null) ? theme : P5CutInOverlay.Theme.RESONANCE;
+        this.ultimateThemeElapsed = 0.0;
+        this.ultimateThemeActive = true;
+        addTrauma(0.45);
+        switch (this.ultimateTheme) {
+            case PURIFY -> {
+                if (vfxFlipbookEngine != null) {
+                    vfxFlipbookEngine.spawn(VfxFlipbookEngine.VFX_HEAT_PILLAR, 320.0, 410.0, 300.0, 11.0, 0.0, BlendMode.SRC_OVER);
+                    vfxFlipbookEngine.spawn(VfxFlipbookEngine.VFX_HEAT_PILLAR, 640.0, 410.0, 360.0, 11.0, 0.0, BlendMode.SRC_OVER);
+                    vfxFlipbookEngine.spawn(VfxFlipbookEngine.VFX_HEAT_PILLAR, 960.0, 410.0, 300.0, 11.0, 0.0, BlendMode.SRC_OVER);
+                    vfxFlipbookEngine.spawn(VfxFlipbookEngine.VFX_HIT_IMPACT, 320.0, 460.0, 190.0, 16.0, -12.0, BlendMode.SRC_OVER);
+                    vfxFlipbookEngine.spawn(VfxFlipbookEngine.VFX_HIT_IMPACT, 640.0, 440.0, 230.0, 16.0, 0.0, BlendMode.SRC_OVER);
+                    vfxFlipbookEngine.spawn(VfxFlipbookEngine.VFX_HIT_IMPACT, 960.0, 460.0, 190.0, 16.0, 12.0, BlendMode.SRC_OVER);
+                }
+                spawnHitSparks(640.0, 460.0, 0, COLOR_PURIFY_AMBER, 20);
+            }
+            case RESONANCE -> {
+                if (vfxFlipbookEngine != null) {
+                    vfxFlipbookEngine.spawn(VfxFlipbookEngine.VFX_SONIC_BLAST, 640.0, 340.0, 480.0, 15.0, 0.0, BlendMode.SRC_OVER);
+                    vfxFlipbookEngine.spawn(VfxFlipbookEngine.VFX_BREAK_IMPACT, 440.0, 340.0, 300.0, 15.0, -10.0, BlendMode.SRC_OVER);
+                    vfxFlipbookEngine.spawn(VfxFlipbookEngine.VFX_BREAK_IMPACT, 840.0, 340.0, 300.0, 15.0, 10.0, BlendMode.SRC_OVER);
+                }
+                spawnHitSparks(640.0, 340.0, 0, COLOR_SONIC_SKY, 18);
+            }
+            case SYMBIOSIS -> {
+                if (vfxFlipbookEngine != null) {
+                    vfxFlipbookEngine.spawn(VfxFlipbookEngine.VFX_WIND_VORTEX, 640.0, 355.0, 440.0, 12.0, 0.0, BlendMode.SRC_OVER);
+                    vfxFlipbookEngine.spawn(VfxFlipbookEngine.VFX_SPORE_BURST, 420.0, 375.0, 320.0, 12.0, -8.0, BlendMode.SRC_OVER);
+                    vfxFlipbookEngine.spawn(VfxFlipbookEngine.VFX_SPORE_BURST, 860.0, 375.0, 320.0, 12.0, 8.0, BlendMode.SRC_OVER);
+                }
+                spawnHitSparks(640.0, 355.0, 0, COLOR_POLARITY_MOSS, 18);
+            }
+        }
+    }
+
+    public boolean isUltimateThemeVfxActive() {
+        return ultimateThemeActive;
+    }
+
+    public double getUltimateThemeVfxElapsed() {
+        return ultimateThemeElapsed;
+    }
+
+    public P5CutInOverlay.Theme getUltimateThemeVfx() {
+        return ultimateTheme;
+    }
+
+    private void renderUltimateThemeVfx(GraphicsContext g) {
+        if (!ultimateThemeActive || assetManager == null) {
+            return;
+        }
+        String key = switch (ultimateTheme) {
+            case PURIFY -> VfxFlipbookEngine.VFX_ULT_PURIFY;
+            case RESONANCE -> VfxFlipbookEngine.VFX_ULT_BEACON;
+            case SYMBIOSIS -> VfxFlipbookEngine.VFX_ULT_MOSS;
+        };
+        Optional<Image> imgOpt = assetManager.getImage(key);
+        if (imgOpt.isEmpty()) {
+            return;
+        }
+        Image img = imgOpt.get();
+        double t = clamp01(ultimateThemeElapsed / ULTIMATE_THEME_VFX_DURATION);
+        double baseW = 1280.0;
+        double baseH = 720.0;
+
+        g.save();
+        g.setGlobalBlendMode(BlendMode.SRC_OVER);
+        switch (ultimateTheme) {
+            case PURIFY -> {
+                // 白垩焚天：底部锚定地面 (640, 560)，拔地升腾 scaleY: 0.15 -> 1.12 + 高频微脉冲抖动
+                double rise = easeOutCubic(clamp01(t / 0.28));
+                double scaleY = 0.15 + 0.97 * rise;
+                double scaleX = 0.90 + 0.16 * rise;
+                double alpha = (t < 0.10) ? (0.94 * (t / 0.10))
+                        : (t < 0.62 ? 0.94 : 0.94 * clamp01((1.0 - t) / 0.38));
+                double jitterX = Math.sin(ultimateThemeElapsed * 85.0) * 3.5 * (1.0 - t * 0.6);
+                double jitterY = Math.cos(ultimateThemeElapsed * 98.0) * 2.5 * (1.0 - t * 0.6);
+                g.translate(640.0 + jitterX, 560.0 + jitterY);
+                g.scale(scaleX, scaleY);
+                g.setGlobalAlpha(alpha);
+                g.drawImage(img, -baseW * 0.5, -baseH * 0.82, baseW, baseH);
+            }
+            case RESONANCE -> {
+                // 信标脉冲：中心瞬间横拉爆开 scaleX: 0.35 -> 1.15, scaleY: 0.25 -> 1.05 + 爆发渐隐
+                double snap = easeOutCubic(clamp01(t / 0.24));
+                double scaleX = 0.35 + 0.80 * snap;
+                double scaleY = 0.25 + 0.80 * snap;
+                double alpha = (t < 0.08) ? (0.98 * (t / 0.08))
+                        : (t < 0.32 ? 0.98 : 0.98 * clamp01((1.0 - t) / 0.68));
+                g.translate(640.0, 340.0);
+                g.scale(scaleX, scaleY);
+                g.setGlobalAlpha(alpha);
+                g.drawImage(img, -baseW * 0.5, -baseH * 0.5, baseW, baseH);
+            }
+            case SYMBIOSIS -> {
+                // 苔庭共鸣：中心极速扩张 0.35 -> 1.15 + 顺时针旋转 0° -> +28° + 柔和消散
+                double exp = easeOutCubic(clamp01(t / 0.32));
+                double scale = 0.35 + 0.80 * exp;
+                double rotDeg = 28.0 * t;
+                double alpha = (t < 0.12) ? (0.94 * (t / 0.12))
+                        : (t < 0.55 ? 0.94 : 0.94 * clamp01((1.0 - t) / 0.45));
+                g.translate(640.0, 355.0);
+                g.rotate(rotDeg);
+                g.scale(scale, scale);
+                g.setGlobalAlpha(alpha);
+                g.drawImage(img, -baseW * 0.5, -baseH * 0.5, baseW, baseH);
+            }
+        }
+        g.restore();
+        g.setGlobalAlpha(1.0);
+    }
+
     private void renderAfterimages(GraphicsContext g) {
         Image realGhost = null;
         if (assetManager != null) {
-            Optional<Image[]> runCyan = assetManager.getSpriteSheetCyanSilhouetteFrames(
-                    AssetManager.SHEET_VANGUARD_RUN, 4);
+            Optional<Image[]> runCyan = assetManager.getAutoFlipbookCyanSilhouetteFrames(
+                    AssetManager.SHEET_VANGUARD_RUN);
             if (runCyan.isPresent() && runCyan.get().length > 0) {
                 realGhost = runCyan.get()[0];
             } else {
                 realGhost = assetManager.getCyanSilhouetteImage(AssetKeys.CHAR_LOWER_VANGUARD).orElse(null);
             }
         }
+        double runSize = SpriteRenderer.resolveLowerVanguardDrawSize(SpriteRenderer.VanguardAnimState.RUN);
         for (int i = 0; i < activeAfterimages.size(); i++) {
             DashAfterimage ghost = activeAfterimages.get(i);
             double t = clamp01(ghost.age / ghost.life);
@@ -1943,7 +2046,7 @@ public final class GameJuiceManager {
             g.setGlobalAlpha(alpha);
 
             if (realGhost != null) {
-                g.drawImage(realGhost, -60.0, -98.0, 120.0, 120.0);
+                g.drawImage(realGhost, -runSize * 0.5, 22.0 - runSize, runSize, runSize);
                 // 2 道高速冲刺风线（深岩青墨衬底 + 冷青锋线）
                 g.setStroke(COLOR_SLASH_INK_SMOKE);
                 g.setLineWidth(4.0);
@@ -2056,7 +2159,20 @@ public final class GameJuiceManager {
                 g.restore();
             }
             case GALE_KNOCKBACK -> {
-                // 512px 水墨风刃序列帧本身已具极强主视觉，保留干净画面
+                // 叠播 512px 青晶风刃旋涡（快扩缩放 + 高速旋转 + Alpha 淡出），增强气浪爆发层次
+                Image vortex = assetManager != null
+                        ? assetManager.getImage(VfxFlipbookEngine.VFX_WIND_VORTEX).orElse(null)
+                        : null;
+                if (vortex != null) {
+                    double expand = easeOutCubic(t);
+                    double sz = Math.max(150.0, v.radius * 1.45) * (0.62 + 0.56 * expand);
+                    g.save();
+                    g.translate(v.x, v.y - 6.0);
+                    g.rotate(v.seed * 57.3 + t * 210.0);
+                    g.setGlobalAlpha(env * 0.82);
+                    g.drawImage(vortex, -sz * 0.5, -sz * 0.5, sz, sz);
+                    g.restore();
+                }
             }
         }
         g.setGlobalAlpha(1.0);
@@ -2704,6 +2820,8 @@ public final class GameJuiceManager {
         level3BannerTitle = "";
         playerHurtFlashRemaining = 0.0;
         playerHitWhiteRemaining = 0.0;
+        ultimateThemeActive = false;
+        ultimateThemeElapsed = 0.0;
         lastHoveredHandSlot = -1;
         for (int i = 0; i < HAND_SLOT_COUNT; i++) {
             handSlotLift[i] = 0.0;

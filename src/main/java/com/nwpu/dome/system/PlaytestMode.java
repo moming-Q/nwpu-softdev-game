@@ -11,7 +11,7 @@ public final class PlaytestMode {
 
     public static final String PROPERTY_KEY = "dome.playtest";
     public static final String CLI_FLAG = "--playtest";
-    public static final String BADGE_TEXT = "试玩测试版 v0.7.0";
+    public static final String BADGE_TEXT = "试玩测试版";
 
     private static volatile Boolean testOverride;
 

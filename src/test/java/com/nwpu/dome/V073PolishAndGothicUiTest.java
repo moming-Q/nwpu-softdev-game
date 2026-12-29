@@ -68,7 +68,7 @@ class V073PolishAndGothicUiTest {
         assertEquals(3, assets.getAutoFlipbookFrames(AssetManager.SHEET_VANGUARD_PARRY).orElseThrow().length);
         assertEquals(4, assets.getAutoFlipbookFrames(AssetManager.SHEET_BOSS_TIDE_THROAT_CHARGE).orElseThrow().length);
 
-        assertEquals(184.0, SpriteRenderer.resolveLowerVanguardDrawSize(SpriteRenderer.VanguardAnimState.PARRY), 0.001);
+        assertEquals(138.0, SpriteRenderer.resolveLowerVanguardDrawSize(SpriteRenderer.VanguardAnimState.PARRY), 0.001);
 
         List<String> vfx512 = List.of(
                 VfxFlipbookEngine.VFX_ENEMY_SHIELD_LOOP,
@@ -154,7 +154,7 @@ class V073PolishAndGothicUiTest {
                 long routePlates = toggles.stream()
                         .filter(t -> t.getStyleClass().contains("m4-route-node") && t.getStyleClass().contains("m4-plate"))
                         .count();
-                assertEquals(3, routePlates, "底部 3 个关卡节点应全部绑定 m4-plate 铭牌");
+                assertEquals(4, routePlates, "底部 4 个关卡节点（1-1/1-2/1-3/无尽深渊）应全部绑定 m4-plate 铭牌");
 
                 List<Label> lsLabels = new ArrayList<>();
                 collect(ls, Label.class, lsLabels);

@@ -76,7 +76,7 @@ class CombatArenaSystemIntegrationTest {
         List<GameEvent.MatchEnded> ended = new ArrayList<>();
         defeatH.bus().subscribe(GameEvent.MatchEnded.class, ended::add);
 
-        for (int t = 0; t < 3600 && !defeatH.arena().isDefeated(); t++) {
+        for (int t = 0; t < 4800 && !defeatH.arena().isDefeated(); t++) {
             defeatH.session().stepOnce();
         }
         assertTrue(defeatH.arena().isDefeated(), "不防守时敌人抵达防线应自然击破信标判败");

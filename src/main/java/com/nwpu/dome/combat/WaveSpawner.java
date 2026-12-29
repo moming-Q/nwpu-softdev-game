@@ -120,6 +120,63 @@ public final class WaveSpawner {
     private boolean demoBossTriggered;
     private boolean publishingWaveEvent;
     private int lastAliveCount = -1;
+    private boolean endlessMode;
+    private double endlessNextWaveStartTime;
+    private int endlessWaveSeedOffset;
+
+    public static double endlessHpMultiplier(int wave) {
+        int n = Math.max(1, wave);
+        return 1.0 + 0.16 * (n - 1) + 0.015 * (n - 1) * (n - 1);
+    }
+
+    public static double endlessDamageMultiplier(int wave) {
+        int n = Math.max(1, wave);
+        return Math.min(3.0, 1.0 + 0.10 * (n - 1));
+    }
+
+    /** 开启无尽深渊无限波次生成（不修改剧情关 1-1/1-2/1-3 配置与行为）。 */
+    public void enableEndlessMode(long seed) {
+        this.endlessMode = true;
+        this.endlessWaveSeedOffset = (int) (seed & 0x7FFF);
+        this.waves.clear();
+        this.currentWaveIndex = -1;
+        this.elapsedSeconds = 0.0;
+        this.clearBreatherElapsed = 0.0;
+        this.spawnedEnemyCount = 0;
+        this.endlessNextWaveStartTime = 2.0;
+        this.waves.add(generateEndlessWave(1, 2.0));
+    }
+
+    public boolean isEndlessMode() {
+        return endlessMode;
+    }
+
+    private WaveState generateEndlessWave(int waveSeq, double startSec) {
+        int n = Math.max(1, waveSeq);
+        List<GroupState> groups = new ArrayList<>();
+        int baseCount = 6 + Math.min(18, (n - 1) * 2);
+        double interval = Math.max(0.60, 1.35 - (n - 1) * 0.05);
+        boolean isBossWave = (n % 5 == 0);
+        if (isBossWave) {
+            groups.add(new GroupState(TIDE_THROAT_BOSS_ID, 1, 0.0, 0.0));
+            groups.add(new GroupState(GRAY_MITE_ID, Math.max(4, baseCount / 2), Math.max(0.85, interval), 1.0));
+            groups.add(new GroupState(FLASH_MOTH_ID, 2 + n / 5, 1.8, 1.6));
+        } else {
+            int mites = Math.max(3, (int) Math.round(baseCount * 0.55));
+            groups.add(new GroupState(GRAY_MITE_ID, mites, interval, 0.0));
+            int moths = Math.max(1, baseCount / 4);
+            groups.add(new GroupState(FLASH_MOTH_ID, moths, Math.max(1.1, interval * 1.45), GROUP_STAGGER_SECONDS));
+            if (n >= 2) {
+                int rats = 1 + Math.min(6, n / 2);
+                groups.add(new GroupState(SPORE_RAT_ID, rats, Math.max(1.2, interval * 1.55), GROUP_STAGGER_SECONDS * 2.0));
+            }
+            if (n >= 3) {
+                int hounds = 1 + Math.min(5, (n - 1) / 3);
+                groups.add(new GroupState(RUST_HOUND_ID, hounds, Math.max(1.6, interval * 1.9), GROUP_STAGGER_SECONDS * 3.0));
+            }
+        }
+        return new WaveState(n, startSec, groups);
+    }
 
     public WaveSpawner(ConfigRepository configRepository, EventBus eventBus, int levelId) {
         Objects.requireNonNull(configRepository, "configRepository must not be null");
@@ -208,25 +265,38 @@ public final class WaveSpawner {
         int aliveNow = combatSystem.getAliveEnemyCount();
         lastAliveCount = aliveNow;
 
-        // 判断是否需要开启下一波（达到配置起始时间，或上一波刷完且场空喘息结束）
-        int nextIndex = currentWaveIndex + 1;
-        if (nextIndex < waves.size()) {
-            WaveState nextWave = waves.get(nextIndex);
-            boolean reachedConfiguredTime = elapsedSeconds + 1e-9 >= nextWave.startTimeSeconds;
-            boolean previousFinishedAndEmpty = currentWaveIndex >= 0
-                    && waves.get(currentWaveIndex).allSpawned()
-                    && aliveNow == 0;
-
-            if (previousFinishedAndEmpty) {
-                clearBreatherElapsed += dt;
-            } else {
+        // 判断是否需要开启下一波（无尽模式在清场喘息后无限生成第 N+1 波）
+        if (endlessMode && currentWaveIndex >= 0
+                && currentWaveIndex == waves.size() - 1
+                && waves.get(currentWaveIndex).allSpawned()
+                && aliveNow == 0) {
+            clearBreatherElapsed += dt;
+            if (clearBreatherElapsed + 1e-9 >= EARLY_WAVE_BREATHER_SECONDS) {
+                int nextSeq = waves.getLast().seq + 1;
+                waves.add(generateEndlessWave(nextSeq, elapsedSeconds));
+                activateWave(waves.size() - 1, true);
                 clearBreatherElapsed = 0.0;
             }
+        } else {
+            int nextIndex = currentWaveIndex + 1;
+            if (nextIndex < waves.size()) {
+                WaveState nextWave = waves.get(nextIndex);
+                boolean reachedConfiguredTime = elapsedSeconds + 1e-9 >= nextWave.startTimeSeconds;
+                boolean previousFinishedAndEmpty = currentWaveIndex >= 0
+                        && waves.get(currentWaveIndex).allSpawned()
+                        && aliveNow == 0;
 
-            if (reachedConfiguredTime
-                    || (previousFinishedAndEmpty && clearBreatherElapsed + 1e-9 >= EARLY_WAVE_BREATHER_SECONDS)) {
-                activateWave(nextIndex, true);
-                clearBreatherElapsed = 0.0;
+                if (previousFinishedAndEmpty) {
+                    clearBreatherElapsed += dt;
+                } else {
+                    clearBreatherElapsed = 0.0;
+                }
+
+                if (reachedConfiguredTime
+                        || (previousFinishedAndEmpty && clearBreatherElapsed + 1e-9 >= EARLY_WAVE_BREATHER_SECONDS)) {
+                    activateWave(nextIndex, true);
+                    clearBreatherElapsed = 0.0;
+                }
             }
         }
 
@@ -280,6 +350,12 @@ public final class WaveSpawner {
     }
 
     private String buildWaveTitle(WaveState wave) {
+        if (endlessMode) {
+            if (wave.containsBoss) {
+                return "无尽第 " + wave.seq + " 波 · 深渊潮喉降临";
+            }
+            return "无尽第 " + wave.seq + " 波 · 深渊压境";
+        }
         if (wave.containsBoss) {
             return "第 " + wave.seq + " 波 · 潮喉降临";
         }
@@ -429,14 +505,14 @@ public final class WaveSpawner {
      * 基于最近一次 {@link #update(double, EnemyCombatSystem)} 记录的存活敌人数判断是否全部清空。
      */
     public boolean isAllWavesCleared() {
-        return isAllWavesSpawned() && lastAliveCount == 0;
+        return !endlessMode && isAllWavesSpawned() && lastAliveCount == 0;
     }
 
     /**
      * 传入当前精确存活敌人数判断是否全部波次均已刷完并清空。
      */
     public boolean isAllWavesCleared(int aliveEnemyCount) {
-        return isAllWavesSpawned() && aliveEnemyCount <= 0;
+        return !endlessMode && isAllWavesSpawned() && aliveEnemyCount <= 0;
     }
 
     public int getLevelId() {

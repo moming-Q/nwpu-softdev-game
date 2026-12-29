@@ -32,7 +32,7 @@ class SQLiteConfigRepositoryTest {
         assertEquals(3, testDatabase.configRepository.loadLevels().size());
 
         ConfigRepositoryProbe.assertLevelWaves(testDatabase.configRepository);
-        assertEquals("10", testDatabase.configRepository.getConfigValue("draw.base_cost", "?"));
+        assertEquals("20", testDatabase.configRepository.getConfigValue("draw.base_cost", "?"));
         assertEquals("fallback", testDatabase.configRepository.getConfigValue("missing.key", "fallback"));
         assertEquals("1-1 灰井出口", testDatabase.configRepository.loadLevels().getFirst().name());
     }

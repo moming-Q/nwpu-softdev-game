@@ -56,6 +56,7 @@ public final class CardMergeEngine {
     private final Map<Long, List<CardRecipe>> recipesByPair;
     private final List<Slot> slots;
     private final int maxHandSize;
+    private long nextInstanceId = 1L;
 
     public CardMergeEngine(ConfigRepository config) {
         Objects.requireNonNull(config, "config 不能为空");
@@ -85,18 +86,24 @@ public final class CardMergeEngine {
 
     /** 加入一张牌；手牌已满时返回 false，不改变手牌。 */
     public boolean addCard(CardDef card) {
+        return addCardWithInstanceId(card) > 0L;
+    }
+
+    /** 加入一张牌并返回单局唯一的实例 ID；手牌已满或卡牌为空时返回 0。 */
+    public long addCardWithInstanceId(CardDef card) {
         if (card == null) {
-            return false;
+            return 0L;
         }
         int empty = firstEmptySlot();
         if (empty < 0) {
-            return false;
+            return 0L;
         }
         Slot slot = slots.get(empty);
         slot.card = card;
         slot.awaitingBranchChoice = false;
         slot.branchOptionCardIds = List.of();
-        return true;
+        slot.instanceId = nextInstanceId++;
+        return slot.instanceId;
     }
 
     /**
@@ -151,6 +158,7 @@ public final class CardMergeEngine {
         to.card = resultCard;
         to.awaitingBranchChoice = awaitingBranch;
         to.branchOptionCardIds = awaitingBranch ? List.copyOf(options) : List.of();
+        to.instanceId = nextInstanceId++;
 
         return new MergeResult(
                 true,
@@ -263,6 +271,37 @@ public final class CardMergeEngine {
         return size() >= maxHandSize;
     }
 
+    /** 是否存在正在等待三级分支选择的卡牌（用于暂停 7s 自动补给）。 */
+    public boolean hasPendingBranchChoice() {
+        for (Slot slot : slots) {
+            if (slot.card != null && slot.awaitingBranchChoice) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 查询指定槽位当前卡牌的内部实例 ID（空槽或越界返回 0）。 */
+    public long getSlotInstanceId(int slotIndex) {
+        if (!isValidSlot(slotIndex)) {
+            return 0L;
+        }
+        Slot slot = slots.get(slotIndex);
+        return slot.card == null ? 0L : slot.instanceId;
+    }
+
+    /** 返回不可变槽位 → 实例 ID 映射（供表现层按实例追踪飞牌，不改动 api.CardView）。 */
+    public Map<Integer, Long> snapshotSlotInstanceIds() {
+        Map<Integer, Long> map = new LinkedHashMap<>();
+        for (int i = 0; i < slots.size(); i++) {
+            Slot slot = slots.get(i);
+            if (slot.card != null && slot.instanceId > 0L) {
+                map.put(i, slot.instanceId);
+            }
+        }
+        return Map.copyOf(map);
+    }
+
     public int maxHandSize() {
         return maxHandSize;
     }
@@ -291,7 +330,7 @@ public final class CardMergeEngine {
             if (slot.card == null) {
                 continue;
             }
-            items.add(new SlotSnapshot(slot.card, slot.awaitingBranchChoice, slot.branchOptionCardIds));
+            items.add(new SlotSnapshot(slot.card, slot.awaitingBranchChoice, slot.branchOptionCardIds, slot.instanceId));
             if (!slot.awaitingBranchChoice && slot.card.level() < 3) {
                 long key = (((long) slot.card.id()) << 8) | (slot.card.level() & 0xFFL);
                 mergeableCounts.merge(key, 1, Integer::sum);
@@ -330,13 +369,15 @@ public final class CardMergeEngine {
                 slot.card = snap.card;
                 slot.awaitingBranchChoice = snap.awaitingBranchChoice;
                 slot.branchOptionCardIds = snap.branchOptionCardIds;
+                slot.instanceId = snap.instanceId;
             } else {
                 slot.clear();
             }
         }
     }
 
-    private record SlotSnapshot(CardDef card, boolean awaitingBranchChoice, List<Integer> branchOptionCardIds) {
+    private record SlotSnapshot(CardDef card, boolean awaitingBranchChoice,
+                                List<Integer> branchOptionCardIds, long instanceId) {
     }
 
     private boolean isValidSlot(int slotIndex) {
@@ -360,11 +401,13 @@ public final class CardMergeEngine {
         private CardDef card;
         private boolean awaitingBranchChoice;
         private List<Integer> branchOptionCardIds = List.of();
+        private long instanceId;
 
         private void clear() {
             card = null;
             awaitingBranchChoice = false;
             branchOptionCardIds = List.of();
+            instanceId = 0L;
         }
     }
 }

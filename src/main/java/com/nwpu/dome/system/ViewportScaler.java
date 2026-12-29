@@ -39,7 +39,7 @@ public final class ViewportScaler {
     }
 
     /**
-     * 将固定逻辑 {@code 1280×720} 的内容容器包裹进带 {@code #090C11} 黑边的等比居中缩放容器。
+     * 将固定逻辑 {@code 1280×720} 基线的内容容器包裹进自适应全铺满缩放容器（16:10 / 21:9 零顶部/两侧黑条）。
      */
     public static StackPane wrap(Region logicalContent) {
         logicalContent.setMinSize(LOGICAL_WIDTH, LOGICAL_HEIGHT);
@@ -51,7 +51,16 @@ public final class ViewportScaler {
         outer.setMinSize(0, 0);
 
         Runnable applyScale = () -> {
-            double s = computeScale(outer.getWidth(), outer.getHeight());
+            double ow = outer.getWidth();
+            double oh = outer.getHeight();
+            double s = computeScale(ow, oh);
+            if (Double.isFinite(ow) && Double.isFinite(oh) && ow > 1.0 && oh > 1.0 && s > 1e-6) {
+                double virtW = Math.max(LOGICAL_WIDTH, ow / s);
+                double virtH = Math.max(LOGICAL_HEIGHT, oh / s);
+                logicalContent.setMinSize(virtW, virtH);
+                logicalContent.setPrefSize(virtW, virtH);
+                logicalContent.setMaxSize(virtW, virtH);
+            }
             logicalContent.setScaleX(s);
             logicalContent.setScaleY(s);
         };

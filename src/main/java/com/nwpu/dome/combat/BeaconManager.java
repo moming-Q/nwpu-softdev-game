@@ -29,9 +29,9 @@ import java.util.Set;
  */
 public final class BeaconManager {
 
-    public static final double BEACON_X = 78.0;
-    public static final double BEACON_Y = 410.0;
-    public static final double DEFENSE_LINE_X = 240.0;
+    public static final double BEACON_X = 132.0;
+    public static final double BEACON_Y = 460.0;
+    public static final double DEFENSE_LINE_X = 192.0;
     public static final double SIEGE_ATTACK_INTERVAL = 1.40;
     public static final int SHIELDED_HOUND_SIEGE_MULTIPLIER = 2;
     public static final double HIT_WARNING_DURATION = 0.45;
@@ -40,7 +40,7 @@ public final class BeaconManager {
     private static final int DEFAULT_BEACON_HP = 100;
 
     private final EventBus eventBus;
-    private final int maxHp;
+    private int maxHp;
     private int hp;
     private boolean invincible;
     private boolean projectileShieldEnabled;
@@ -119,6 +119,21 @@ public final class BeaconManager {
         return healed;
     }
 
+    /** 按倍率缩放信标最大生命值并同步抬升当前血量（用于纯策略模式 1.35x 补强，绝不污染双层同控）。 */
+    public void scaleMaxHp(double multiplier) {
+        if (!Double.isFinite(multiplier) || multiplier <= 0.0) {
+            return;
+        }
+        int nextMax = Math.max(1, (int) Math.round(this.maxHp * multiplier));
+        int delta = nextMax - this.maxHp;
+        this.maxHp = nextMax;
+        if (delta > 0) {
+            this.hp = Math.min(this.maxHp, this.hp + delta);
+        } else {
+            this.hp = Math.min(this.maxHp, this.hp);
+        }
+    }
+
     /**
      * 更新全部抵达防线敌人的周期攻城伤害。
      *
@@ -160,7 +175,8 @@ public final class BeaconManager {
                 enemySiegeCooldowns.remove(enemy.getId());
                 continue;
             }
-            if (enemy.getX() > DEFENSE_LINE_X) {
+            double contactEdgeX = DEFENSE_LINE_X + WaveSpawner.radiusFor(enemy.getEnemyDefId()) + 2.0;
+            if (enemy.getX() > contactEdgeX) {
                 // 被击退离开防线后重置攻城冷却
                 enemySiegeCooldowns.remove(enemy.getId());
                 continue;

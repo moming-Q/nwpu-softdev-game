@@ -15,11 +15,11 @@ import java.util.Map;
 public final class InMemoryConfigRepository implements ConfigRepository {
 
     private final List<EnemyDef> enemies = List.of(
-            new EnemyDef(1, "灰螨", 60, 68.0, 6, 4, 100, "SWARM_DUST", false, false, false),
-            new EnemyDef(2, "闪蛾", 80, 78.0, 8, 6, 150, "AIR_FLASH", true, false, false),
-            new EnemyDef(3, "孢鼠", 95, 112.0, 12, 7, 180, "RUSH_EXPLODE", false, false, false),
-            new EnemyDef(4, "锈犬", 180, 58.0, 14, 10, 260, "ARMOR_CHARGE", false, true, false),
-            new EnemyDef(5, "潮喉", 1400, 34.0, 35, 50, 2000, "BOSS_TIDETHROAT", false, false, true)
+            new EnemyDef(1, "灰螨", 60, 56.0, 6, 4, 100, "SWARM_DUST", false, false, false),
+            new EnemyDef(2, "闪蛾", 80, 64.0, 8, 6, 150, "AIR_FLASH", true, false, false),
+            new EnemyDef(3, "孢鼠", 95, 92.0, 12, 7, 180, "RUSH_EXPLODE", false, false, false),
+            new EnemyDef(4, "锈犬", 180, 48.0, 14, 10, 260, "ARMOR_CHARGE", false, true, false),
+            new EnemyDef(5, "潮喉", 1400, 24.0, 35, 50, 2000, "BOSS_TIDETHROAT", false, false, true)
     );
 
     private final List<CardDef> cards = List.of(
@@ -80,8 +80,8 @@ public final class InMemoryConfigRepository implements ConfigRepository {
     );
 
     private final Map<String, String> configs = Map.ofEntries(
-            Map.entry("draw.base_cost", "10"),
-            Map.entry("draw.cost_step", "2"),
+            Map.entry("draw.base_cost", "20"),
+            Map.entry("draw.cost_step", "0"),
             Map.entry("draw.pity_threshold", "10"),
             Map.entry("hand.max_size", "6"),
             Map.entry("drag.time_scale", "0.2"),
@@ -89,8 +89,8 @@ public final class InMemoryConfigRepository implements ConfigRepository {
             Map.entry("ash_mark.initial", "35"),
             Map.entry("ash_mark.purify_ending", "30"),
             Map.entry("ash_mark.symbiosis_ending", "70"),
-            Map.entry("ultimate.points_required", "5"),
-            Map.entry("ultimate.dust_cost", "30"),
+            Map.entry("ultimate.points_required", "3"),
+            Map.entry("ultimate.dust_cost", "40"),
             Map.entry("suppressor.initial_count", "2"),
             Map.entry("ash_mark.resonance_threshold", "40"),
             Map.entry("ash_mark.critical_threshold", "80"),

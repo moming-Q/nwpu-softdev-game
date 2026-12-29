@@ -41,7 +41,7 @@ class FlashMothFlightBehaviorTest {
                 movement.dy()
         );
 
-        assertEquals(78.0 * 0.5, distance, 1e-6);
+        assertEquals(64.0 * 0.5, distance, 1e-6);
 
         assertEquals(
                 100.0 + movement.dx(),

@@ -21,8 +21,8 @@ INSERT OR IGNORE INTO sys_role_permission (role_id, permission_id) VALUES
 
 -- 2. 全局可调参数
 INSERT OR IGNORE INTO game_config (config_key, config_value, remark) VALUES
-    ('draw.base_cost',            '10',   '首次抽卡蓝尘基础费用'),
-    ('draw.cost_step',            '2',    '每次抽卡递增费用 Cost(n)=10+2n'),
+    ('draw.base_cost',            '20',   '紧急补给抽卡蓝尘固定费用'),
+    ('draw.cost_step',            '0',    '每次抽卡递增费用(0=固定费用)'),
     ('draw.pity_threshold',       '10',   '连续无稀有保底阈值'),
     ('hand.max_size',             '6',    '上层最大手牌槽位数'),
     ('drag.time_scale',           '0.2',  '单机拖牌时逻辑时间缩放系数'),
@@ -30,8 +30,8 @@ INSERT OR IGNORE INTO game_config (config_key, config_value, remark) VALUES
     ('ash_mark.initial',          '35',   '开局初始灰纹值(0-100)'),
     ('ash_mark.purify_ending',    '30',   '<=30 触发白垩黎明净化结局'),
     ('ash_mark.symbiosis_ending', '70',   '>=70 触发苔庭开门共生结局'),
-    ('ultimate.points_required',  '5',    '释放共鸣大招所需合成点数'),
-    ('ultimate.dust_cost',        '30',   '释放共鸣大招所需蓝尘'),
+    ('ultimate.points_required',  '3',    '释放共鸣大招所需合成点数'),
+    ('ultimate.dust_cost',        '40',   '释放共鸣大招所需蓝尘'),
     ('suppressor.initial_count',  '2',    '每局初始灰纹抑制剂数量'),
     ('ash_mark.resonance_threshold', '40',   '灰纹>=40进入共鸣态(苔庭增幅+听兽弱点提示)'),
     ('ash_mark.critical_threshold',  '80',   '灰纹>=80进入临界高收益警示态'),
@@ -45,11 +45,11 @@ INSERT OR IGNORE INTO game_config (config_key, config_value, remark) VALUES
 
 -- 3. 落灰原 4 种机制怪 + 三阶段 Boss《潮喉》
 INSERT OR IGNORE INTO enemy_def (id, name, hp, speed, damage, blue_dust_reward, score_reward, behavior, airborne, shielded, is_boss) VALUES
-    (1, '灰螨', 60,   68.0, 6,  4,  100,  'SWARM_DUST',    0, 0, 0),
-    (2, '闪蛾', 80,   78.0, 8,  6,  150,  'AIR_FLASH',     1, 0, 0),
-    (3, '孢鼠', 95,   112.0,12, 7,  180,  'RUSH_EXPLODE',  0, 0, 0),
-    (4, '锈犬', 180,  58.0, 14, 10, 260,  'ARMOR_CHARGE',  0, 1, 0),
-    (5, '潮喉', 1400, 34.0, 35, 50, 2000, 'BOSS_TIDETHROAT',0, 0, 1);
+    (1, '灰螨', 60,   56.0, 6,  4,  100,  'SWARM_DUST',    0, 0, 0),
+    (2, '闪蛾', 80,   64.0, 8,  6,  150,  'AIR_FLASH',     1, 0, 0),
+    (3, '孢鼠', 95,   92.0, 12, 7,  180,  'RUSH_EXPLODE',  0, 0, 0),
+    (4, '锈犬', 180,  48.0, 14, 10, 260,  'ARMOR_CHARGE',  0, 1, 0),
+    (5, '潮喉', 1400, 24.0, 35, 50, 2000, 'BOSS_TIDETHROAT',0, 0, 1);
 
 -- 4. 武器配置（上层拓荒者07自动信标炮 + 下层阿锈近战钻刃）
 INSERT OR IGNORE INTO weapon_def (id, name, damage, attack_range, arc_degrees, cooldown_seconds, knockback_force) VALUES

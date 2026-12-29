@@ -208,7 +208,10 @@ class UnifiedM1M2M4IntegrationTest {
                 session.stepOnce();
             }
             assertTrue(session.getDispatchedCommandCount() > 0, "AI_ASSIST_UPPER 模式下规则 AI 应自主产出指令");
-            assertTrue(strategy.nextDrawCost() > 10, "规则 AI 应至少完成一次自主抽卡");
+            assertEquals(20, strategy.nextDrawCost(), "紧急补给费用应固定为 20 蓝尘");
+            assertTrue(strategy.getEmergencySupplyCooldownRemaining() > 0.0
+                    || strategy.handSize() > 0
+                    || strategy.getTotalCardsCast() > 0, "规则 AI 应至少完成一次自主抽卡");
         }
     }
 }

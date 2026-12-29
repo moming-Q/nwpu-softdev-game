@@ -64,11 +64,27 @@ public final class LowerPlayerController {
     public static final double AFTERIMAGE_INTERVAL = 0.045;
 
     public static final double ATTACK_COOLDOWN = 0.22;
-    public static final double COMBO_WINDOW = 0.85;
+    public static final double COMBO_WINDOW = 0.45;
+    public static final double COMBO_CHAIN_RESET_SECONDS = 0.45;
+    public static final double COMBO_1_WINDUP = 0.06;
+    public static final double COMBO_1_ACTIVE = 0.08;
+    public static final double COMBO_1_RECOVERY = 0.16;
+    public static final double COMBO_2_WINDUP = 0.07;
+    public static final double COMBO_2_ACTIVE = 0.08;
+    public static final double COMBO_2_RECOVERY = 0.17;
+    public static final double COMBO_3_WINDUP = 0.15;
+    public static final double COMBO_3_ACTIVE = 0.11;
+    public static final double COMBO_3_RECOVERY = 0.28;
+    public static final double COMBO_1_DAMAGE_MULT = 1.00;
+    public static final double COMBO_2_DAMAGE_MULT = 1.15;
+    public static final double COMBO_3_DAMAGE_MULT = 1.60;
+    public static final double COMBO_3_RANGE_MULT = 1.25;
     public static final double COMBO_STEP_1_LUNGE = 18.0;
     public static final double COMBO_STEP_2_LUNGE = 24.0;
     public static final double COMBO_STEP_3_LUNGE = 42.0;
     public static final double DASH_THRUST_LUNGE = 36.0;
+    public static final double QUICK_ATTACK_ACTIVE = 0.08;
+    public static final double QUICK_ATTACK_RECOVERY = 0.18;
 
     public static final int DEFAULT_BASE_DAMAGE = 32;
     public static final double DEFAULT_ATTACK_RANGE = 112.0;
@@ -94,7 +110,7 @@ public final class LowerPlayerController {
     public static final double ARC_WAVE_BASE_COOLDOWN = 3.5;
     public static final double PARRY_BASE_COOLDOWN = 5.5;
     public static final double PARRY_WINDOW_SECONDS = 0.45;
-    public static final double ENHANCED_BASE_DAMAGE_SCALE = 0.58;
+    public static final double ENHANCED_BASE_DAMAGE_SCALE = 0.67;
     public static final double ENHANCED_ATTACK_COOLDOWN = 0.30;
     public static final double ENHANCED_BREAK_MULTIPLIER = 2.50;
     public static final int PERFECT_DODGE_BASE_DUST = 10;
@@ -153,6 +169,18 @@ public final class LowerPlayerController {
         AIR_CLEAVE
     }
 
+    /** 普攻三段节奏相位（全部由逻辑 Tick 推进）。 */
+    public enum AttackPhase {
+        NONE,
+        WINDUP,
+        ACTIVE,
+        RECOVERY
+    }
+
+    /** 近战命中反馈提示（供表现层区分轻斩/重劈顿帧、震屏、VFX 缩放与音效 pitch）。 */
+    public record HitImpactCue(double x, double y, int comboStep, boolean heavyFinisher, boolean breakStrike) {
+    }
+
     /**
      * 近战刀光表现提示（纯表现层读取，不参与逻辑哈希）。
      */
@@ -208,6 +236,21 @@ public final class LowerPlayerController {
     private int comboStep;
     private double comboWindowRemaining;
     private AttackType lastAttackType;
+    private AttackPhase attackPhase = AttackPhase.NONE;
+    private AttackType activeAttackType;
+    private int activeAttackComboStep;
+    private double attackStepElapsed;
+    private double activeWindupDuration;
+    private double activeHitDuration;
+    private double activeRecoveryDuration;
+    private double activeAttackLunge;
+    private double activeAttackReach;
+    private double activeAttackVerticalTol;
+    private int activeAttackBaseDamage;
+    private Element activeAttackEnchant;
+    private boolean activeSwingExecuted;
+    private final Set<Integer> activeSwingHitEnemyIds = new HashSet<>();
+    private final List<HitImpactCue> pendingHitImpactCues = new ArrayList<>(8);
     private int totalAttacksPerformed;
     private int totalHitsLanded;
     private int totalBreakStrikes;
@@ -465,10 +508,30 @@ public final class LowerPlayerController {
         if (!active || downed || parryCooldownRemaining > 0.0) {
             return false;
         }
+        cancelActiveAttack();
         parryActiveRemaining = PARRY_WINDOW_SECONDS;
         double baseCd = PARRY_BASE_COOLDOWN * parryCooldownScale;
         parryCooldownRemaining = parryCooldownOverride > 0.0 ? Math.min(baseCd, parryCooldownOverride) : baseCd;
         return true;
+    }
+
+    /** 立即取消当前普攻前摇/判定/收刀后摇（供 [Shift] 冲刺、[C] 弹反与倒地调用）。 */
+    private void cancelActiveAttack() {
+        attackPhase = AttackPhase.NONE;
+        activeAttackType = null;
+        activeAttackComboStep = 0;
+        attackStepElapsed = 0.0;
+        activeWindupDuration = 0.0;
+        activeHitDuration = 0.0;
+        activeRecoveryDuration = 0.0;
+        activeAttackLunge = 0.0;
+        activeAttackReach = 0.0;
+        activeAttackVerticalTol = 0.0;
+        activeAttackBaseDamage = 0;
+        activeAttackEnchant = null;
+        activeSwingExecuted = false;
+        activeSwingHitEnemyIds.clear();
+        attackCooldownRemaining = 0.0;
     }
 
     /** 弹反成功奖励：立刻返还 50% 冷却并奖励蓝尘。 */
@@ -647,12 +710,14 @@ public final class LowerPlayerController {
         parryCooldownRemaining = Math.max(0.0, parryCooldownRemaining - dt);
         parryActiveRemaining = Math.max(0.0, parryActiveRemaining - dt);
         perfectDodgeFlashRemaining = Math.max(0.0, perfectDodgeFlashRemaining - dt);
-        comboWindowRemaining = Math.max(0.0, comboWindowRemaining - dt);
+        if (attackPhase == AttackPhase.NONE) {
+            comboWindowRemaining = Math.max(0.0, comboWindowRemaining - dt);
+        }
         jumpBufferRemaining = Math.max(0.0, jumpBufferRemaining - dt);
         dashBufferRemaining = Math.max(0.0, dashBufferRemaining - dt);
         attackBufferRemaining = Math.max(0.0, attackBufferRemaining - dt);
 
-        if (comboWindowRemaining <= 0.0) {
+        if (attackPhase == AttackPhase.NONE && comboWindowRemaining <= 0.0) {
             comboStep = 0;
         }
 
@@ -680,8 +745,9 @@ public final class LowerPlayerController {
             applyDeterministicAutoAssist(sortedEnemies);
         }
 
-        // 1. 冲刺触发与位移（带无敌帧、灰纹白垩冷却缩短与玻璃滑面加速）
+        // 1. 冲刺触发与位移（带无敌帧、灰纹白垩冷却缩短与玻璃滑面加速；可随时取消普攻前摇/后摇）
         if (dashBufferRemaining > 0.0 && dashCooldownRemaining <= 0.0 && dashRemaining <= 0.0) {
+            cancelActiveAttack();
             dashBufferRemaining = 0.0;
             dashRemaining = DASH_DURATION;
             dashInvulnRemaining = DASH_INVULN_DURATION;
@@ -701,7 +767,15 @@ public final class LowerPlayerController {
                 pendingDashCues.add(new DashCue(x, y, facing));
             }
         } else if (moveDir != 0) {
-            x += moveDir * getEffectiveMoveSpeed(currentAshMark) * dt;
+            double moveScale = 1.0;
+            if (isOnGround()) {
+                if (attackPhase == AttackPhase.WINDUP || attackPhase == AttackPhase.ACTIVE) {
+                    moveScale = 0.20;
+                } else if (attackPhase == AttackPhase.RECOVERY) {
+                    moveScale = 0.45;
+                }
+            }
+            x += moveDir * getEffectiveMoveSpeed(currentAshMark) * moveScale * dt;
         }
         x = clampX(x);
 
@@ -738,10 +812,13 @@ public final class LowerPlayerController {
             airJumpsRemaining = MAX_AIR_JUMPS;
         }
 
-        // 3. 攻击判定（冲刺穿刺斩 / 空中劈砍 / 地面三段连斩）
-        if (attackBufferRemaining > 0.0 && attackCooldownRemaining <= 0.0) {
+        // 3. 攻击状态机（轻—轻—重 + 收刀停顿，全部基于逻辑 Tick）
+        if (attackPhase != AttackPhase.NONE) {
+            advanceAttackPhase(dt, sortedEnemies);
+        }
+        if (attackPhase == AttackPhase.NONE && attackBufferRemaining > 0.0 && attackCooldownRemaining <= 0.0) {
             attackBufferRemaining = 0.0;
-            performAttack(sortedEnemies);
+            startAttack(sortedEnemies);
         }
     }
 
@@ -795,22 +872,28 @@ public final class LowerPlayerController {
         }
     }
 
-    private void performAttack(List<EnemyView> sortedEnemies) {
+    private void startAttack(List<EnemyView> sortedEnemies) {
         boolean airborneNow = y < GROUND_Y - 10.0;
         AttackType attackType;
         double lungeDistance;
         double reach;
         double verticalTol;
         int visualComboStep;
-        int stepBaseDamage;
+        double dmgMult;
+        double windup;
+        double activeDur;
+        double recovery;
 
         if (dashRemaining > 0.0) {
             attackType = AttackType.DASH_THRUST;
             lungeDistance = DASH_THRUST_LUNGE;
-            reach = DASH_THRUST_RANGE;
+            reach = Math.max(baseAttackRange, DASH_THRUST_RANGE);
             verticalTol = GROUND_VERTICAL_TOLERANCE;
             visualComboStep = 3;
-            stepBaseDamage = (int) Math.round(baseWeaponDamage * 1.25);
+            dmgMult = 1.25;
+            windup = 0.0;
+            activeDur = QUICK_ATTACK_ACTIVE;
+            recovery = QUICK_ATTACK_RECOVERY;
             comboStep = 0;
             comboWindowRemaining = 0.0;
         } else if (airborneNow) {
@@ -819,7 +902,10 @@ public final class LowerPlayerController {
             reach = baseAttackRange + 16.0;
             verticalTol = AIR_CLEAVE_VERTICAL_TOLERANCE;
             visualComboStep = 2;
-            stepBaseDamage = (int) Math.round(baseWeaponDamage * 1.15);
+            dmgMult = 1.15;
+            windup = 0.0;
+            activeDur = QUICK_ATTACK_ACTIVE;
+            recovery = QUICK_ATTACK_RECOVERY;
             // 空中劈砍给予小幅滞空感
             vy = Math.min(vy, 60.0);
         } else {
@@ -829,110 +915,163 @@ public final class LowerPlayerController {
                 comboStep++;
             }
             visualComboStep = comboStep;
-            comboWindowRemaining = COMBO_WINDOW;
+            verticalTol = GROUND_VERTICAL_TOLERANCE;
             switch (comboStep) {
                 case 1 -> {
                     attackType = AttackType.COMBO_1;
                     lungeDistance = COMBO_STEP_1_LUNGE;
                     reach = baseAttackRange;
-                    stepBaseDamage = (int) Math.round(baseWeaponDamage * 0.85);
+                    dmgMult = COMBO_1_DAMAGE_MULT;
+                    windup = COMBO_1_WINDUP;
+                    activeDur = COMBO_1_ACTIVE;
+                    recovery = COMBO_1_RECOVERY;
                 }
                 case 2 -> {
                     attackType = AttackType.COMBO_2;
                     lungeDistance = COMBO_STEP_2_LUNGE;
                     reach = baseAttackRange + 8.0;
-                    stepBaseDamage = baseWeaponDamage;
+                    dmgMult = COMBO_2_DAMAGE_MULT;
+                    windup = COMBO_2_WINDUP;
+                    activeDur = COMBO_2_ACTIVE;
+                    recovery = COMBO_2_RECOVERY;
                 }
                 default -> {
                     attackType = AttackType.COMBO_3;
                     lungeDistance = COMBO_STEP_3_LUNGE;
-                    reach = baseAttackRange + COMBO_3_RANGE_BONUS;
-                    stepBaseDamage = (int) Math.round(baseWeaponDamage * 1.50);
+                    reach = baseAttackRange * COMBO_3_RANGE_MULT;
+                    dmgMult = COMBO_3_DAMAGE_MULT;
+                    windup = COMBO_3_WINDUP;
+                    activeDur = COMBO_3_ACTIVE;
+                    recovery = COMBO_3_RECOVERY;
                 }
             }
-            verticalTol = GROUND_VERTICAL_TOLERANCE;
         }
 
-        attackCooldownRemaining = ATTACK_COOLDOWN;
-        lastAttackType = attackType;
-        totalAttacksPerformed++;
-
+        double speedScale = Math.max(0.55, Math.min(1.5, attackCooldownScale));
         Element activeEnchant = enchantRemaining > 0.0 ? enchantElement : null;
-        double effectiveBase = enhancedMode ? baseWeaponDamage * ENHANCED_BASE_DAMAGE_SCALE : baseWeaponDamage;
-        double effectiveCooldown = (enhancedMode ? ENHANCED_ATTACK_COOLDOWN : ATTACK_COOLDOWN) * attackCooldownScale;
         if (activeEnchant == Element.PURIFY_HEAT) {
             reach += 32.0;
         } else if (activeEnchant == Element.GALE_KNOCKBACK) {
             reach += 48.0;
         }
 
-        if (dashRemaining > 0.0) {
-            attackType = AttackType.DASH_THRUST;
-            lungeDistance = DASH_THRUST_LUNGE;
-            reach = Math.max(reach, DASH_THRUST_RANGE);
-            verticalTol = GROUND_VERTICAL_TOLERANCE;
-            visualComboStep = 3;
-            stepBaseDamage = (int) Math.round(effectiveBase * 1.25);
-            comboStep = 0;
-            comboWindowRemaining = 0.0;
-        } else if (airborneNow) {
-            attackType = AttackType.AIR_CLEAVE;
-            lungeDistance = 12.0;
-            reach += 16.0;
-            verticalTol = AIR_CLEAVE_VERTICAL_TOLERANCE;
-            visualComboStep = 2;
-            stepBaseDamage = (int) Math.round(effectiveBase * 1.15);
-            vy = Math.min(vy, 60.0);
+        double effectiveBase = enhancedMode ? baseWeaponDamage * ENHANCED_BASE_DAMAGE_SCALE : baseWeaponDamage;
+        int stepBaseDamage = (int) Math.round(Math.round(effectiveBase * dmgMult) * meleeDamageMultiplier);
+
+        this.activeAttackType = attackType;
+        this.activeAttackComboStep = visualComboStep;
+        this.activeWindupDuration = windup * speedScale;
+        this.activeHitDuration = activeDur * speedScale;
+        this.activeRecoveryDuration = recovery * speedScale;
+        this.activeAttackLunge = lungeDistance;
+        this.activeAttackReach = reach;
+        this.activeAttackVerticalTol = verticalTol;
+        this.activeAttackBaseDamage = stepBaseDamage;
+        this.activeAttackEnchant = activeEnchant;
+        this.attackStepElapsed = 0.0;
+        this.activeSwingExecuted = false;
+        this.activeSwingHitEnemyIds.clear();
+        this.attackCooldownRemaining = activeWindupDuration + activeHitDuration + activeRecoveryDuration;
+        this.lastAttackType = attackType;
+        this.totalAttacksPerformed++;
+
+        if (activeWindupDuration <= 1e-9) {
+            this.attackPhase = AttackPhase.ACTIVE;
+            executeSwingOnsetAndHitbox(sortedEnemies);
         } else {
-            switch (comboStep) {
-                case 1 -> stepBaseDamage = (int) Math.round(effectiveBase * 0.85);
-                case 2 -> stepBaseDamage = (int) Math.round(effectiveBase);
-                default -> stepBaseDamage = (int) Math.round(effectiveBase * 1.50);
+            this.attackPhase = AttackPhase.WINDUP;
+        }
+    }
+
+    private void advanceAttackPhase(double dt, List<EnemyView> sortedEnemies) {
+        attackStepElapsed += dt;
+        if (attackPhase == AttackPhase.WINDUP && attackStepElapsed + 1e-9 >= activeWindupDuration) {
+            attackPhase = AttackPhase.ACTIVE;
+            executeSwingOnsetAndHitbox(sortedEnemies);
+        }
+        if (attackPhase == AttackPhase.ACTIVE) {
+            checkActiveSwingHits(sortedEnemies);
+            if (attackStepElapsed + 1e-9 >= activeWindupDuration + activeHitDuration) {
+                attackPhase = AttackPhase.RECOVERY;
             }
         }
-        stepBaseDamage = (int) Math.round(stepBaseDamage * meleeDamageMultiplier);
-        attackCooldownRemaining = effectiveCooldown;
-        lastAttackType = attackType;
-        totalAttacksPerformed++;
-
-        // 前冲步位移（严格钳制在战场边界内）
-        x = clampX(x + facing * lungeDistance);
-
-        pendingSlashCues.add(new SlashCue(x, y - 8.0, facing, visualComboStep, activeEnchant, attackType, getAshPolarity()));
-
-        // 附魔形态【音波共振刃】或词条【三段电弧】自动发射穿透电弧波
-        if (activeEnchant == Element.SONIC_STUN) {
-            arcWaveSpawner.spawn(x + facing * 18.0, y - 10.0, facing, 0.0,
-                    Math.max(16, (int) Math.round(stepBaseDamage * 0.85)), Element.SONIC_STUN);
-        } else if (arcFinisherEnabled && attackType == AttackType.COMBO_3) {
-            arcWaveSpawner.spawn(x + facing * 18.0, y - 10.0, facing, 0.0,
-                    Math.max(22, (int) Math.round(stepBaseDamage * 0.90)),
-                    activeEnchant != null ? activeEnchant : Element.SONIC_STUN);
+        if (attackPhase == AttackPhase.RECOVERY
+                && attackStepElapsed + 1e-9 >= activeWindupDuration + activeHitDuration + activeRecoveryDuration) {
+            AttackType finished = activeAttackType;
+            attackPhase = AttackPhase.NONE;
+            activeAttackType = null;
+            activeAttackComboStep = 0;
+            attackStepElapsed = 0.0;
+            activeWindupDuration = 0.0;
+            activeHitDuration = 0.0;
+            activeRecoveryDuration = 0.0;
+            activeAttackLunge = 0.0;
+            activeAttackReach = 0.0;
+            activeAttackVerticalTol = 0.0;
+            activeAttackBaseDamage = 0;
+            activeAttackEnchant = null;
+            activeSwingExecuted = false;
+            activeSwingHitEnemyIds.clear();
+            attackCooldownRemaining = 0.0;
+            if (finished == AttackType.COMBO_1 || finished == AttackType.COMBO_2) {
+                comboWindowRemaining = COMBO_CHAIN_RESET_SECONDS;
+            } else {
+                comboStep = 0;
+                comboWindowRemaining = 0.0;
+            }
         }
+    }
 
-        if (sortedEnemies.isEmpty()) {
+    private void executeSwingOnsetAndHitbox(List<EnemyView> sortedEnemies) {
+        if (activeSwingExecuted) {
             return;
         }
+        activeSwingExecuted = true;
 
+        // 前冲步位移（严格钳制在战场边界内）
+        x = clampX(x + facing * activeAttackLunge);
+
+        pendingSlashCues.add(new SlashCue(
+                x, y - 8.0, facing, activeAttackComboStep, activeAttackEnchant, activeAttackType, getAshPolarity()));
+
+        // 附魔形态【音波共振刃】或词条【三段电弧】自动发射穿透电弧波
+        if (activeAttackEnchant == Element.SONIC_STUN) {
+            arcWaveSpawner.spawn(x + facing * 18.0, y - 10.0, facing, 0.0,
+                    Math.max(16, (int) Math.round(activeAttackBaseDamage * 0.85)), Element.SONIC_STUN);
+        } else if (arcFinisherEnabled && activeAttackType == AttackType.COMBO_3) {
+            arcWaveSpawner.spawn(x + facing * 18.0, y - 10.0, facing, 0.0,
+                    Math.max(22, (int) Math.round(activeAttackBaseDamage * 0.90)),
+                    activeAttackEnchant != null ? activeAttackEnchant : Element.SONIC_STUN);
+        }
+
+        checkActiveSwingHits(sortedEnemies);
+    }
+
+    private void checkActiveSwingHits(List<EnemyView> sortedEnemies) {
+        if (sortedEnemies == null || sortedEnemies.isEmpty() || activeAttackType == null) {
+            return;
+        }
         boolean consumedGuaranteedBreak = false;
         double breakMult = (enhancedMode ? ENHANCED_BREAK_MULTIPLIER : BREAK_STRIKE_MULTIPLIER) + breakMultiplierBonus;
 
         for (EnemyView enemy : sortedEnemies) {
-            double signedDx = (enemy.x() - x) * facing;
-            double absDy = Math.abs(enemy.y() - y);
-            if (signedDx < -32.0 || signedDx > reach + enemy.radius()) {
+            if (!activeSwingHitEnemyIds.add(enemy.id())) {
                 continue;
             }
-            if (absDy > enemy.radius() + verticalTol) {
+            double signedDx = (enemy.x() - x) * facing;
+            double absDy = Math.abs(enemy.y() - y);
+            if (signedDx < -32.0 || signedDx > activeAttackReach + enemy.radius()
+                    || absDy > enemy.radius() + activeAttackVerticalTol) {
+                activeSwingHitEnemyIds.remove(enemy.id());
                 continue;
             }
 
-            int damage = stepBaseDamage;
-            if (activeEnchant != null) {
+            int damage = activeAttackBaseDamage;
+            if (activeAttackEnchant != null) {
                 damage = (int) Math.round(damage * ENCHANT_DAMAGE_MULTIPLIER);
-                if (activeEnchant == Element.PURIFY_HEAT) {
+                if (activeAttackEnchant == Element.PURIFY_HEAT) {
                     damage += enhancedMode ? 18 : HEAT_ENCHANT_BONUS;
-                } else if (activeEnchant == Element.SPORE_SLOW) {
+                } else if (activeAttackEnchant == Element.SPORE_SLOW) {
                     heal(6);
                 }
             }
@@ -957,30 +1096,32 @@ public final class LowerPlayerController {
             eventBus.publish(new GameEvent.DamageRequest(
                     enemy.id(),
                     damage,
-                    activeEnchant,
+                    activeAttackEnchant,
                     true
             ));
 
-            // 进阶模式一二段普攻带微击退与硬直，支持节奏压制无伤连砍
-            if (enhancedMode && (attackType == AttackType.COMBO_1 || attackType == AttackType.COMBO_2)) {
-                double kb = attackType == AttackType.COMBO_1 ? 16.0 : 22.0;
+            // 进阶模式一二段带微击退硬直，三段重劈带显著击退与硬直
+            if (activeAttackType == AttackType.COMBO_3) {
+                hitFeedbackHandler.onMeleeHit(enemy.id(), facing, 58.0, 0.36);
+            } else if (enhancedMode && (activeAttackType == AttackType.COMBO_1 || activeAttackType == AttackType.COMBO_2)) {
+                double kb = activeAttackType == AttackType.COMBO_1 ? 16.0 : 22.0;
                 hitFeedbackHandler.onMeleeHit(enemy.id(), facing, kb, 0.24);
             }
 
             // 再触发三段重斩击退或武器附魔元素状态请求
-            if (activeEnchant == Element.SPORE_SLOW) {
+            if (activeAttackEnchant == Element.SPORE_SLOW) {
                 eventBus.publish(new GameEvent.StatusRequest(
                         enemy.id(),
                         Element.SPORE_SLOW,
                         SPORE_ENCHANT_SLOW_SECONDS
                 ));
-            } else if (activeEnchant == Element.SONIC_STUN) {
+            } else if (activeAttackEnchant == Element.SONIC_STUN) {
                 eventBus.publish(new GameEvent.StatusRequest(
                         enemy.id(),
                         Element.SONIC_STUN,
                         SONIC_ENCHANT_STUN_SECONDS
                 ));
-            } else if (activeEnchant == Element.GALE_KNOCKBACK || attackType == AttackType.COMBO_3) {
+            } else if (activeAttackEnchant == Element.GALE_KNOCKBACK || activeAttackType == AttackType.COMBO_3) {
                 eventBus.publish(new GameEvent.StatusRequest(
                         enemy.id(),
                         Element.GALE_KNOCKBACK,
@@ -988,6 +1129,13 @@ public final class LowerPlayerController {
                 ));
             }
 
+            pendingHitImpactCues.add(new HitImpactCue(
+                    enemy.x(),
+                    enemy.y(),
+                    activeAttackComboStep,
+                    activeAttackType == AttackType.COMBO_3,
+                    isBreakStrike
+            ));
             totalHitsLanded++;
         }
         if (consumedGuaranteedBreak) {
@@ -1032,6 +1180,7 @@ public final class LowerPlayerController {
         double pushDir = sourceX >= x ? -1.0 : 1.0;
         x = clampX(x + pushDir * 34.0);
         if (hp <= 0) {
+            cancelActiveAttack();
             downed = true;
             moveDir = 0;
             dashRemaining = 0.0;
@@ -1220,6 +1369,47 @@ public final class LowerPlayerController {
 
     public int getTotalArcWavesFired() {
         return totalArcWavesFired;
+    }
+
+    public AttackPhase getAttackPhase() {
+        return attackPhase;
+    }
+
+    public AttackType getActiveAttackType() {
+        return activeAttackType;
+    }
+
+    public int getActiveAttackComboStep() {
+        return activeAttackComboStep;
+    }
+
+    public double getAttackStepElapsed() {
+        return attackStepElapsed;
+    }
+
+    public double getAttackStepTotalDuration() {
+        return activeWindupDuration + activeHitDuration + activeRecoveryDuration;
+    }
+
+    public double getAttackWindupDuration() {
+        return activeWindupDuration;
+    }
+
+    public double getAttackActiveDuration() {
+        return activeHitDuration;
+    }
+
+    public double getAttackRecoveryDuration() {
+        return activeRecoveryDuration;
+    }
+
+    public List<HitImpactCue> drainHitImpactCues() {
+        if (pendingHitImpactCues.isEmpty()) {
+            return List.of();
+        }
+        List<HitImpactCue> copy = List.copyOf(pendingHitImpactCues);
+        pendingHitImpactCues.clear();
+        return copy;
     }
 
     public GameMode getGameplayMode() {

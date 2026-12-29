@@ -23,8 +23,8 @@ class AshMarkAndUltimateSystemTest {
         assertEquals(35, system.ashMark());
         assertEquals(0, system.ultimatePoints());
         assertEquals(2, system.suppressorCount());
-        assertEquals(5, system.ultimatePointsRequired());
-        assertEquals(30, system.ultimateDustCost());
+        assertEquals(3, system.ultimatePointsRequired());
+        assertEquals(40, system.ultimateDustCost());
     }
 
     @Test
@@ -65,12 +65,13 @@ class AshMarkAndUltimateSystemTest {
     void ultimateRequiresPointsAndBlueDust() {
         AshMarkAndUltimateSystem system = new AshMarkAndUltimateSystem(
                 new InMemoryConfigRepository(), new SimpleEventBus());
-        system.addUltimatePoints(4);
+        system.addUltimatePoints(2);
         assertFalse(system.canCastUltimate(100));
 
-        system.addUltimatePoints(1);
-        assertTrue(system.canCastUltimate(30));
-        assertFalse(system.canCastUltimate(29));
+        system.addUltimatePoints(10);
+        assertEquals(3, system.ultimatePoints());
+        assertTrue(system.canCastUltimate(40));
+        assertFalse(system.canCastUltimate(39));
 
         assertTrue(system.consumeUltimatePoints());
         assertEquals(0, system.ultimatePoints());

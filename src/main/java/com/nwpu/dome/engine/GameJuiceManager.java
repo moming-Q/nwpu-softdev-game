@@ -71,6 +71,8 @@ public final class GameJuiceManager {
     public static final double PLAYER_HIT_WHITE_DURATION = 0.10;
     /** 3 主题全屏大招专属动态主图演出时长（0.80s）。 */
     public static final double ULTIMATE_THEME_VFX_DURATION = 0.80;
+    /** Boss 蓄力大招 8 帧横扫光束演出时长（0.56s）。 */
+    public static final double BOSS_ULT_BEAM_DURATION = 0.56;
     /** COMBO 连击维持窗口（秒）。 */
     public static final double COMBO_WINDOW_SECONDS = 2.5;
 
@@ -253,6 +255,10 @@ public final class GameJuiceManager {
     private boolean ultimateThemeActive = false;
     private double ultimateThemeElapsed = 0.0;
     private P5CutInOverlay.Theme ultimateTheme = P5CutInOverlay.Theme.RESONANCE;
+    private boolean bossUltBeamActive = false;
+    private double bossUltBeamElapsed = 0.0;
+    private double bossUltBeamOriginX = 820.0;
+    private double bossUltBeamCenterY = 351.0;
 
     // 4. 受击挤压拉伸 + 闪白计时表（经对象池复用 SquashState）
     private final Map<Integer, SquashState> enemySquashes = new HashMap<>();
@@ -1505,6 +1511,13 @@ public final class GameJuiceManager {
                 ultimateThemeElapsed = 0.0;
             }
         }
+        if (bossUltBeamActive) {
+            bossUltBeamElapsed += dt;
+            if (bossUltBeamElapsed >= BOSS_ULT_BEAM_DURATION) {
+                bossUltBeamActive = false;
+                bossUltBeamElapsed = 0.0;
+            }
+        }
 
         if (vfxFlipbookEngine != null) {
             vfxFlipbookEngine.update(dt);
@@ -1526,6 +1539,7 @@ public final class GameJuiceManager {
         renderTurretLasers(g);
         renderElementalSpellVfx(g);
         renderUltimateThemeVfx(g);
+        renderBossUltBeam(g);
         if (vfxFlipbookEngine != null) {
             vfxFlipbookEngine.render(g);
         }
@@ -1959,8 +1973,87 @@ public final class GameJuiceManager {
         return ultimateTheme;
     }
 
+    /** 触发 Boss 蓄力大招爆发 8 帧横向光束（0.06s 顿帧 + 强震屏 + 信标命中火花，纯 SRC_OVER）。 */
+    public void triggerBossUltBeam(double bossOriginX, double beamCenterY) {
+        this.bossUltBeamOriginX = bossOriginX;
+        this.bossUltBeamCenterY = beamCenterY;
+        this.bossUltBeamElapsed = 0.0;
+        this.bossUltBeamActive = true;
+        triggerHitstop(0.06);
+        addTrauma(0.95);
+        spawnHitSparks(178.0, beamCenterY, -1, COLOR_DANGER_RED, 18);
+        spawnHitSparks(178.0, beamCenterY, -1, COLOR_CRIT_GOLD, 12);
+    }
+
+    public boolean isBossUltBeamActive() {
+        return bossUltBeamActive;
+    }
+
+    private void renderBossUltBeam(GraphicsContext g) {
+        if (!bossUltBeamActive) {
+            return;
+        }
+        double t = clamp01(bossUltBeamElapsed / BOSS_ULT_BEAM_DURATION);
+        double fade = t < 0.08 ? (0.85 + 0.15 * (t / 0.08))
+                : (t < 0.68 ? 1.0 : clamp01((1.0 - t) / 0.32));
+        double leftX = 112.0;
+        double rightX = Math.max(760.0, bossUltBeamOriginX + 24.0);
+        double drawW = rightX - leftX;
+        double drawH = 320.0 * (0.94 + 0.12 * Math.sin(t * Math.PI));
+
+        g.save();
+        g.setGlobalBlendMode(BlendMode.SRC_OVER);
+        Optional<Image[]> sheetOpt = assetManager != null
+                ? assetManager.getSpriteSheetFrames(VfxFlipbookEngine.VFX_BOSS_ULT_BEAM, 8)
+                : Optional.empty();
+        if (sheetOpt.isPresent() && sheetOpt.get().length > 0) {
+            Image[] frames = sheetOpt.get();
+            int idx = Math.min(frames.length - 1, Math.max(0, (int) Math.floor(t * frames.length)));
+            g.setGlobalAlpha(fade * 0.98);
+            g.drawImage(frames[idx], leftX, bossUltBeamCenterY - drawH * 0.5, drawW, drawH);
+        } else {
+            // 锐利多层深红/白核心激光束兜底（绝不回落单薄红圈）
+            double halfH = 56.0 * (1.0 - t * 0.45);
+            g.setGlobalAlpha(fade * 0.45);
+            g.setFill(Color.web("#7B1726"));
+            g.fillRect(leftX, bossUltBeamCenterY - halfH * 1.45, drawW, halfH * 2.9);
+            g.setGlobalAlpha(fade * 0.88);
+            g.setFill(COLOR_DANGER_RED);
+            g.fillRect(leftX, bossUltBeamCenterY - halfH * 0.72, drawW, halfH * 1.44);
+            g.setGlobalAlpha(fade);
+            g.setFill(COLOR_PURE_WHITE);
+            g.fillRect(leftX, bossUltBeamCenterY - halfH * 0.28, drawW, halfH * 0.56);
+        }
+        g.restore();
+        g.setGlobalAlpha(1.0);
+    }
+
     private void renderUltimateThemeVfx(GraphicsContext g) {
         if (!ultimateThemeActive || assetManager == null) {
+            return;
+        }
+        String sheetKey = switch (ultimateTheme) {
+            case PURIFY -> VfxFlipbookEngine.VFX_ULT_PURIFY_SHEET;
+            case RESONANCE -> VfxFlipbookEngine.VFX_ULT_BEACON_SHEET;
+            case SYMBIOSIS -> VfxFlipbookEngine.VFX_ULT_MOSS_SHEET;
+        };
+        double t = clamp01(ultimateThemeElapsed / ULTIMATE_THEME_VFX_DURATION);
+        Optional<Image[]> sheetOpt = assetManager.getSpriteSheetFrames(sheetKey, 8);
+        if (sheetOpt.isPresent() && sheetOpt.get().length > 0) {
+            Image[] frames = sheetOpt.get();
+            int idx = Math.min(frames.length - 1, Math.max(0, (int) Math.floor(t * frames.length)));
+            double fade = (t < 0.08) ? (t / 0.08)
+                    : (t < 0.72 ? 1.0 : clamp01((1.0 - t) / 0.28));
+            double scale = 0.96 + 0.09 * easeOutCubic(t);
+            double drawW = 1280.0 * scale;
+            double drawH = 720.0 * scale;
+            double cy = ultimateTheme == P5CutInOverlay.Theme.PURIFY ? 360.0 : 340.0;
+            g.save();
+            g.setGlobalBlendMode(BlendMode.SRC_OVER);
+            g.setGlobalAlpha(fade * 0.95);
+            g.drawImage(frames[idx], 640.0 - drawW * 0.5, cy - drawH * 0.5, drawW, drawH);
+            g.restore();
+            g.setGlobalAlpha(1.0);
             return;
         }
         String key = switch (ultimateTheme) {
@@ -1973,7 +2066,6 @@ public final class GameJuiceManager {
             return;
         }
         Image img = imgOpt.get();
-        double t = clamp01(ultimateThemeElapsed / ULTIMATE_THEME_VFX_DURATION);
         double baseW = 1280.0;
         double baseH = 720.0;
 
@@ -2046,7 +2138,7 @@ public final class GameJuiceManager {
             g.setGlobalAlpha(alpha);
 
             if (realGhost != null) {
-                g.drawImage(realGhost, -runSize * 0.5, 22.0 - runSize, runSize, runSize);
+                g.drawImage(realGhost, -runSize * 0.5, 10.0 - runSize * (503.0 / 512.0), runSize, runSize);
                 // 2 道高速冲刺风线（深岩青墨衬底 + 冷青锋线）
                 g.setStroke(COLOR_SLASH_INK_SMOKE);
                 g.setLineWidth(4.0);
@@ -2438,13 +2530,41 @@ public final class GameJuiceManager {
             double alpha = 1.0 - t * t;
             double r = s.radius * (0.90 + 0.22 * t);
 
+            // 优先播放 v0.7.4 三段全动态 6 帧刀光序列帧（纯 SRC_OVER 零黑框）
+            if (assetManager != null) {
+                String slashKey = switch (s.comboStep) {
+                    case 1 -> VfxFlipbookEngine.VFX_SLASH_COMBO1;
+                    case 2 -> VfxFlipbookEngine.VFX_SLASH_COMBO2;
+                    default -> VfxFlipbookEngine.VFX_SLASH_COMBO3;
+                };
+                Optional<Image[]> framesOpt = assetManager.getAutoFlipbookFrames(slashKey);
+                if (framesOpt.isPresent() && framesOpt.get().length > 0) {
+                    Image[] frames = framesOpt.get();
+                    int idx = Math.min(frames.length - 1, Math.max(0, (int) Math.floor(t * frames.length)));
+                    double drawSz = switch (s.comboStep) {
+                        case 1 -> 200.0;
+                        case 2 -> 218.0;
+                        default -> 288.0; // 第 3 段 1.35x+ 巨幅双色裂空重劈弧
+                    };
+                    double fade = t < 0.72 ? 1.0 : clamp01((1.0 - t) / 0.28);
+                    g.save();
+                    g.setGlobalBlendMode(BlendMode.SRC_OVER);
+                    g.translate(s.x + s.facing * (s.comboStep == 3 ? 42.0 : 28.0), s.y - 12.0);
+                    g.scale(s.facing, 1.0);
+                    g.setGlobalAlpha(fade * (s.comboStep == 3 ? 0.98 : 0.92));
+                    g.drawImage(frames[idx], -drawSz * 0.5, -drawSz * 0.5, drawSz, drawSz);
+                    g.restore();
+                    continue;
+                }
+            }
+
             g.save();
             g.translate(s.x, s.y);
-            g.scale(s.facing, 1.0);
+            g.scale(s.facing, s.comboStep == 2 ? -1.0 : 1.0);
             g.translate(8.0, 0.0);
             double tilt = switch (s.comboStep) {
                 case 1 -> -18.0;
-                case 2 -> 24.0;
+                case 2 -> -16.0;
                 default -> 0.0;
             };
             g.rotate(tilt);
@@ -2455,7 +2575,12 @@ public final class GameJuiceManager {
             double sweepRad = Math.toRadians(extent);
 
             if (s.enchant == null) {
-                renderUnenchantedSlash(g, r, startAngle, extent, s.color, s.comboStep, t, alpha);
+                if (s.comboStep == 3) {
+                    renderHeavyDualToneSlashFallback(g, r * 1.15, headRad, sweepRad, alpha);
+                } else {
+                    renderUnenchantedSlash(g, r, startAngle, extent,
+                            s.comboStep == 2 ? COLOR_CRIT_GOLD : s.color, s.comboStep, t, alpha);
+                }
             } else {
                 switch (s.enchant) {
                     case PURIFY_HEAT -> renderHeatSlash(g, r, headRad, sweepRad, alpha);
@@ -2468,6 +2593,23 @@ public final class GameJuiceManager {
             g.restore();
         }
         g.setGlobalAlpha(1.0);
+    }
+
+    private void renderHeavyDualToneSlashFallback(GraphicsContext g, double r, double headRad,
+                                                  double sweepRad, double alpha) {
+        renderInkCrescentBacking(g, r, 0.80, headRad, sweepRad, 0.42, true, alpha);
+        int outerN = buildSlashCrescent(r * 1.06, 0.80, headRad, sweepRad, 0.38, true);
+        g.setGlobalAlpha(alpha * 0.90);
+        g.setFill(COLOR_DANGER_RED);
+        g.fillPolygon(slashPolyX, slashPolyY, outerN);
+        int midN = buildSlashCrescent(r * 0.98, 0.78, headRad - 0.03, sweepRad * 0.92, 0.24, false);
+        g.setGlobalAlpha(alpha * 0.96);
+        g.setFill(COLOR_PURIFY_AMBER);
+        g.fillPolygon(slashPolyX, slashPolyY, midN);
+        int coreN = buildSlashCrescent(r * 0.93, 0.76, headRad - 0.06, sweepRad * 0.82, 0.11, false);
+        g.setGlobalAlpha(alpha);
+        g.setFill(COLOR_PURE_WHITE);
+        g.fillPolygon(slashPolyX, slashPolyY, coreN);
     }
 
     private void renderInkCrescentBacking(GraphicsContext g, double r, double yAspect,

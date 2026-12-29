@@ -154,8 +154,8 @@ class RustHoundArmorBehaviorTest {
         );
         assertFalse(approach.windingUp());
         assertFalse(approach.charging());
-        assertEquals(-29.0, approach.dx(), 1e-6);
-        assertEquals(491.0, hound.getX(), 1e-6);
+        assertEquals(-24.0, approach.dx(), 1e-6);
+        assertEquals(496.0, hound.getX(), 1e-6);
 
         // 距离 251 <= 260，进入蓄势前摇 WINDUP
         RustHoundArmorBehavior.MovementResult windupStart = behavior.updateAndMove(
@@ -173,12 +173,12 @@ class RustHoundArmorBehaviorTest {
         assertTrue(chargeStart.charging());
         assertEquals(EnemyState.ATTACKING, hound.getState());
 
-        // 推进冲锋位移（58 * 2.35 = 136.3 px/s）
+        // 推进冲锋位移（48 * 2.35 = 112.8 px/s，0.3s ≈ 33.84）
         double xBeforeCharge = hound.getX();
         RustHoundArmorBehavior.MovementResult charging = behavior.updateAndMove(
                 hound, 240.0, 506.0, 240.0, 0.3
         );
-        assertTrue(xBeforeCharge - hound.getX() > 40.0, "前冲速度应显著高于普通步速");
+        assertTrue(xBeforeCharge - hound.getX() > 30.0, "前冲速度应显著高于普通步速");
         assertTrue(charging.dx() < 0.0);
 
         // 模拟贴近目标触发扑咬结束

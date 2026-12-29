@@ -37,6 +37,17 @@ public final class VfxFlipbookEngine {
     public static final String VFX_ULT_PURIFY = "vfx/vfx_ult_purify.png";
     public static final String VFX_ULT_BEACON = "vfx/vfx_ult_beacon.png";
     public static final String VFX_ULT_MOSS = "vfx/vfx_ult_moss.png";
+    public static final String VFX_ULT_PURIFY_SHEET = "vfx/vfx_ult_purify_sheet.png";
+    public static final String VFX_ULT_BEACON_SHEET = "vfx/vfx_ult_beacon_sheet.png";
+    public static final String VFX_ULT_MOSS_SHEET = "vfx/vfx_ult_moss_sheet.png";
+    public static final String VFX_SLASH_COMBO1 = "vfx/vfx_slash_combo1.png";
+    public static final String VFX_SLASH_COMBO2 = "vfx/vfx_slash_combo2.png";
+    public static final String VFX_SLASH_COMBO3 = "vfx/vfx_slash_combo3.png";
+    public static final String VFX_ENEMY_DEATH_DISSOLVE = "vfx/vfx_enemy_death_dissolve.png";
+    public static final String VFX_CARD_LAND_PULSE_SHEET = "vfx/vfx_card_land_pulse_sheet.png";
+    public static final String VFX_BOSS_CHARGE_LOOP = "vfx/vfx_boss_charge_loop.png";
+    public static final String VFX_BOSS_ULT_BEAM = "vfx/vfx_boss_ult_beam.png";
+    public static final String VFX_BOSS_SAND_WAVE = "vfx/vfx_boss_sand_wave.png";
 
     private static final double MAX_DT_STEP = 0.10;
 
@@ -60,6 +71,21 @@ public final class VfxFlipbookEngine {
                          double fps,
                          double rotationDeg,
                          BlendMode blendMode) {
+        return spawn(assetKey, x, y, size, fps, rotationDeg, 1.0, 0.0, 0.0);
+    }
+
+    /**
+     * 支持克制最大透明度与线性飘移速度的序列帧播放（如小怪阵亡灰烟 alpha=0.74、向右飘散）。
+     */
+    public boolean spawn(String assetKey,
+                         double x,
+                         double y,
+                         double size,
+                         double fps,
+                         double rotationDeg,
+                         double maxAlpha,
+                         double driftVx,
+                         double driftVy) {
         if (assetManager == null || assetKey == null || assetKey.isBlank()) {
             return false;
         }
@@ -77,6 +103,9 @@ public final class VfxFlipbookEngine {
         inst.rotationDeg = rotationDeg;
         // 强制纯 SRC_OVER 渲染（规避 JavaFX Windows D3D Canvas 非 SRC_OVER 混合黑/白方块底层缺陷）
         inst.blendMode = BlendMode.SRC_OVER;
+        inst.maxAlpha = Math.max(0.0, Math.min(1.0, maxAlpha));
+        inst.driftVx = driftVx;
+        inst.driftVy = driftVy;
         inst.age = 0.0;
         inst.singleFrameBurst = (frames.length == 1);
         inst.duration = inst.singleFrameBurst
@@ -100,6 +129,8 @@ public final class VfxFlipbookEngine {
         for (int i = active.size() - 1; i >= 0; i--) {
             FlipbookInstance inst = active.get(i);
             inst.age += step;
+            inst.x += inst.driftVx * step;
+            inst.y += inst.driftVy * step;
             if (inst.age >= inst.duration) {
                 swapRemove(i);
             }
@@ -139,7 +170,7 @@ public final class VfxFlipbookEngine {
             if (Math.abs(scale - 1.0) > 0.001) {
                 g.scale(scale, scale);
             }
-            g.setGlobalAlpha(fade);
+            g.setGlobalAlpha(fade * inst.maxAlpha);
             g.setGlobalBlendMode(BlendMode.SRC_OVER);
             double half = inst.size * 0.5;
             g.drawImage(inst.frames[idx], -half, -half, inst.size, inst.size);
@@ -179,6 +210,9 @@ public final class VfxFlipbookEngine {
         double fps = 18.0;
         double rotationDeg;
         BlendMode blendMode = BlendMode.SRC_OVER;
+        double maxAlpha = 1.0;
+        double driftVx;
+        double driftVy;
         double age;
         double duration = 0.5;
         boolean singleFrameBurst;
@@ -191,6 +225,9 @@ public final class VfxFlipbookEngine {
             fps = 18.0;
             rotationDeg = 0.0;
             blendMode = BlendMode.SRC_OVER;
+            maxAlpha = 1.0;
+            driftVx = 0.0;
+            driftVy = 0.0;
             age = 0.0;
             duration = 0.5;
             singleFrameBurst = false;

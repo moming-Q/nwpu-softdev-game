@@ -45,22 +45,22 @@ class V05IndieOverhaulTest {
     @Test
     void perLevelPlatformAnchorsAlignAllThreeDecksAndMoveLevel3BeaconOutOfPillar() {
         BattleCanvasView.PlatformAnchor a1 = BattleCanvasView.resolvePlatformAnchor(1);
-        assertEquals(78.0, a1.beaconX(), 0.001);
-        assertEquals(370.0, a1.beaconY(), 0.001);
-        assertEquals(212.0, a1.captainX(), 0.001);
-        assertEquals(370.0, a1.captainY(), 0.001);
+        assertEquals(132.0, a1.beaconX(), 0.001);
+        assertEquals(518.0, a1.beaconY(), 0.001);
+        assertEquals(248.0, a1.captainX(), 0.001);
+        assertEquals(292.0, a1.captainY(), 0.001);
 
         BattleCanvasView.PlatformAnchor a2 = BattleCanvasView.resolvePlatformAnchor(2);
-        assertEquals(72.0, a2.beaconX(), 0.001);
-        assertEquals(400.0, a2.beaconY(), 0.001);
-        assertEquals(212.0, a2.captainX(), 0.001);
-        assertEquals(400.0, a2.captainY(), 0.001);
+        assertEquals(132.0, a2.beaconX(), 0.001);
+        assertEquals(518.0, a2.beaconY(), 0.001);
+        assertEquals(262.0, a2.captainX(), 0.001);
+        assertEquals(280.0, a2.captainY(), 0.001);
 
         BattleCanvasView.PlatformAnchor a3 = BattleCanvasView.resolvePlatformAnchor(3);
-        assertEquals(112.0, a3.beaconX(), 0.001);
-        assertEquals(412.0, a3.beaconY(), 0.001);
-        assertEquals(228.0, a3.captainX(), 0.001);
-        assertEquals(414.0, a3.captainY(), 0.001);
+        assertEquals(132.0, a3.beaconX(), 0.001);
+        assertEquals(518.0, a3.beaconY(), 0.001);
+        assertEquals(276.0, a3.captainX(), 0.001);
+        assertEquals(306.0, a3.captainY(), 0.001);
     }
 
     @Test
@@ -161,9 +161,9 @@ class V05IndieOverhaulTest {
         EnemyView mite = l1Arena.snapshotEnemies().stream().findFirst().orElseThrow();
         assertEquals(116, mite.maxHp(), "1-1 灰螨血量应比 v0.4 (93) 提升 +25% 至 116");
 
-        // 塔罗手牌尺寸契约（90×128，6 张居中 345..935）
+        // 塔罗手牌尺寸契约（90×122 压紧托盘露出战斗路面，6 张居中 345..935）
         assertEquals(90.0, TacticalHudRenderer.CARD_WIDTH, 0.001);
-        assertEquals(128.0, TacticalHudRenderer.CARD_HEIGHT, 0.001);
+        assertEquals(122.0, TacticalHudRenderer.CARD_HEIGHT, 0.001);
         assertEquals(345.0, TacticalHudRenderer.CARD_START_X, 0.001);
     }
 
@@ -280,9 +280,9 @@ class V05IndieOverhaulTest {
     @Test
     void vanguardScaleConsistencyAirTiltSmoothnessAndBossAttackAnimLinkageWork() {
         // P1: 阿锈三态绘制框精确校准（脚底对齐 y+22，攻击态不缩水）
-        assertEquals(158.0, SpriteRenderer.resolveLowerVanguardDrawSize(SpriteRenderer.VanguardAnimState.RUN), 0.001);
-        assertEquals(130.0, SpriteRenderer.resolveLowerVanguardDrawSize(SpriteRenderer.VanguardAnimState.IDLE), 0.001);
-        assertEquals(220.0, SpriteRenderer.resolveLowerVanguardDrawSize(SpriteRenderer.VanguardAnimState.ATTACK), 0.001);
+        assertEquals(138.0, SpriteRenderer.resolveLowerVanguardDrawSize(SpriteRenderer.VanguardAnimState.RUN), 0.001);
+        assertEquals(138.0, SpriteRenderer.resolveLowerVanguardDrawSize(SpriteRenderer.VanguardAnimState.IDLE), 0.001);
+        assertEquals(226.0, SpriteRenderer.resolveLowerVanguardDrawSize(SpriteRenderer.VanguardAnimState.ATTACK), 0.001);
 
         // P2: 滞空倾角在 vy=-10 附近完全连续（彻底消除 -4° <-> +5° 跳变抽搐）且钳制在 [-5°, +5°]
         double below = BattleCanvasView.computeTargetAirTiltDeg(-11.0);

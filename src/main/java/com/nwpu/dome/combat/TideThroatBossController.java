@@ -38,6 +38,9 @@ public final class TideThroatBossController {
 
     public static final int BOSS_DEF_ID = 5;
     public static final double BOSS_RADIUS = 46.0;
+    public static final double BATTLEFIELD_WIDTH = 1280.0;
+    public static final double BOSS_STAND_X_RATIO = 0.66;
+    public static final double BOSS_STAND_X = BATTLEFIELD_WIDTH * BOSS_STAND_X_RATIO;
 
     public static final double PHASE_2_HP_RATIO = 0.70;
     public static final double PHASE_3_HP_RATIO = 0.35;
@@ -57,6 +60,10 @@ public final class TideThroatBossController {
     public static final double PHASE_3_SPEED_MULTIPLIER = 1.55;
     public static final double CHARGING_SPEED_FACTOR = 0.25;
     public static final double SLOW_SPEED_FACTOR = 0.50;
+    /** v0.7.4 Boss 登场防误伤/霸体保护窗口（秒）。 */
+    public static final double SPAWN_PROTECTION_SECONDS = 0.60;
+    /** v0.7.4 Boss 单次受击最大血量占比上限（防止极端叠加/递归造成一帧秒杀）。 */
+    public static final double MAX_SINGLE_HIT_HP_RATIO = 0.25;
 
     public static final int PHASE_3_SHIELD_HP = 260;
     public static final double SHIELD_BREAK_MULTIPLIER = 1.40;
@@ -104,6 +111,7 @@ public final class TideThroatBossController {
     private double chargeCooldownTimer;
     private double chargeRemaining;
     private double exposedRemaining;
+    private double spawnProtectionRemaining;
     private double summonTimer;
     private int shieldHp;
     private int interruptCount;
@@ -131,8 +139,10 @@ public final class TideThroatBossController {
         this.chargeCooldownTimer = 0.0;
         this.chargeRemaining = 0.0;
         this.exposedRemaining = 0.0;
+        this.spawnProtectionRemaining = SPAWN_PROTECTION_SECONDS;
         this.summonTimer = PHASE_2_SUMMON_INTERVAL;
         this.shieldHp = 0;
+        this.totalSummonedCount = 0;
         this.interruptFeedbackRemaining = 0.0;
         this.pendingSummons.clear();
         this.boss.setShielded(false);
@@ -149,6 +159,7 @@ public final class TideThroatBossController {
         this.chargeCooldownTimer = 0.0;
         this.chargeRemaining = 0.0;
         this.exposedRemaining = 0.0;
+        this.spawnProtectionRemaining = 0.0;
         this.shieldHp = 0;
         this.interruptFeedbackRemaining = 0.0;
         this.pendingSummons.clear();
@@ -160,6 +171,10 @@ public final class TideThroatBossController {
 
     public boolean isBoss(EnemyEntity enemy) {
         return enemy != null && boss != null && enemy.getId() == boss.getId();
+    }
+
+    public boolean isSpawnProtected() {
+        return spawnProtectionRemaining > 0.0;
     }
 
     public boolean isPublishingPhaseEvent() {
@@ -263,6 +278,7 @@ public final class TideThroatBossController {
         }
 
         exposedRemaining = Math.max(0.0, exposedRemaining - dt);
+        spawnProtectionRemaining = Math.max(0.0, spawnProtectionRemaining - dt);
 
         // 二、三阶段持续周期召唤灰螨与闪蛾援军
         if (bossPhase >= 2 && totalSummonedCount < MAX_TOTAL_SUMMONS) {
@@ -278,8 +294,8 @@ public final class TideThroatBossController {
             }
         }
 
-        // 推进 Boss 向防线移动（眩晕时静止，蓄力期减速 0.25x）
-        if (!boss.isStunned() && dt > 0.0 && boss.getX() > BeaconManager.DEFENSE_LINE_X) {
+        // 推进 Boss 向战场 66% 站位线移动并停驻战斗（眩晕时静止，蓄力期减速 0.25x）
+        if (!boss.isStunned() && dt > 0.0 && boss.getX() > BOSS_STAND_X) {
             double speed = boss.getSpeed() * speedMultiplierForPhase(bossPhase);
             if (boss.isSlowed()) {
                 speed *= SLOW_SPEED_FACTOR;
@@ -287,7 +303,7 @@ public final class TideThroatBossController {
             if (charging) {
                 speed *= CHARGING_SPEED_FACTOR;
             }
-            double travel = Math.min(speed * dt, boss.getX() - BeaconManager.DEFENSE_LINE_X);
+            double travel = Math.min(speed * dt, boss.getX() - BOSS_STAND_X);
             boss.move(-travel, 0.0);
         }
 
@@ -371,6 +387,10 @@ public final class TideThroatBossController {
         if (!isBoss(enemy) || !enemy.isAlive() || baseAmount <= 0) {
             return new BossDamageResolution(0, Math.max(0, baseAmount), false);
         }
+        if (spawnProtectionRemaining > 0.0) {
+            return new BossDamageResolution(0, 0, false);
+        }
+        int singleHitCap = Math.max(1, (int) Math.round(boss.getMaxHp() * MAX_SINGLE_HIT_HP_RATIO));
 
         if (shieldHp > 0 && boss.isShielded()) {
             boolean breaker = element == Element.PURIFY_HEAT
@@ -387,7 +407,7 @@ public final class TideThroatBossController {
                 exposedRemaining = Math.max(exposedRemaining, INTERRUPT_EXPOSED_SECONDS);
                 int overflow = Math.max(0, incoming - absorbed);
                 int hpDamage = overflow > 0
-                        ? Math.max(1, (int) Math.round(overflow * EXPOSED_DAMAGE_MULTIPLIER))
+                        ? Math.min(singleHitCap, Math.max(1, (int) Math.round(overflow * EXPOSED_DAMAGE_MULTIPLIER)))
                         : 0;
                 eventBus.publish(new GameEvent.BreakStrikeTriggered(
                         boss.getId(),
@@ -401,11 +421,11 @@ public final class TideThroatBossController {
         }
 
         if (exposedRemaining > 0.0) {
-            int bonus = Math.max(1, (int) Math.round(baseAmount * EXPOSED_DAMAGE_MULTIPLIER));
+            int bonus = Math.min(singleHitCap, Math.max(1, (int) Math.round(baseAmount * EXPOSED_DAMAGE_MULTIPLIER)));
             return new BossDamageResolution(0, bonus, false);
         }
 
-        return new BossDamageResolution(0, baseAmount, false);
+        return new BossDamageResolution(0, Math.min(singleHitCap, baseAmount), false);
     }
 
     private void restoreBossState() {

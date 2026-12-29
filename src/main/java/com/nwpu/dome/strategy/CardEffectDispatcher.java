@@ -32,6 +32,7 @@ public final class CardEffectDispatcher {
     private final EventBus eventBus;
     private final ConfigRepository config;
     private boolean enhancedCombatMode;
+    private double cardDamageMultiplier = 1.0;
 
     public CardEffectDispatcher(EventBus eventBus, ConfigRepository config) {
         this.eventBus = Objects.requireNonNull(eventBus, "eventBus 不能为空");
@@ -45,6 +46,17 @@ public final class CardEffectDispatcher {
 
     public boolean isEnhancedCombatMode() {
         return enhancedCombatMode;
+    }
+
+    /** 设置纯策略模式等专属卡牌伤害倍率（默认 1.0，绝不污染双层同控）。 */
+    public void setCardDamageMultiplier(double multiplier) {
+        if (Double.isFinite(multiplier) && multiplier > 0.0) {
+            this.cardDamageMultiplier = multiplier;
+        }
+    }
+
+    public double getCardDamageMultiplier() {
+        return cardDamageMultiplier;
     }
 
     /**
@@ -147,26 +159,28 @@ public final class CardEffectDispatcher {
         return resolveEffectiveRadius(card.element(), card.level(), enhancedCombatMode);
     }
 
-    /** 计算单张卡的有效伤害（关闭实战模式时严格等于原配置值；开启后 L2=2.2x、L3>=4.6x L1 基准）。 */
+    /** 计算单张卡的有效伤害（关闭实战模式时严格等于原配置值；开启后 L2=2.2x、L3>=4.6x L1 基准，再乘纯策略倍率）。 */
     public int effectiveDamageFor(CardDef card) {
         if (card == null) {
             return 0;
         }
+        double raw;
         if (!enhancedCombatMode || card.level() <= 1) {
-            return Math.max(0, (int) Math.round(card.powerValue()));
+            raw = Math.max(0.0, card.powerValue());
+        } else {
+            CardDef l1Base = findLevelOneBaseline(card.element());
+            double l1Power = l1Base != null && l1Base.powerValue() > 0.0
+                    ? l1Base.powerValue()
+                    : defaultL1Power(card.element());
+            if (card.level() == 2) {
+                raw = Math.max(card.powerValue(), l1Power * ENHANCED_L2_DAMAGE_MULT);
+            } else {
+                double branchRatio = card.powerValue() / Math.max(1.0, l1Power);
+                double l3Mult = ENHANCED_L3_DAMAGE_MULT + Math.max(0.0, branchRatio - 2.6) * 0.6;
+                raw = Math.max(card.powerValue(), l1Power * l3Mult);
+            }
         }
-        CardDef l1Base = findLevelOneBaseline(card.element());
-        double l1Power = l1Base != null && l1Base.powerValue() > 0.0
-                ? l1Base.powerValue()
-                : defaultL1Power(card.element());
-        if (card.level() == 2) {
-            double scaled = Math.max(card.powerValue(), l1Power * ENHANCED_L2_DAMAGE_MULT);
-            return Math.max(0, (int) Math.round(scaled));
-        }
-        double branchRatio = card.powerValue() / Math.max(1.0, l1Power);
-        double l3Mult = ENHANCED_L3_DAMAGE_MULT + Math.max(0.0, branchRatio - 2.6) * 0.6;
-        double scaled = Math.max(card.powerValue(), l1Power * l3Mult);
-        return Math.max(0, (int) Math.round(scaled));
+        return Math.max(0, (int) Math.round(raw * cardDamageMultiplier));
     }
 
     /** 计算单张卡的有效控场时长（开启实战模式后 L2 >= 1.35x L1、L3 >= 1.65x L1）。 */

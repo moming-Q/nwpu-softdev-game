@@ -84,6 +84,9 @@ public final class AudioEngine {
     public static final String SFX_UI_CLICK = "audio/sfx_ui_click.wav";
     public static final String SFX_AUGMENT_OPEN = "audio/sfx_augment_open.wav";
     public static final String SFX_AUGMENT_PICK = "audio/sfx_augment_pick.wav";
+    public static final String SFX_BEACON_ALERT = "audio/sfx_beacon_alert.wav";
+    public static final String SFX_HEAVY_SLASH = "audio/sfx_heavy_slash.wav";
+    public static final String SFX_BOSS_ULT = "audio/sfx_boss_ult.wav";
 
     /** 全部 6 首无损原创配乐键名清单。 */
     public static final List<String> KNOWN_BGM_KEYS = List.of(
@@ -114,7 +117,10 @@ public final class AudioEngine {
             SFX_UI_HOVER,
             SFX_UI_CLICK,
             SFX_AUGMENT_OPEN,
-            SFX_AUGMENT_PICK
+            SFX_AUGMENT_PICK,
+            SFX_BEACON_ALERT,
+            SFX_HEAVY_SLASH,
+            SFX_BOSS_ULT
     );
 
     private final Map<String, AudioClip> sfxCache = new HashMap<>();
@@ -699,6 +705,33 @@ public final class AudioEngine {
         }
         String key = resolveAvailableUiSfxKey(SFX_AUGMENT_PICK, AssetKeys.SFX_CARD_MERGE);
         playUiScaledSfx(key, 0.85, 1.0);
+    }
+
+    /** 播放前哨信标受击警示音（优先 {@link #SFX_BEACON_ALERT}）。 */
+    public void playBeaconAlertSfx() {
+        if (muted) {
+            return;
+        }
+        String key = resolveAvailableUiSfxKey(SFX_BEACON_ALERT, AssetKeys.SFX_SONIC_INTERRUPT);
+        playUiScaledSfx(key, 0.82, 1.0);
+    }
+
+    /** 播放阿锈第 3 段蓄力重劈终结音效（优先 {@link #SFX_HEAVY_SLASH}）。 */
+    public void playHeavySlashSfx() {
+        if (muted) {
+            return;
+        }
+        String key = resolveAvailableUiSfxKey(SFX_HEAVY_SLASH, AssetKeys.SFX_MELEE_SLASH);
+        playUiScaledSfx(key, 1.0, SFX_HEAVY_SLASH.equals(key) ? 1.0 : 0.78);
+    }
+
+    /** 播放潮喉 Boss 蓄力光束重炮爆发拟音（优先 {@link #SFX_BOSS_ULT}，回落 {@link #SFX_IMPACT_BOOM}）。 */
+    public void playBossUltSfx() {
+        if (muted) {
+            return;
+        }
+        String key = resolveAvailableUiSfxKey(SFX_BOSS_ULT, SFX_IMPACT_BOOM);
+        playUiScaledSfx(key, 1.0, 1.0);
     }
 
     private String resolveAvailableUiSfxKey(String preferredKey, String fallbackKey) {

@@ -13,6 +13,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -100,6 +101,13 @@ public final class AssetManager {
     public static final String UI_CUTIN_TITLE_BEACON = "ui/cutin_title_beacon.png";
     public static final String UI_CUTIN_TITLE_MOSS = "ui/cutin_title_moss.png";
 
+    /** v0.7.4 新增 UI 与动作表热插拔键（不改动 KNOWN_FLOW_UI_KEYS 的 11 项冻结断言）。 */
+    public static final String UI_AUGMENT_CARD_FRAME_VERTICAL = "ui/augment_card_frame_vertical.png";
+    public static final String UI_AUGMENT_CARD_FRAME_VERTICAL_HOVER = "ui/augment_card_frame_vertical_hover.png";
+    public static final String UI_CARD_BACK_DOME = "ui/card_back_dome.png";
+    public static final String SHEET_BEACON_TOWER = "sprites/beacon_tower_sheet.png";
+    public static final String SHEET_VANGUARD_HEAVY = "sprites/pioneer_vanguard_heavy_sheet.png";
+
     /** 全部 Flow UI 美术热插拔槽位清单。 */
     public static final List<String> KNOWN_FLOW_UI_KEYS = List.of(
             UI_TITLE_LOGO,
@@ -135,7 +143,9 @@ public final class AssetManager {
             SHEET_ENEMY_SPORE_RAT,
             SHEET_ENEMY_RUST_HOUND,
             SHEET_BOSS_TIDE_THROAT_WALK,
-            SHEET_BOSS_TIDE_THROAT_CHARGE
+            SHEET_BOSS_TIDE_THROAT_CHARGE,
+            SHEET_BEACON_TOWER,
+            SHEET_VANGUARD_HEAVY
     );
 
     /** 图标、背景、Cut-in 立绘与动作表预加载清单（仅缓存原图，缺图静默跳过）。 */
@@ -180,7 +190,13 @@ public final class AssetManager {
             UI_CUTIN_BANNER_BG,
             UI_CUTIN_TITLE_PURIFY,
             UI_CUTIN_TITLE_BEACON,
-            UI_CUTIN_TITLE_MOSS
+            UI_CUTIN_TITLE_MOSS,
+            UI_AUGMENT_CARD_FRAME_VERTICAL,
+            UI_AUGMENT_CARD_FRAME_VERTICAL_HOVER,
+            UI_CARD_BACK_DOME,
+            SHEET_BEACON_TOWER,
+            SHEET_VANGUARD_HEAVY,
+            VfxFlipbookEngine.VFX_BOSS_SAND_WAVE
     );
 
     /** 15 套高精手绘 RGBA VFX 贴图与序列帧预加载清单（启动阶段自动切帧缓存，实战零卡顿）。 */
@@ -199,7 +215,12 @@ public final class AssetManager {
             VfxFlipbookEngine.VFX_PARRY_FLASH,
             VfxFlipbookEngine.VFX_BEACON_SHIELD_LOOP,
             VfxFlipbookEngine.VFX_WIND_VORTEX,
-            VfxFlipbookEngine.VFX_BLADE_ENCHANT_LOOP
+            VfxFlipbookEngine.VFX_BLADE_ENCHANT_LOOP,
+            VfxFlipbookEngine.VFX_SLASH_COMBO1,
+            VfxFlipbookEngine.VFX_SLASH_COMBO2,
+            VfxFlipbookEngine.VFX_SLASH_COMBO3,
+            VfxFlipbookEngine.VFX_ENEMY_DEATH_DISSOLVE,
+            VfxFlipbookEngine.VFX_BOSS_CHARGE_LOOP
     );
 
     /** 全部已知场景分层、角色、设施、怪物及 Boss 砸地逻辑贴图键名（共 12 项）。 */
@@ -222,6 +243,8 @@ public final class AssetManager {
     private final Map<String, Image> hitFlashCache = new HashMap<>();
     private final Map<String, Image> blackSilhouetteCache = new HashMap<>();
     private final Map<String, Image> cyanSilhouetteCache = new HashMap<>();
+    private final Map<String, Image> redSilhouetteCache = new HashMap<>();
+    private final Map<String, Image> charcoalSilhouetteCache = new HashMap<>();
     private final Map<String, Image[]> spriteSheetCache = new HashMap<>();
     private final Map<String, Image[]> spriteSheetHitFlashCache = new HashMap<>();
     private final Map<String, Image[]> spriteSheetBlackSilhouetteCache = new HashMap<>();
@@ -229,11 +252,18 @@ public final class AssetManager {
     private final Map<String, Image[]> autoFlipbookCache = new HashMap<>();
     private final Map<String, Image[]> autoFlipbookHitFlashCache = new HashMap<>();
     private final Map<String, Image[]> autoFlipbookCyanSilhouetteCache = new HashMap<>();
+    private final Map<String, Image[]> autoFlipbookRedSilhouetteCache = new HashMap<>();
+    private final Map<String, Image[]> autoFlipbookCharcoalSilhouetteCache = new HashMap<>();
+    private final Map<String, Double> footBaselineRatioCache = new ConcurrentHashMap<>();
     /** 16:9 专属大招宽幅特效（不纳入自动方格切帧列表，避免 1.78 宽高比误切 2 帧）。 */
     private static final List<String> KNOWN_ULTIMATE_VFX_KEYS = List.of(
             VfxFlipbookEngine.VFX_ULT_PURIFY,
             VfxFlipbookEngine.VFX_ULT_BEACON,
-            VfxFlipbookEngine.VFX_ULT_MOSS
+            VfxFlipbookEngine.VFX_ULT_MOSS,
+            VfxFlipbookEngine.VFX_ULT_PURIFY_SHEET,
+            VfxFlipbookEngine.VFX_ULT_BEACON_SHEET,
+            VfxFlipbookEngine.VFX_ULT_MOSS_SHEET,
+            VfxFlipbookEngine.VFX_BOSS_ULT_BEAM
     );
     private Image softGlowOrb;
     private Image painterlyCloudPuff;
@@ -368,6 +398,85 @@ public final class AssetManager {
             spriteSheetHitFlashCache.put(cacheKey, null);
             return Optional.empty();
         }
+    }
+
+    /**
+     * 计算某贴图或水平自动切片精灵表全部帧的统一脚底基线比例（{@code (lowestFootRow + 1.0) / frameHeight}）。
+     * 自下而上扫描每帧首个 {@code alpha >= 64} 像素数 {@code >= 3} 的行，取所有帧中最靠下的行号，
+     * 使同物种全部帧共享同一纵向对齐偏移，彻底消除帧间上下跳动。
+     */
+    public double getUnifiedFootBaselineRatio(String assetKey, boolean autoFlipbook) {
+        if (assetKey == null || assetKey.isBlank()) {
+            return 1.0;
+        }
+        String cacheKey = (autoFlipbook ? "sheet:" : "img:") + assetKey;
+        Double cached = footBaselineRatioCache.get(cacheKey);
+        if (cached != null) {
+            return cached;
+        }
+        double ratio = 1.0;
+        if (autoFlipbook) {
+            Optional<Image[]> framesOpt = getAutoFlipbookFrames(assetKey);
+            if (framesOpt.isPresent()) {
+                ratio = computeUnifiedFootBaselineRatio(framesOpt.get());
+            }
+        } else {
+            Optional<Image> imgOpt = getImage(assetKey);
+            if (imgOpt.isPresent()) {
+                ratio = computeUnifiedFootBaselineRatio(new Image[]{imgOpt.get()});
+            }
+        }
+        footBaselineRatioCache.put(cacheKey, ratio);
+        return ratio;
+    }
+
+    /**
+     * 纯函数：计算给定帧数组的统一脚底基线比例（取全帧中 {@code alpha >= 64} 且计数 {@code >= 3} 的最底行）。
+     * 无有效像素或图像为空时安全返回 {@code 1.0}。
+     */
+    public static double computeUnifiedFootBaselineRatio(Image[] frames) {
+        if (frames == null || frames.length == 0) {
+            return 1.0;
+        }
+        int lowestRow = -1;
+        int refHeight = 0;
+        for (Image frame : frames) {
+            if (frame == null) {
+                continue;
+            }
+            int w = (int) frame.getWidth();
+            int h = (int) frame.getHeight();
+            if (w <= 0 || h <= 0) {
+                continue;
+            }
+            PixelReader reader = frame.getPixelReader();
+            if (reader == null) {
+                continue;
+            }
+            refHeight = h;
+            for (int y = h - 1; y >= 0; y--) {
+                int opaque = 0;
+                for (int x = 0; x < w; x++) {
+                    int alpha = (reader.getArgb(x, y) >>> 24) & 0xFF;
+                    if (alpha >= 64) {
+                        opaque++;
+                        if (opaque >= 3) {
+                            break;
+                        }
+                    }
+                }
+                if (opaque >= 3) {
+                    if (y > lowestRow) {
+                        lowestRow = y;
+                    }
+                    break;
+                }
+            }
+        }
+        if (lowestRow < 0 || refHeight <= 0) {
+            return 1.0;
+        }
+        return (lowestRow + 1.0) / refHeight;
     }
 
     /**
@@ -934,7 +1043,14 @@ public final class AssetManager {
         for (String key : KNOWN_ULTIMATE_VFX_KEYS) {
             if (getImage(key).isPresent()) {
                 loaded++;
+                if (key.endsWith("_sheet.png")) {
+                    getSpriteSheetFrames(key, 8);
+                }
             }
+        }
+        if (getImage(VfxFlipbookEngine.VFX_CARD_LAND_PULSE_SHEET).isPresent()) {
+            loaded++;
+            getSpriteSheetFrames(VfxFlipbookEngine.VFX_CARD_LAND_PULSE_SHEET, 6);
         }
         return loaded;
     }
@@ -979,6 +1095,90 @@ public final class AssetManager {
             frames[i] = frame;
         }
         return frames;
+    }
+
+    /**
+     * 获取某贴图的预生成“受击猩红剪影帧”（{@code #EF3848}，供前哨信标受击红闪零 ColorAdjust 绘制）。
+     */
+    public Optional<Image> getRedSilhouetteImage(String assetKey) {
+        if (assetKey == null || assetKey.isBlank()) {
+            return Optional.empty();
+        }
+        if (redSilhouetteCache.containsKey(assetKey)) {
+            return Optional.ofNullable(redSilhouetteCache.get(assetKey));
+        }
+        Optional<Image> baseOpt = getImage(assetKey);
+        if (baseOpt.isEmpty()) {
+            redSilhouetteCache.put(assetKey, null);
+            return Optional.empty();
+        }
+        Image red = buildTintedSilhouette(baseOpt.get(), 0.94, 0.22, 0.28, 0.92);
+        redSilhouetteCache.put(assetKey, red);
+        return Optional.of(red);
+    }
+
+    /** 获取自动切帧精灵表对应的预烘焙“受击猩红剪影帧”数组（零 ColorAdjust）。 */
+    public Optional<Image[]> getAutoFlipbookRedSilhouetteFrames(String assetKey) {
+        if (assetKey == null || assetKey.isBlank()) {
+            return Optional.empty();
+        }
+        if (autoFlipbookRedSilhouetteCache.containsKey(assetKey)) {
+            return Optional.ofNullable(autoFlipbookRedSilhouetteCache.get(assetKey));
+        }
+        Optional<Image[]> framesOpt = getAutoFlipbookFrames(assetKey);
+        if (framesOpt.isEmpty() || framesOpt.get().length == 0) {
+            autoFlipbookRedSilhouetteCache.put(assetKey, null);
+            return Optional.empty();
+        }
+        Image[] src = framesOpt.get();
+        Image[] out = new Image[src.length];
+        for (int i = 0; i < src.length; i++) {
+            out[i] = buildTintedSilhouette(src[i], 0.94, 0.22, 0.28, 0.92);
+        }
+        autoFlipbookRedSilhouetteCache.put(assetKey, out);
+        return Optional.of(out);
+    }
+
+    /**
+     * 获取某贴图的预生成“深炭黑剪影帧”（{@code #1A242B}，供第 5 项小怪阵亡化烟消散零 ColorAdjust 绘制）。
+     */
+    public Optional<Image> getDarkCharcoalSilhouetteImage(String assetKey) {
+        if (assetKey == null || assetKey.isBlank()) {
+            return Optional.empty();
+        }
+        if (charcoalSilhouetteCache.containsKey(assetKey)) {
+            return Optional.ofNullable(charcoalSilhouetteCache.get(assetKey));
+        }
+        Optional<Image> baseOpt = getImage(assetKey);
+        if (baseOpt.isEmpty()) {
+            charcoalSilhouetteCache.put(assetKey, null);
+            return Optional.empty();
+        }
+        Image charcoal = buildTintedSilhouette(baseOpt.get(), 0.10, 0.14, 0.17, 0.96);
+        charcoalSilhouetteCache.put(assetKey, charcoal);
+        return Optional.of(charcoal);
+    }
+
+    /** 获取自动切帧精灵表对应的预烘焙“深炭黑剪影帧”数组（零 ColorAdjust）。 */
+    public Optional<Image[]> getAutoFlipbookDarkCharcoalSilhouetteFrames(String assetKey) {
+        if (assetKey == null || assetKey.isBlank()) {
+            return Optional.empty();
+        }
+        if (autoFlipbookCharcoalSilhouetteCache.containsKey(assetKey)) {
+            return Optional.ofNullable(autoFlipbookCharcoalSilhouetteCache.get(assetKey));
+        }
+        Optional<Image[]> framesOpt = getAutoFlipbookFrames(assetKey);
+        if (framesOpt.isEmpty() || framesOpt.get().length == 0) {
+            autoFlipbookCharcoalSilhouetteCache.put(assetKey, null);
+            return Optional.empty();
+        }
+        Image[] src = framesOpt.get();
+        Image[] out = new Image[src.length];
+        for (int i = 0; i < src.length; i++) {
+            out[i] = buildTintedSilhouette(src[i], 0.10, 0.14, 0.17, 0.96);
+        }
+        autoFlipbookCharcoalSilhouetteCache.put(assetKey, out);
+        return Optional.of(out);
     }
 
     /**

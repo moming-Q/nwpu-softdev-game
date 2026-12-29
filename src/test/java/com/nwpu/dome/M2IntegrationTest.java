@@ -82,20 +82,22 @@ class M2IntegrationTest {
         bus.subscribe(GameEvent.AreaEffectRequest.class, areaRequests::add);
 
         assertEquals(strategy.blueDust(), world.blueDust());
-        assertEquals(10, world.nextDrawCost());
+        assertEquals(20, world.nextDrawCost());
         assertEquals(strategy.ashMark(), world.ashMark());
         assertEquals(0, world.ultimatePoints());
         assertEquals(strategy.suppressorCount(), world.suppressorCount());
 
-        // 1. 首次抽牌验证蓝尘扣减与抽牌费用 10 -> 12 递增
+        // 1. 首次抽牌验证紧急补给固定 20 蓝尘扣减并进入冷却
         int dustBeforeDraw = world.blueDust();
         strategy.handle(new Command.DrawCard(), world);
-        assertEquals(dustBeforeDraw - 10, world.blueDust());
+        assertEquals(dustBeforeDraw - 20, world.blueDust());
         assertEquals(strategy.blueDust(), world.blueDust());
-        assertEquals(12, world.nextDrawCost());
+        assertEquals(20, world.nextDrawCost());
         assertEquals(1, world.handCards().size());
+        assertEquals(UpperStrategySystem.EMERGENCY_SUPPLY_COOLDOWN_SECONDS,
+                strategy.getEmergencySupplyCooldownRemaining(), 1e-9);
 
-        // 2. 通过 EnemyKilled 补足蓝尘，循环抽牌直至合成 1 -> 2 级并验证大招点数增加
+        // 2. 通过 EnemyKilled 补足蓝尘，推进冷却并循环抽牌直至合成 1 -> 2 级并验证大招点数增加
         int ultimateBeforeMerge = world.ultimatePoints();
         boolean mergedToLevel2 = false;
         for (int attempt = 0; attempt < 24 && !mergedToLevel2; attempt++) {
@@ -125,6 +127,7 @@ class M2IntegrationTest {
                 strategy.handle(new Command.CastCard(hand.getFirst().slotIndex(), 640.0, 480.0, false), world);
             } else {
                 ensureBlueDust(bus, world, world.nextDrawCost() + 20);
+                strategy.update(UpperStrategySystem.EMERGENCY_SUPPLY_COOLDOWN_SECONDS, world);
                 strategy.handle(new Command.DrawCard(), world);
             }
         }
@@ -146,6 +149,7 @@ class M2IntegrationTest {
                 strategy.handle(new Command.CastCard(world.handCards().getFirst().slotIndex(), 640.0, 480.0, false), world);
             } else {
                 ensureBlueDust(bus, world, world.nextDrawCost() + 20);
+                strategy.update(UpperStrategySystem.EMERGENCY_SUPPLY_COOLDOWN_SECONDS, world);
                 strategy.handle(new Command.DrawCard(), world);
             }
         }
@@ -170,6 +174,7 @@ class M2IntegrationTest {
                 strategy.handle(new Command.CastCard(world.handCards().getFirst().slotIndex(), 640.0, 480.0, false), world);
             } else {
                 ensureBlueDust(bus, world, world.nextDrawCost() + 20);
+                strategy.update(UpperStrategySystem.EMERGENCY_SUPPLY_COOLDOWN_SECONDS, world);
                 strategy.handle(new Command.DrawCard(), world);
             }
         }

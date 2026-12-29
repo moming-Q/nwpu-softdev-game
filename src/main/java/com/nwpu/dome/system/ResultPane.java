@@ -47,6 +47,19 @@ public final class ResultPane extends BorderPane {
                       Runnable onRetry,
                       Runnable onAgain,
                       Runnable onMenu) {
+        this(result, session, saved, saveError, 0, null, false, onRetry, onAgain, onMenu);
+    }
+
+    public ResultPane(MatchResult result,
+                      UserSession session,
+                      boolean saved,
+                      String saveError,
+                      int endlessWaveReached,
+                      EndlessRecordStore.EndlessRecord endlessBest,
+                      boolean newEndlessRecord,
+                      Runnable onRetry,
+                      Runnable onAgain,
+                      Runnable onMenu) {
         this.onAgain = onAgain;
         this.onMenu = onMenu;
         getStyleClass().add("m4-root");
@@ -56,8 +69,11 @@ public final class ResultPane extends BorderPane {
         getChildren().add(0, backdrop);
 
         boolean win = result.victory();
+        boolean endlessMode = endlessWaveReached > 0;
 
-        Label kicker = new Label(win ? "CHRONICLE SEALED  ·  SIGNAL RESTORED" : "CHRONICLE SEALED  ·  SIGNAL LOST");
+        Label kicker = new Label(endlessMode
+                ? (newEndlessRecord ? "ENDLESS ABYSS  ·  NEW RECORD" : "ENDLESS ABYSS  ·  RUN ENDED")
+                : (win ? "CHRONICLE SEALED  ·  SIGNAL RESTORED" : "CHRONICLE SEALED  ·  SIGNAL LOST"));
         kicker.getStyleClass().add("m4-serif-subtitle");
 
         // 优先加载 Flow 结算横幅（result_banner_win / result_banner_loss），缺失自动回落漆印标题
@@ -77,7 +93,10 @@ public final class ResultPane extends BorderPane {
             bannerNode = sealBadge;
         }
 
-        Label endingText = new Label(UiSupport.endingDescription(result.endingBranch()));
+        Label endingText = new Label(endlessMode
+                ? ("无尽止步于第 " + endlessWaveReached + " 波"
+                + (newEndlessRecord ? "  ·  ★ 刷新历史最高纪录！" : ""))
+                : UiSupport.endingDescription(result.endingBranch()));
         endingText.getStyleClass().add("m4-hero-lead");
         endingText.setWrapText(true);
         endingText.setMaxWidth(620);
@@ -100,13 +119,24 @@ public final class ResultPane extends BorderPane {
         }
 
         // 双列暗铜金细线手账数据
-        VBox leftLedger = new VBox(2,
+        EndlessRecordStore.EndlessRecord safeBest = endlessBest == null ? EndlessRecordStore.EndlessRecord.EMPTY : endlessBest;
+        VBox leftLedger = endlessMode
+                ? new VBox(2,
+                ledgerRow("存活波次", "第 " + endlessWaveReached + " 波"),
+                ledgerRow("历史最高波次", "第 " + Math.max(endlessWaveReached, safeBest.bestWave()) + " 波"),
+                ledgerRow("战斗时长", UiSupport.formatDuration(result.durationSeconds())))
+                : new VBox(2,
                 ledgerRow("最终得分", Integer.toString(result.finalScore())),
                 ledgerRow("剩余信标", String.valueOf(result.remainingBeaconHp())),
                 ledgerRow("卡牌记录", (result.cardStats() == null ? 0 : result.cardStats().size()) + " 种"));
         HBox.setHgrow(leftLedger, Priority.ALWAYS);
 
-        VBox rightLedger = new VBox(2,
+        VBox rightLedger = endlessMode
+                ? new VBox(2,
+                ledgerRow("最终得分", Integer.toString(result.finalScore())),
+                ledgerRow("历史最高分", Integer.toString(Math.max(result.finalScore(), safeBest.bestScore()))),
+                ledgerRow("最终灰纹", result.finalAshMark() + " / 100"))
+                : new VBox(2,
                 ledgerRow("战斗时长", UiSupport.formatDuration(result.durationSeconds())),
                 ledgerRow("最终灰纹", result.finalAshMark() + " / 100"),
                 ledgerRow("敌人记录", (result.enemyStats() == null ? 0 : result.enemyStats().size()) + " 种"));

@@ -43,7 +43,7 @@ class CombatArenaStubTest {
                 after.y() - before.y()
         );
 
-        assertEquals(68.0 * 0.5, distance, 1e-6,
+        assertEquals(56.0 * 0.5, distance, 1e-6,
                 "灰螨移动距离应符合配置速度");
     }
 

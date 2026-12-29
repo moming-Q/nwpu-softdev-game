@@ -7,6 +7,7 @@ import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
+import javafx.scene.control.CheckBox;
 import javafx.scene.control.ContentDisplay;
 import javafx.scene.control.Label;
 import javafx.scene.control.ToggleButton;
@@ -68,9 +69,21 @@ public final class LevelSelectPane extends BorderPane {
                            Runnable onBack,
                            Map<Integer, Integer> bestScoresByLevel,
                            Runnable onTutorial) {
+        this(configRepository, session, onLaunch, onBack, bestScoresByLevel, onTutorial, EndlessRecordStore.EndlessRecord.EMPTY);
+    }
+
+    public LevelSelectPane(ConfigRepository configRepository,
+                           UserSession session,
+                           Consumer<BattleRequest> onLaunch,
+                           Runnable onBack,
+                           Map<Integer, Integer> bestScoresByLevel,
+                           Runnable onTutorial,
+                           EndlessRecordStore.EndlessRecord endlessRecord) {
         getStyleClass().add("m4-root");
         setMinSize(0, 0);
         Map<Integer, Integer> safeBestScores = bestScoresByLevel == null ? Map.of() : bestScoresByLevel;
+        EndlessRecordStore.EndlessRecord safeEndless = endlessRecord == null
+                ? EndlessRecordStore.EndlessRecord.EMPTY : endlessRecord;
 
         this.backdrop = new CoverBackdropCanvas(CoverBackdropCanvas.ScrimMode.LEVEL_SHOWCASE);
         this.backdrop.setManaged(false);
@@ -156,17 +169,32 @@ public final class LevelSelectPane extends BorderPane {
         Label modeHeading = new Label("作战分工模式");
         modeHeading.getStyleClass().add("m4-section-title");
         ToggleGroup modeGroup = new ToggleGroup();
-        ToggleButton commander = buildModePill(modeGroup, "指挥官模式（推荐）",
-                "高台指挥 · 阿锈自动协同", true);
-        ToggleButton dualSync = buildModePill(modeGroup, "双线作战",
-                "双线作战：左手阿锈，右手 07，也可两人同机", false);
+        ToggleButton dualSync = buildModePill(modeGroup, "双层同控",
+                "核心玩法 · 推荐", true,
+                "左手阿锈近战弹反，右手 07 卡牌控场（本作核心体验）", true);
         ToggleButton upperOnly = buildModePill(modeGroup, "纯策略模式",
-                "纯策略模式 · 专精卡牌与灰纹（阿锈不出战）", false);
+                "独立挑战", false,
+                "回费×1.75 · 4.2s 抽牌 · 牌伤×1.45 · 信标×1.35（阿锈不出战）", false);
         modeGroup.selectedToggleProperty().addListener((obs, oldToggle, newToggle) -> {
             if (newToggle == null && oldToggle != null) {
                 oldToggle.setSelected(true);
             }
         });
+
+        // 角落次级辅助开关：AI 托管（默认关闭，仅双层同控下启用）
+        CheckBox aiAssistToggle = new CheckBox("AI 托管阿锈（休闲辅助）");
+        aiAssistToggle.getStyleClass().add("m4-muted");
+        aiAssistToggle.setStyle("-fx-font-size: 11.5px; -fx-text-fill: #9BB0C1;");
+        aiAssistToggle.setSelected(false);
+        aiAssistToggle.disableProperty().bind(dualSync.selectedProperty().not());
+        upperOnly.selectedProperty().addListener((obs, o, selected) -> {
+            if (selected) {
+                aiAssistToggle.setSelected(false);
+            }
+        });
+        HBox aiAssistRow = new HBox(aiAssistToggle);
+        aiAssistRow.setAlignment(Pos.CENTER_RIGHT);
+        aiAssistRow.setPadding(new Insets(2, 2, 0, 2));
 
         Label startError = UiSupport.errorLabel();
         Button launchBtn = UiSupport.primaryButton("踏 入 落 灰 原  ▸");
@@ -177,7 +205,7 @@ public final class LevelSelectPane extends BorderPane {
         VBox dossierPanel = new VBox(7,
                 dossierKicker, dossierTitle, dossierMeta, dossierScore, dossierTags,
                 dossierRuleNode,
-                modeHeading, commander, dualSync, upperOnly,
+                modeHeading, dualSync, upperOnly, aiAssistRow,
                 startError, launchBtn);
         dossierPanel.getStyleClass().addAll("m4-dossier-panel", "m4-dossier-gothic");
         dossierPanel.setPrefWidth(378);
@@ -213,6 +241,24 @@ public final class LevelSelectPane extends BorderPane {
                 routeRow.getChildren().add(buildDoubleRailConnector());
             }
         }
+        // 第 4 张入口卡片：无尽深渊（Endless Abyss）
+        routeRow.getChildren().add(buildDoubleRailConnector());
+        StackPane endlessNode = buildEndlessRouteNode(safeEndless, levelGroup, () -> {
+            backdrop.setBackgroundResource("/assets/bg/level_3_tide_abyss.png");
+            dossierTitle.setText("无尽深渊  [ENDLESS]");
+            dossierMeta.setText("无限波次 · 三关背景轮换 · 每 5 波强袭 Boss");
+            dossierScore.setText(safeEndless.bestWave() > 0
+                    ? ("最高存活 · 第 " + safeEndless.bestWave() + " 波  /  " + safeEndless.bestScore() + " 分")
+                    : "尚未挑战 · 等你刷新纪录");
+            dossierTags.getChildren().clear();
+            for (String tag : List.of("每波增幅三选一", "每2波信标+15%", "每5波潮喉 Boss")) {
+                Label chip = new Label(tag);
+                chip.getStyleClass().add("m4-mechanic-tag");
+                dossierTags.getChildren().add(chip);
+            }
+        });
+        routeRow.getChildren().add(endlessNode);
+
         levelGroup.selectedToggleProperty().addListener((obs, oldToggle, newToggle) -> {
             if (newToggle == null && oldToggle != null) {
                 oldToggle.setSelected(true);
@@ -234,9 +280,11 @@ public final class LevelSelectPane extends BorderPane {
                 return;
             }
             GameMode mode = upperOnly.isSelected() ? GameMode.UPPER_ONLY
-                    : dualSync.isSelected() ? GameMode.DUAL_SYNC : GameMode.AI_ASSIST_LOWER;
+                    : (aiAssistToggle.isSelected() ? GameMode.AI_ASSIST_LOWER : GameMode.DUAL_SYNC);
+            int targetId = (Integer) selectedLevel.getUserData();
+            boolean endless = targetId == -1;
             if (onLaunch != null) {
-                onLaunch.accept(new BattleRequest((Integer) selectedLevel.getUserData(), mode));
+                onLaunch.accept(new BattleRequest(endless ? 3 : targetId, mode, endless));
             }
         });
     }
@@ -328,11 +376,77 @@ public final class LevelSelectPane extends BorderPane {
         centerDiamond.setMouseTransparent(true);
 
         StackPane connector = new StackPane(rails, centerDiamond);
-        connector.setMinWidth(32);
-        connector.setPrefWidth(72);
+        connector.setMinWidth(24);
+        connector.setPrefWidth(44);
         connector.setAlignment(Pos.CENTER);
         HBox.setHgrow(connector, Priority.SOMETIMES);
         return connector;
+    }
+
+    private static StackPane buildEndlessRouteNode(EndlessRecordStore.EndlessRecord record,
+                                                   ToggleGroup group,
+                                                   Runnable onSelected) {
+        Label mainLabel = new Label("∞ · 无尽深渊");
+        mainLabel.getStyleClass().add("m4-section-title");
+        mainLabel.setStyle("-fx-font-size: 14px; -fx-text-fill: #F5DFB0;");
+        mainLabel.setWrapText(false);
+        String subText = (record != null && record.bestWave() > 0)
+                ? ("最高第 " + record.bestWave() + " 波 · " + record.bestScore() + " 分")
+                : "无限递增 · 挑战极限";
+        Label subLabel = UiSupport.muted(subText);
+        subLabel.setWrapText(false);
+
+        VBox graphic = new VBox(1, mainLabel, subLabel);
+        graphic.setAlignment(Pos.CENTER);
+
+        ToggleButton node = new ToggleButton();
+        node.setGraphic(graphic);
+        node.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
+        node.setMinWidth(206);
+        node.setPrefWidth(216);
+        node.setMinHeight(64);
+        node.setPrefHeight(66);
+        node.setMaxHeight(70);
+        node.getStyleClass().add("m4-route-node");
+        UiSupport.applySecondaryPlate(node, 22.0, 6.0);
+        UiSupport.enhanceInteractiveButton(node, false);
+        node.setToggleGroup(group);
+        node.setUserData(-1);
+
+        Region selectedOutline = new Region();
+        selectedOutline.setMouseTransparent(true);
+        selectedOutline.setStyle("-fx-border-color: #E2C285; -fx-border-width: 2px; -fx-background-color: transparent;");
+        selectedOutline.setVisible(false);
+
+        Polygon topDiamond = new Polygon(0.0, -7.0, 7.0, 0.0, 0.0, 7.0, -7.0, 0.0);
+        topDiamond.setFill(GOLD_HEX);
+        topDiamond.setStroke(Color.web("#FFF0C2"));
+        topDiamond.setStrokeWidth(1.4);
+        topDiamond.setMouseTransparent(true);
+        topDiamond.setVisible(false);
+        StackPane.setAlignment(topDiamond, Pos.TOP_CENTER);
+        StackPane.setMargin(topDiamond, new Insets(-7, 0, 0, 0));
+
+        node.selectedProperty().addListener((obs, oldVal, selected) -> {
+            selectedOutline.setVisible(selected);
+            topDiamond.setVisible(selected);
+            if (selected && onSelected != null) {
+                onSelected.run();
+            }
+        });
+
+        Label badge = new Label("无尽");
+        badge.setMouseTransparent(true);
+        badge.setStyle("-fx-background-color: #1A3A47; -fx-text-fill: #5EEAD4; -fx-border-color: #C6A468;"
+                + " -fx-border-width: 1px; -fx-font-size: 9.5px; -fx-font-weight: bold; -fx-padding: 1px 5px;");
+        StackPane.setAlignment(badge, Pos.TOP_RIGHT);
+        StackPane.setMargin(badge, new Insets(-8, -6, 0, 0));
+
+        StackPane wrap = new StackPane(node, selectedOutline, topDiamond, badge);
+        wrap.setMaxWidth(Region.USE_PREF_SIZE);
+        wrap.setMaxHeight(Region.USE_PREF_SIZE);
+        StackPane.setMargin(selectedOutline, new Insets(-2));
+        return wrap;
     }
 
     private static StackPane buildRouteNode(int index,
@@ -357,8 +471,8 @@ public final class LevelSelectPane extends BorderPane {
         ToggleButton node = new ToggleButton();
         node.setGraphic(graphic);
         node.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
-        node.setMinWidth(232);
-        node.setPrefWidth(242);
+        node.setMinWidth(206);
+        node.setPrefWidth(216);
         node.setMinHeight(64);
         node.setPrefHeight(66);
         node.setMaxHeight(70);
@@ -421,26 +535,39 @@ public final class LevelSelectPane extends BorderPane {
 
     private static ToggleButton buildModePill(ToggleGroup group,
                                               String title,
+                                              String badgeText,
+                                              boolean featuredGold,
                                               String description,
                                               boolean selected) {
         Polygon diamond = new Polygon(0.0, -5.5, 5.5, 0.0, 0.0, 5.5, -5.5, 0.0);
-        diamond.setFill(selected ? CYAN_DIAMOND : Color.TRANSPARENT);
+        diamond.setFill(selected ? (featuredGold ? GOLD_HEX : CYAN_DIAMOND) : Color.TRANSPARENT);
         diamond.setStroke(selected ? GOLD_HEX : GOLD_SOFT);
         diamond.setStrokeWidth(1.5);
 
         Label titleLabel = new Label(title);
         titleLabel.getStyleClass().add("m4-section-title");
-        titleLabel.setStyle("-fx-font-size: 14.5px;");
+        titleLabel.setStyle(featuredGold
+                ? "-fx-font-size: 16px; -fx-text-fill: #F5DFB0;"
+                : "-fx-font-size: 14px;");
         titleLabel.setWrapText(false);
 
-        HBox titleRow = new HBox(8, diamond, titleLabel);
+        Label badge = new Label(badgeText);
+        badge.setStyle(featuredGold
+                ? "-fx-background-color: rgba(198,164,104,0.22); -fx-text-fill: #F5DFB0;"
+                + " -fx-border-color: #C6A468; -fx-border-width: 1px; -fx-font-size: 9.5px; -fx-font-weight: bold; -fx-padding: 1px 6px;"
+                : "-fx-background-color: rgba(94,234,212,0.12); -fx-text-fill: #5EEAD4;"
+                + " -fx-border-color: rgba(94,234,212,0.5); -fx-border-width: 1px; -fx-font-size: 9.5px; -fx-font-weight: bold; -fx-padding: 1px 6px;");
+        Region spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+
+        HBox titleRow = new HBox(8, diamond, titleLabel, spacer, badge);
         titleRow.setAlignment(Pos.CENTER_LEFT);
 
         Label descLabel = UiSupport.muted(description);
         descLabel.setWrapText(true);
-        descLabel.setPrefWidth(286);
-        descLabel.setMaxWidth(286);
-        VBox graphic = new VBox(2, titleRow, descLabel);
+        descLabel.setPrefWidth(292);
+        descLabel.setMaxWidth(292);
+        VBox graphic = new VBox(3, titleRow, descLabel);
         graphic.setAlignment(Pos.CENTER_LEFT);
         graphic.setMaxWidth(Double.MAX_VALUE);
 
@@ -452,10 +579,13 @@ public final class LevelSelectPane extends BorderPane {
         pill.setMaxWidth(Double.MAX_VALUE);
         pill.setAlignment(Pos.CENTER_LEFT);
         pill.getStyleClass().add("m4-mode-pill");
+        if (featuredGold) {
+            pill.setStyle("-fx-padding: 10px 12px;");
+        }
         UiSupport.enhanceInteractiveButton(pill, false);
 
         pill.selectedProperty().addListener((obs, oldVal, isSel) -> {
-            diamond.setFill(isSel ? CYAN_DIAMOND : Color.TRANSPARENT);
+            diamond.setFill(isSel ? (featuredGold ? GOLD_HEX : CYAN_DIAMOND) : Color.TRANSPARENT);
             diamond.setStroke(isSel ? GOLD_HEX : GOLD_SOFT);
         });
         return pill;

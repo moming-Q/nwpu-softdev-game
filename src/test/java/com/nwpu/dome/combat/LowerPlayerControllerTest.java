@@ -95,20 +95,29 @@ class LowerPlayerControllerTest {
         double x0 = player.getX();
         player.handle(new Command.Attack());
         player.update(0.016, null, List.of());
+        assertEquals(LowerPlayerController.AttackPhase.WINDUP, player.getAttackPhase());
+        assertEquals(x0, player.getX(), 1e-6, "前摇阶段尚未突进");
+        player.update(0.06, null, List.of());
         assertEquals(LowerPlayerController.AttackType.COMBO_1, player.getLastAttackType());
         assertEquals(x0 + LowerPlayerController.COMBO_STEP_1_LUNGE, player.getX(), 1e-6);
 
+        // 完成第 1 段剩余时长进入第 2 段
         player.update(0.25, null, List.of());
         double x1 = player.getX();
         player.handle(new Command.Attack());
         player.update(0.016, null, List.of());
+        assertEquals(LowerPlayerController.AttackPhase.WINDUP, player.getAttackPhase());
+        player.update(0.07, null, List.of());
         assertEquals(LowerPlayerController.AttackType.COMBO_2, player.getLastAttackType());
         assertEquals(x1 + LowerPlayerController.COMBO_STEP_2_LUNGE, player.getX(), 1e-6);
 
-        player.update(0.25, null, List.of());
+        // 完成第 2 段剩余时长进入第 3 段重劈
+        player.update(0.26, null, List.of());
         double x2 = player.getX();
         player.handle(new Command.Attack());
         player.update(0.016, null, List.of());
+        assertEquals(LowerPlayerController.AttackPhase.WINDUP, player.getAttackPhase());
+        player.update(0.15, null, List.of());
         assertEquals(LowerPlayerController.AttackType.COMBO_3, player.getLastAttackType());
         assertEquals(x2 + LowerPlayerController.COMBO_STEP_3_LUNGE, player.getX(), 1e-6);
 
@@ -116,10 +125,11 @@ class LowerPlayerControllerTest {
         assertEquals(3, slashes.size());
         assertTrue(player.drainSlashCues().isEmpty());
 
-        // 超出连段窗口后重置为第 1 段
-        player.update(1.0, null, List.of());
+        // 完成第 3 段收刀停顿且超过 0.45s 后重置回第 1 段
+        player.update(0.90, null, List.of());
         player.handle(new Command.Attack());
         player.update(0.016, null, List.of());
+        player.update(0.06, null, List.of());
         assertEquals(LowerPlayerController.AttackType.COMBO_1, player.getLastAttackType());
     }
 

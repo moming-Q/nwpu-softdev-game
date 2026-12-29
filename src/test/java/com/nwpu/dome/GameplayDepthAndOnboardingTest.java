@@ -76,7 +76,7 @@ class GameplayDepthAndOnboardingTest {
         strategy.setEnhancedPacingEnabled(true);
 
         assertEquals(3, strategy.ultimatePointsRequired());
-        assertEquals(20, strategy.ultimateDustCost());
+        assertEquals(40, strategy.ultimateDustCost());
         int dustBefore = strategy.blueDust();
 
         // 每 2 次破绽重击自动 +1 共鸣点、+6 蓝尘

@@ -152,6 +152,17 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
         activeRecorder = null;
     }
 
+    /**
+     * 按关卡解析开局种子：1-1 保持固定种子（兼容开局合成教学），1-2 / 1-3 每局生成新随机种子并记入回放。
+     */
+    public static long resolveBattleSeed(int levelId) {
+        if (levelId == 1) {
+            return DEFAULT_SEED;
+        }
+        long s = java.util.concurrent.ThreadLocalRandom.current().nextLong();
+        return s == 0L ? (DEFAULT_SEED ^ 1L) : s;
+    }
+
     @Override
     public void startBattle(Stage stage,
                             BattleRequest request,
@@ -160,7 +171,19 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
         Objects.requireNonNull(stage, "stage");
         Objects.requireNonNull(request, "request");
         Objects.requireNonNull(onFinished, "onFinished");
-        launchBattleSession(stage, request, DEFAULT_SEED, null, onCancelled, onFinished);
+        launchBattleSession(stage, request, resolveBattleSeed(request.levelId()), null, onCancelled, onFinished);
+    }
+
+    /** 以显式种子启动实战（供回归测试与确定性演示复用）。 */
+    public void startBattleWithSeed(Stage stage,
+                                    BattleRequest request,
+                                    long seed,
+                                    Runnable onCancelled,
+                                    Consumer<BattleOutcome> onFinished) {
+        Objects.requireNonNull(stage, "stage");
+        Objects.requireNonNull(request, "request");
+        Objects.requireNonNull(onFinished, "onFinished");
+        launchBattleSession(stage, request, seed, null, onCancelled, onFinished);
     }
 
     /**
@@ -187,6 +210,7 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
         strategySystem.setAutoSortEnabled(true);
         strategySystem.setEnhancedPacingEnabled(true);
         strategySystem.setEnhancedCombatMode(true);
+        strategySystem.setAutoSupplyEnabled(false);
         strategySystem.grantStarterCards(2);
 
         CombatArenaSystem combatSystem = new CombatArenaSystem(
@@ -465,35 +489,50 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
                                      Consumer<BattleOutcome> onFinished) {
         stopActiveBattle();
 
-        final int levelId = request.levelId();
+        final int levelId = request.endless() ? 3 : request.levelId();
+        final boolean endlessMode = request.endless();
         final GameMode requestedMode = request.mode();
         final boolean isReplaying = replayLog != null;
         final GameMode gameplayMode = requestedMode == GameMode.REPLAY ? GameMode.UPPER_ONLY : requestedMode;
 
         EventBus eventBus = new SimpleEventBus();
-        audioEngine.setBossIntensity(levelId == 3);
+        audioEngine.setBossIntensity(levelId == 3 && !endlessMode);
         audioEngine.bindToEventBus(eventBus);
-        audioEngine.playBgm(resolveLevelBgmKey(levelId));
+        audioEngine.playBgm(resolveLevelBgmKey(endlessMode ? 1 : levelId));
 
         // 实时配置源（SQLiteConfigRepository）直接注入 M2 与 M3 正式战斗总控，并启用 v0.6 三阶数值质变与 2 张免费起手牌
         UpperStrategySystem strategySystem = new UpperStrategySystem(eventBus, configRepository, seed, levelId);
         strategySystem.setAutoSortEnabled(true);
         strategySystem.setEnhancedPacingEnabled(true);
         strategySystem.setEnhancedCombatMode(true);
+        strategySystem.setAutoSupplyEnabled(true);
+        if (gameplayMode == GameMode.UPPER_ONLY) {
+            strategySystem.setPureStrategyBuffEnabled(true);
+        }
         strategySystem.grantStarterCards(2);
         CombatArenaSystem combatSystem = new CombatArenaSystem(
                 eventBus, configRepository, levelId, gameplayMode, seed);
         combatSystem.setAssetManager(assetManager);
         combatSystem.setAutoAssistEnabled(false);
         combatSystem.enableEnhancedCombatMode();
+        if (endlessMode) {
+            combatSystem.enableEndlessMode();
+        }
+        if (gameplayMode == GameMode.UPPER_ONLY) {
+            combatSystem.applyPureStrategyBeaconBuff();
+        }
         combatSystem.setBlueDustGrantHandler(strategySystem::grantBonusBlueDust);
         combatSystem.setUltimatePointGrantHandler(strategySystem::grantUltimatePoints);
+        combatSystem.setEliteCardDropHandler(strategySystem::grantEliteDropCard);
+        strategySystem.setAutoSupplyPausePredicate(combatSystem::hasPendingAugmentChoice);
         MatchStatsCollector statsCollector = new MatchStatsCollector(eventBus);
 
         BattleWorld world = new BattleWorld(configRepository, eventBus, levelId, gameplayMode);
+        world.setEndlessMode(endlessMode);
         world.bindEnemies(combatSystem::snapshotEnemies);
         world.bindLowerPlayer(combatSystem::snapshotLowerPlayer);
         world.bindBeaconHp(combatSystem::getBeaconHp);
+        world.bindBeaconMaxHp(combatSystem::getBeaconMaxHp);
         world.bindCurrentWave(combatSystem::getCurrentWave);
         world.bindHandCards(strategySystem::snapshotHandCards);
         world.bindBlueDust(strategySystem::blueDust);
@@ -533,6 +572,9 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
             final RuleBasedAiCommandSource upperAi = upperAiActive
                     ? new RuleBasedAiCommandSource(configRepository, true, false)
                     : null;
+            if (upperAi != null) {
+                upperAi.setBossChargingSupplier(combatSystem::isBossCharging);
+            }
             CommandSource effectiveInput = (w, tick) -> {
                 if (activeBattleView != null && activeBattleView.getSession().isAnyTacticalFreezeActive()) {
                     return playerInput.pollTacticalPauseCommands();
@@ -631,7 +673,11 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
             if (!finishedReplay.isCompleted()) {
                 finishedReplay.markCompleted(world.tick(), session.computeDeterministicHash());
             }
-            BattleOutcome outcome = new BattleOutcome(event.result(), finishedReplay);
+            BattleOutcome outcome = new BattleOutcome(
+                    event.result(),
+                    finishedReplay,
+                    endlessMode,
+                    endlessMode ? combatSystem.getEndlessWaveReached() : 0);
             Runnable finishOnce = () -> {
                 if (!settlementDispatched.compareAndSet(false, true)) {
                     return;
@@ -907,6 +953,9 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
             }
 
             if (view.hasPendingWaveAugment()) {
+                if (!view.isAugmentHotkeyReady()) {
+                    return;
+                }
                 if (code == KeyCode.DIGIT1) {
                     view.selectWaveAugment(0);
                     view.requestCanvasFocus();

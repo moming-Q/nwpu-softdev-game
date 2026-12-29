@@ -84,11 +84,11 @@ class BeaconManagerTest {
         EnemyCombatSystem combat = new EnemyCombatSystem(bus, cfg);
         BeaconManager beacon = new BeaconManager(bus, cfg, 1);
 
-        EnemyEntity mite = combat.spawnEnemy(1, 230.0, 508.0, 18.0);
+        EnemyEntity mite = combat.spawnEnemy(1, BeaconManager.DEFENSE_LINE_X - 10.0, 508.0, 18.0);
         mite.applyStun(2.0);
         assertEquals(0, beacon.updateSiege(0.5, List.of(mite), null));
 
-        EnemyEntity rat = combat.spawnEnemy(3, 220.0, 512.0, 20.0);
+        EnemyEntity rat = combat.spawnEnemy(3, BeaconManager.DEFENSE_LINE_X - 20.0, 512.0, 20.0);
         assertTrue(combat.beginExplosion(rat.getId()));
         assertEquals(0, beacon.updateSiege(0.5, List.of(rat), null));
 
@@ -97,7 +97,7 @@ class BeaconManagerTest {
         assertEquals(6, beacon.updateSiege(0.1, List.of(mite), null));
         mite.setPosition(350.0, 508.0);
         assertEquals(0, beacon.updateSiege(0.1, List.of(mite), null));
-        mite.setPosition(230.0, 508.0);
+        mite.setPosition(BeaconManager.DEFENSE_LINE_X - 10.0, 508.0);
         assertEquals(6, beacon.updateSiege(0.1, List.of(mite), null), "击退回防线后应重新触发攻城");
     }
 

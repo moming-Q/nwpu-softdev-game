@@ -145,7 +145,7 @@ class V070FullAssetAndPolishTest {
     @Test
     void allFiveBgmAndFourteenSfxWavsExistAs44100Hz16BitPcmAndAudioRoutingThrottleWork() throws IOException {
         assertEquals(6, AudioEngine.KNOWN_BGM_KEYS.size(), "应声明全部 6 首无损 BGM（含战败结语曲）");
-        assertEquals(18, AudioEngine.KNOWN_SFX_KEYS.size(), "应声明全部 18 条写实与 UI SFX");
+        assertEquals(21, AudioEngine.KNOWN_SFX_KEYS.size(), "应声明全部 21 条写实、UI、重劈、信标警报与 Boss 大招 SFX");
 
         for (String bgmKey : AudioEngine.KNOWN_BGM_KEYS) {
             assertValid44100Pcm16Wav(bgmKey);

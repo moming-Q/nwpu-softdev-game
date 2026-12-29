@@ -28,9 +28,9 @@ class RushExplodeBehaviorTest {
                 behavior.moveToward(rat, 78.0, 410.0, 0.5);
 
         assertFalse(movement.shouldExplode());
-        assertEquals(112.0 * 0.5, Math.abs(movement.dx()), 1e-9);
+        assertEquals(92.0 * 0.5, Math.abs(movement.dx()), 1e-9);
         assertEquals(0.0, movement.dy(), 1e-9);
-        assertEquals(144.0, rat.getX(), 1e-9);
+        assertEquals(154.0, rat.getX(), 1e-9);
     }
 
     @Test

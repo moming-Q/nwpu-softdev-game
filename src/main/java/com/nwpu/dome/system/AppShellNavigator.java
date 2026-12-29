@@ -49,6 +49,7 @@ public final class AppShellNavigator {
     private UserSession session;
     private BattleRequest lastRequest;
     private BattleOutcome pendingOutcome;
+    private EndlessRecordStore.RecordUpdate pendingEndlessUpdate;
     private boolean pendingSaved;
     private String pendingError;
     private FadeTransition activePageFade;
@@ -219,8 +220,9 @@ public final class AppShellNavigator {
             return;
         }
         Map<Integer, Integer> bestScores = loadCurrentUserBestScores(session);
+        EndlessRecordStore.EndlessRecord endlessRecord = EndlessRecordStore.loadDefault();
         showPage(new LevelSelectPane(configRepository, session, this::startBattle, this::showMainMenu,
-                bestScores, this::startTutorial), "关卡选择");
+                bestScores, this::startTutorial, endlessRecord), "关卡选择");
     }
 
     /** 启动 0-0 前哨战术演练（答辩版与外部试玩版均可用，不写入 match_record 战绩表）。 */
@@ -335,6 +337,15 @@ public final class AppShellNavigator {
             pendingError = PlaytestMode.isEnabled() ? null : "当前没有可保存的结算记录";
             return;
         }
+        if (pendingOutcome.endless()) {
+            pendingEndlessUpdate = EndlessRecordStore.recordDefaultRun(
+                    pendingOutcome.endlessWaveReached(),
+                    pendingOutcome.result().finalScore());
+            pendingSaved = true;
+            pendingError = null;
+            return;
+        }
+        pendingEndlessUpdate = null;
         try {
             matchRecordDao.saveMatch(session, pendingOutcome.result(), pendingOutcome.replayLog(),
                     replayDirectory, gameVersion());
@@ -363,7 +374,28 @@ public final class AppShellNavigator {
                 engineStarter.playDefeatBgm();
             }
         }
-        ResultPane pane = new ResultPane(
+        ResultPane pane = pendingOutcome.endless()
+                ? new ResultPane(
+                pendingOutcome.result(),
+                session,
+                pendingSaved,
+                pendingError,
+                pendingOutcome.endlessWaveReached(),
+                pendingEndlessUpdate != null ? pendingEndlessUpdate.record() : EndlessRecordStore.loadDefault(),
+                pendingEndlessUpdate != null && pendingEndlessUpdate.isNewRecord(),
+                () -> {
+                    savePendingOutcome();
+                    showResult();
+                },
+                () -> {
+                    if (lastRequest != null) {
+                        startBattle(lastRequest);
+                    } else {
+                        showLevelSelect();
+                    }
+                },
+                this::showMainMenu)
+                : new ResultPane(
                 pendingOutcome.result(),
                 session,
                 pendingSaved,

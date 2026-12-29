@@ -223,20 +223,29 @@ class FullFourModuleIntegrationTest {
                     .filter(EnemyView::boss).findFirst().orElseThrow();
             assertTrue(stunnedBoss.stunned(), "打断后潮喉应处于眩晕破绽态");
 
-            // 4. 精确压低潮喉血量穿破 70%（二阶段召唤）与 35%（三阶段护盾），考虑打断后的 1.35x 破防易伤倍率
-            int targetP2Hp = (int) (stunnedBoss.maxHp() * 0.55);
-            int phase2Dmg = Math.max(1, (int) Math.ceil((stunnedBoss.hp() - targetP2Hp) / 1.35));
-            rig.bus().publish(new GameEvent.DamageRequest(stunnedBoss.id(), phase2Dmg, Element.PURIFY_HEAT, false));
-            rig.session().stepOnce();
+            // 4. 压低潮喉血量穿破 70%（二阶段召唤）与 35%（三阶段护盾），配合单次伤害 <=25% 上限分段施加
+            int maxSingle = (int) Math.floor(stunnedBoss.maxHp() * 0.24);
+            for (int hit = 0; hit < 4; hit++) {
+                EnemyView cur = rig.combat().snapshotEnemies().stream()
+                        .filter(EnemyView::boss).findFirst().orElseThrow();
+                if (cur.bossPhase() >= 2) {
+                    break;
+                }
+                rig.bus().publish(new GameEvent.DamageRequest(cur.id(), maxSingle, Element.PURIFY_HEAT, false));
+                rig.session().stepOnce();
+            }
             assertTrue(waveEvents.stream().anyMatch(e -> e.bossPhaseChanged() && e.bossPhase() == 2),
                     "血量跌破 70% 后应切换至二阶段");
 
-            EnemyView p2Boss = rig.combat().snapshotEnemies().stream()
-                    .filter(EnemyView::boss).findFirst().orElseThrow();
-            int targetP3Hp = (int) (p2Boss.maxHp() * 0.22);
-            int phase3Dmg = Math.max(1, (int) Math.ceil((p2Boss.hp() - targetP3Hp) / 1.35));
-            rig.bus().publish(new GameEvent.DamageRequest(p2Boss.id(), phase3Dmg, Element.PURIFY_HEAT, false));
-            rig.session().stepOnce();
+            for (int hit = 0; hit < 4; hit++) {
+                EnemyView cur = rig.combat().snapshotEnemies().stream()
+                        .filter(EnemyView::boss).findFirst().orElseThrow();
+                if (cur.bossPhase() >= 3) {
+                    break;
+                }
+                rig.bus().publish(new GameEvent.DamageRequest(cur.id(), maxSingle, Element.PURIFY_HEAT, false));
+                rig.session().stepOnce();
+            }
             assertTrue(waveEvents.stream().anyMatch(e -> e.bossPhaseChanged() && e.bossPhase() == 3),
                     "血量跌破 35% 后应切换至三阶段");
 

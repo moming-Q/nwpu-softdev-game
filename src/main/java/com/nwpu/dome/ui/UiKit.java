@@ -64,12 +64,12 @@ public final class UiKit {
         }
     }
 
-    /** 分区暗幕：世界层之后、HUD 之前。k 为顶部强度：1-2 用 1.0，1-1 和 1-3 用 0.7。 */
+    /** 分区暗幕：世界层之后、HUD 之前。压紧底部暗幕让战斗路面清晰露出。k 为顶部强度：1-2 用 1.0，1-1 和 1-3 用 0.7。 */
     public static void scrims(GraphicsContext g, double w, double h, double k) {
-        fade(g, 0, 90, w, alpha(INK, 0.80 * k), alpha(INK, 0));
-        fade(g, h - 196, 40, w, alpha(INK, 0), alpha(INK, 0.94));
+        fade(g, 0, 86, w, alpha(INK, 0.78 * k), alpha(INK, 0));
+        fade(g, h - 166, 26, w, alpha(INK, 0), alpha(INK, 0.94));
         g.setFill(alpha(INK, 0.94));
-        g.fillRect(0, h - 156, w, 156);
+        g.fillRect(0, h - 140, w, 140);
     }
 
     private static void fade(GraphicsContext g, double y, double h, double w, Color from, Color to) {

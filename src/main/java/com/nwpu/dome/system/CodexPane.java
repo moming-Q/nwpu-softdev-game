@@ -1883,8 +1883,10 @@ public final class CodexPane extends BorderPane {
         int displayHp = creaturePreviewDamagedRemaining > 0.0
                 ? Math.max(1, (int) Math.round(entry.enhancedL1Hp() * 0.72))
                 : entry.enhancedL1Hp();
+        double stageFloorY = 242.0;
+        double realStageScale = 0.58;
         if (entry.boss()) {
-            // 416px 潮喉整体等比缩放 0.55× 完整收纳进 266px 高舞台，蓄力剑锋与地面裂纹零裁切
+            // 统一 0.58x 真实世界比例尺：Boss 416px -> 241px，完整展现与小怪的震撼体型差
             EnemyView bossView = new EnemyView(
                     entry.defId(), 5, entry.name(),
                     cx, 478.0, 46.0,
@@ -1892,14 +1894,14 @@ public final class CodexPane extends BorderPane {
                     false, creatureChargeDemoActive, creatureChargeDemoActive ? 220 : 0,
                     false, false, true, creatureChargeDemoActive ? 3 : 1);
             g.save();
-            g.translate(cx, 240.0);
-            g.scale(0.55, 0.55);
-            g.translate(-cx, -524.0);
+            g.translate(cx, stageFloorY);
+            g.scale(realStageScale, realStageScale);
+            g.translate(-cx, -SpriteRenderer.BOSS_FOOT_Y);
             spriteRenderer.renderEnemy(g, bossView, hitFlash, sx, sy,
                     creatureChargeDemoActive, bossChargeProg, false, 0.0, specimenAnimTime);
             g.restore();
         } else {
-            double entityY = entry.airborne() ? 132.0 : 174.0;
+            double entityY = entry.airborne() ? (SpriteRenderer.GROUND_Y - 140.0) : (SpriteRenderer.GROUND_Y - 18.0);
             double radius = switch (entry.defId()) {
                 case 2, 3 -> 20.0;
                 case 4 -> 26.0;
@@ -1912,14 +1914,21 @@ public final class CodexPane extends BorderPane {
                     entry.airborne(), entry.shielded(), entry.shielded() ? 140 : 0,
                     false, false, false, 0);
 
+            // 全部生物统一使用同一 0.58x 真实世界比例尺 + GROUND_Y 基准线（彻底修复地面怪偏移消失，真实展现体型差）
+            g.save();
+            g.translate(cx, stageFloorY);
+            g.scale(realStageScale, realStageScale);
+            g.translate(-cx, -SpriteRenderer.GROUND_Y);
             if (creatureChargeDemoActive) {
                 double wp = (simTimeSec * 0.85) % 1.0;
                 double pulse = 0.5 + 0.5 * Math.sin(wp * Math.PI);
+                double centerY = SpriteRenderer.computeEnemyVisualCenterY(
+                        entry.defId(), entityY, entry.visualSizePx(), entry.airborne(), false);
                 Image chargeRing = assetManager.getImage(VfxFlipbookEngine.VFX_CHARGE_TELEGRAPH).orElse(null);
                 if (chargeRing != null) {
-                    double rSz = entry.visualSizePx() * 1.30 * 1.14 * (0.96 + 0.06 * pulse);
+                    double rSz = entry.visualSizePx() * 1.30 * (0.96 + 0.06 * pulse);
                     g.save();
-                    g.translate(cx, entityY - 4.0);
+                    g.translate(cx, centerY);
                     g.rotate((simTimeSec * 72.0) % 360.0);
                     g.setGlobalAlpha(0.62 + 0.08 * pulse);
                     g.drawImage(chargeRing, -rSz * 0.5, -rSz * 0.5, rSz, rSz);
@@ -1928,19 +1937,13 @@ public final class CodexPane extends BorderPane {
                     double wr = entry.visualSizePx() * 0.65;
                     g.setFill(DANGER_FILL);
                     g.setGlobalAlpha(0.66);
-                    g.fillOval(cx - wr, entityY - wr, wr * 2.0, wr * 2.0);
+                    g.fillOval(cx - wr, centerY - wr, wr * 2.0, wr * 2.0);
                     g.setStroke(DANGER_RED);
                     g.setLineWidth(3.0);
-                    g.strokeOval(cx - wr, entityY - wr, wr * 2.0, wr * 2.0);
+                    g.strokeOval(cx - wr, centerY - wr, wr * 2.0, wr * 2.0);
                     g.setGlobalAlpha(1.0);
                 }
             }
-
-            // 居中略放大展示细节笔触，保留不同怪之间的真实体型落差（战狼 134px 远大于灰螨 78px）
-            g.save();
-            g.translate(cx, 208.0);
-            g.scale(1.14, 1.14);
-            g.translate(-cx, -196.0);
             spriteRenderer.renderEnemy(g, view, hitFlash, sx, sy, false, 0.0, false, 0.0, specimenAnimTime);
             g.restore();
         }

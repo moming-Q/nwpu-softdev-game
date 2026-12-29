@@ -79,7 +79,7 @@ class V071UiPolishAndCodexCardTest {
         assertTrue(hb.cy() < hound.y(), "锈犬护盾中心必须位于体心上方（而非陷进腿部 bodyY）");
         assertTrue(hb.rx() >= 65.0, "锈犬护盾水平半径必须覆盖 134px 宽体贴图");
         assertTrue(hb.ry() >= 42.0, "锈犬护盾垂直半径必须完整覆盖躯干与背部装甲");
-        assertTrue(hb.cy() + hb.ry() >= hound.y() + hound.radius() * 0.90,
+        assertTrue(hb.cy() + hb.ry() >= SpriteRenderer.GROUND_Y - 12.0,
                 "锈犬护盾底部应自然接地覆盖四足");
 
         EnemyView boss = new EnemyView(2, 5, "沙渊霸主·潮喉",
@@ -183,9 +183,11 @@ class V071UiPolishAndCodexCardTest {
                     List<String> allTexts = collectTexts(ls);
                     assertTrue(allTexts.stream().noneMatch(s -> s.contains("令牌=")), "选关文案不应含开发黑话'令牌='");
                     assertTrue(allTexts.stream().noneMatch(s -> s.contains("纯上层保底")), "选关文案不应含'纯上层保底'");
-                    assertTrue(allTexts.stream().anyMatch(s -> s.contains("高台指挥 · 阿锈自动协同")));
-                    assertTrue(allTexts.stream().anyMatch(s -> s.contains("双线作战：左手阿锈，右手 07，也可两人同机")));
-                    assertTrue(allTexts.stream().anyMatch(s -> s.contains("纯策略模式 · 专精卡牌与灰纹（阿锈不出战）")));
+                    assertTrue(allTexts.stream().anyMatch(s -> s.contains("双层同控")));
+                    assertTrue(allTexts.stream().anyMatch(s -> s.contains("核心玩法 · 推荐")));
+                    assertTrue(allTexts.stream().anyMatch(s -> s.contains("纯策略模式")));
+                    assertTrue(allTexts.stream().anyMatch(s -> s.contains("AI 托管阿锈（休闲辅助）")));
+                    assertTrue(allTexts.stream().anyMatch(s -> s.contains("∞ · 无尽深渊")));
 
                     com.nwpu.dome.system.UserSession session = new com.nwpu.dome.system.UserSession(
                             1, "pioneer07", "PLAYER", "拓荒者", java.util.Set.of(com.nwpu.dome.system.Permission.GAME_PLAY.code()));
@@ -289,6 +291,8 @@ class V071UiPolishAndCodexCardTest {
         }
         if (node instanceof Label lbl && lbl.getText() != null && !lbl.getText().isBlank()) {
             out.add(lbl.getText());
+        } else if (node instanceof javafx.scene.control.CheckBox cb && cb.getText() != null && !cb.getText().isBlank()) {
+            out.add(cb.getText());
         } else if (node instanceof ToggleButton tb) {
             if (tb.getText() != null && !tb.getText().isBlank()) {
                 out.add(tb.getText());

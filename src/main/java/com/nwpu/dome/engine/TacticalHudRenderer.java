@@ -40,38 +40,38 @@ public final class TacticalHudRenderer {
     public static final double LOGICAL_WIDTH = 1280.0;
     public static final double LOGICAL_HEIGHT = 720.0;
 
-    // ===== 严格对齐 BattleCanvasView 鼠标命中区的公共坐标常量 =====
+    // ===== 严格对齐 BattleCanvasView 鼠标命中区的公共坐标常量（压紧托盘露出清晰战斗路面） =====
     public static final int MAX_HAND_SLOTS = 6;
     public static final double CARD_START_X = 345.0;
-    public static final double CARD_Y = 576.0;
+    public static final double CARD_Y = 588.0;
     public static final double CARD_WIDTH = 90.0;
-    public static final double CARD_HEIGHT = 128.0;
+    public static final double CARD_HEIGHT = 122.0;
     public static final double CARD_GAP = 10.0;
 
     public static final double DRAW_BTN_X = 18.0;
-    public static final double DRAW_BTN_Y = 584.0;
+    public static final double DRAW_BTN_Y = 594.0;
     public static final double DRAW_BTN_W = 146.0;
-    public static final double DRAW_BTN_H = 56.0;
+    public static final double DRAW_BTN_H = 52.0;
 
     public static final double SUPP_BTN_X = 172.0;
-    public static final double SUPP_BTN_Y = 584.0;
+    public static final double SUPP_BTN_Y = 594.0;
     public static final double SUPP_BTN_W = 146.0;
-    public static final double SUPP_BTN_H = 56.0;
+    public static final double SUPP_BTN_H = 52.0;
 
     public static final double ULT_BTN_X = 18.0;
-    public static final double ULT_BTN_Y = 648.0;
+    public static final double ULT_BTN_Y = 652.0;
     public static final double ULT_BTN_W = 300.0;
-    public static final double ULT_BTN_H = 56.0;
+    public static final double ULT_BTN_H = 54.0;
 
     public static final double SONIC_BTN_X = 962.0;
-    public static final double SONIC_BTN_Y = 584.0;
+    public static final double SONIC_BTN_Y = 594.0;
     public static final double SONIC_BTN_W = 300.0;
-    public static final double SONIC_BTN_H = 56.0;
+    public static final double SONIC_BTN_H = 52.0;
 
     public static final double ASH_CARD_X = 962.0;
-    public static final double ASH_CARD_Y = 648.0;
+    public static final double ASH_CARD_Y = 652.0;
     public static final double ASH_CARD_W = 300.0;
-    public static final double ASH_CARD_H = 56.0;
+    public static final double ASH_CARD_H = 54.0;
 
     /** 右上可点击 [H] 指南徽标命中区域（试玩模式下隐藏 F3 后自动右对齐至 1190..1252）。 */
     public static final double GUIDE_BTN_X = 1146.0;
@@ -224,6 +224,70 @@ public final class TacticalHudRenderer {
     private double hudAlphaScale = 1.0;
     private boolean playtestMode = false;
     private boolean tutorialMode = false;
+    private double emergencySupplyCooldownRemaining = 0.0;
+    private double emergencySupplyMaxCooldown = 18.0;
+    private double ultimateCooldownRemaining = 0.0;
+    private double autoSupplyProgress01 = 0.0;
+    private boolean autoSupplyPaused = false;
+    private java.util.Map<Integer, Long> slotInstanceIds = java.util.Map.of();
+    private java.util.Set<Long> hiddenInFlightInstanceIds = java.util.Set.of();
+
+    public void syncStrategyHudState(double emergencySupplyCd, double ultimateCd,
+                                     double autoSupplyProgress01, boolean autoSupplyPaused,
+                                     java.util.Map<Integer, Long> slotInstanceIds,
+                                     java.util.Set<Long> hiddenInFlightInstanceIds) {
+        syncStrategyHudState(emergencySupplyCd, 18.0, ultimateCd, autoSupplyProgress01,
+                autoSupplyPaused, slotInstanceIds, hiddenInFlightInstanceIds);
+    }
+
+    public void syncStrategyHudState(double emergencySupplyCd, double emergencySupplyMaxCd,
+                                     double ultimateCd, double autoSupplyProgress01,
+                                     boolean autoSupplyPaused,
+                                     java.util.Map<Integer, Long> slotInstanceIds,
+                                     java.util.Set<Long> hiddenInFlightInstanceIds) {
+        this.emergencySupplyCooldownRemaining = Math.max(0.0, emergencySupplyCd);
+        this.emergencySupplyMaxCooldown = Math.max(1.0, emergencySupplyMaxCd);
+        this.ultimateCooldownRemaining = Math.max(0.0, ultimateCd);
+        this.autoSupplyProgress01 = clamp01(autoSupplyProgress01);
+        this.autoSupplyPaused = autoSupplyPaused;
+        this.slotInstanceIds = slotInstanceIds == null ? java.util.Map.of() : slotInstanceIds;
+        this.hiddenInFlightInstanceIds = hiddenInFlightInstanceIds == null ? java.util.Set.of() : hiddenInFlightInstanceIds;
+    }
+
+    /** 绘制飞行中卡牌的背面或翻转后的正面塔罗卡（纯 SRC_OVER）。 */
+    public void renderFlyingCardVisual(GraphicsContext g, CardView card, boolean showBack,
+                                       double cx, double cy, double scaleX, double scaleY, double rotDeg) {
+        if (g == null) {
+            return;
+        }
+        g.save();
+        g.setGlobalBlendMode(BlendMode.SRC_OVER);
+        g.translate(cx, cy);
+        if (Math.abs(rotDeg) > 0.01) {
+            g.rotate(rotDeg);
+        }
+        g.scale(Math.max(0.05, Math.abs(scaleX)), Math.max(0.05, Math.abs(scaleY)));
+        double halfW = CARD_WIDTH * 0.5;
+        double halfH = CARD_HEIGHT * 0.5;
+        if (showBack) {
+            Optional<Image> backOpt = assetManager != null
+                    ? assetManager.getImage(AssetManager.UI_CARD_BACK_DOME)
+                    : Optional.empty();
+            if (backOpt.isPresent()) {
+                g.drawImage(backOpt.get(), -halfW, -halfH, CARD_WIDTH, CARD_HEIGHT);
+            } else {
+                g.setFill(TAROT_BG_GRADIENT);
+                g.fillRoundRect(-halfW, -halfH, CARD_WIDTH, CARD_HEIGHT, 6.0, 6.0);
+                g.setStroke(GOLD_BRASS);
+                g.setLineWidth(1.6);
+                g.strokeRoundRect(-halfW, -halfH, CARD_WIDTH, CARD_HEIGHT, 6.0, 6.0);
+                g.strokeOval(-16.0, -16.0, 32.0, 32.0);
+            }
+        } else if (card != null) {
+            drawTarotCardBody(g, card, -1, false, 0.0, true, false, false, 1.0);
+        }
+        g.restore();
+    }
 
     public TacticalHudRenderer(AssetManager assetManager,
                                int ashResonanceThreshold,
@@ -358,7 +422,9 @@ public final class TacticalHudRenderer {
         g.setTextAlign(TextAlignment.RIGHT);
         String topRightTitle = tutorialMode
                 ? "0-0 前哨战术演练  ·  教学模式"
-                : (world.getLevelName() + "  ·  第 " + world.currentWave() + "/" + world.totalWaves() + " 波");
+                : (world.isEndlessMode()
+                ? ("无尽深渊  ·  第 " + world.currentWave() + " 波")
+                : (world.getLevelName() + "  ·  第 " + world.currentWave() + "/" + world.totalWaves() + " 波"));
         UiKit.text(g, topRightTitle, 1252.0, 29.0, FONT_SERIF_HUD, UiKit.BONE);
 
         double guideBtnX = resolveGuideButtonX();
@@ -476,14 +542,14 @@ public final class TacticalHudRenderer {
         g.save();
         g.setGlobalAlpha(hudAlphaScale);
 
-        // 独立 22px 信息条（y=540..562），选中/悬停微抬绝不遮挡牌序与费用
-        g.setFill(UiKit.alpha(UiKit.INK, 0.72));
-        g.fillRect(345.0, 540.0, 590.0, 22.0);
+        // 独立 20px 信息条（y=562..582），选中/悬停微抬绝不遮挡牌序、费用与上方路面
+        g.setFill(UiKit.alpha(UiKit.INK, 0.78));
+        g.fillRect(345.0, 562.0, 590.0, 20.0);
         g.setStroke(GOLD_DIM);
         g.setLineWidth(1.0);
-        g.strokeLine(345.0, 563.0, 935.0, 563.0);
+        g.strokeLine(345.0, 583.0, 935.0, 583.0);
         g.setTextAlign(TextAlignment.LEFT);
-        UiKit.text(g, "牌序 " + hand.size() + "/" + MAX_HAND_SLOTS, 349.0, 555.0, FONT_SMALL, UiKit.MUTED);
+        UiKit.text(g, "牌序 " + hand.size() + "/" + MAX_HAND_SLOTS, 349.0, 576.0, FONT_SMALL, UiKit.MUTED);
 
         // 共鸣晶点（显示层严格封顶 ultimatePointsRequired）
         int pts = Math.max(0, world.ultimatePoints());
@@ -491,24 +557,36 @@ public final class TacticalHudRenderer {
         int pipTotal = Math.min(8, ultimatePointsRequired);
         double pipStartX = 432.0;
         for (int i = 0; i < pipTotal; i++) {
-            drawTinyDiamond(g, pipStartX + i * 12.0, 551.0, 3.8,
+            drawTinyDiamond(g, pipStartX + i * 12.0, 572.0, 3.8,
                     i < displayPts ? UiKit.GOLD : STONE_DIM);
         }
         if (pts >= ultimatePointsRequired) {
-            UiKit.text(g, "共鸣就绪", pipStartX + pipTotal * 12.0 + 4.0, 555.0, FONT_MICRO, UiKit.CYAN);
+            UiKit.text(g, "共鸣就绪", pipStartX + pipTotal * 12.0 + 4.0, 576.0, FONT_MICRO, UiKit.CYAN);
         }
+
+        // 7s 自动补给纤细进度条（紧贴牌序条底缘）
+        double supplyBarX = 345.0;
+        double supplyBarY = 582.0;
+        double supplyBarW = 590.0;
+        g.setFill(TRACK_BG);
+        g.fillRect(supplyBarX, supplyBarY, supplyBarW, 2.5);
+        g.setFill(autoSupplyPaused ? STONE_DIM : ACCENT_TEAL);
+        g.fillRect(supplyBarX, supplyBarY, supplyBarW * autoSupplyProgress01, 2.5);
 
         g.setTextAlign(TextAlignment.RIGHT);
         int dust = world.blueDust();
         int nextCost = world.nextDrawCost();
-        UiKit.text(g, "下抽 " + nextCost + " 尘  ·  [F] 合成", 931.0, 555.0, FONT_SMALL,
+        UiKit.text(g, (autoSupplyPaused ? "补给暂停" : "自动补给中") + "  ·  [Q] " + nextCost + " 尘  ·  [F] 合成",
+                931.0, 576.0, FONT_SMALL,
                 dust >= nextCost && hand.size() < MAX_HAND_SLOTS ? UiKit.GOLD : UiKit.MUTED);
 
         // 第一遍：空槽统一阿拉伯数字 1–6（UiKit.emptySlot，彻底避免与卡牌等级 I/II 混淆）
         for (int slot = 0; slot < MAX_HAND_SLOTS; slot++) {
             double x = CARD_START_X + slot * (CARD_WIDTH + CARD_GAP);
             CardView card = findCardBySlot(hand, slot);
-            if (card == null) {
+            Long instId = slotInstanceIds.get(slot);
+            boolean hiddenInFlight = instId != null && hiddenInFlightInstanceIds.contains(instId);
+            if (card == null || hiddenInFlight) {
                 g.setFill(UiKit.alpha(UiKit.INK, 0.56));
                 g.fillRect(x, CARD_Y + 4.0, CARD_WIDTH, CARD_HEIGHT - 4.0);
                 UiKit.emptySlot(g, x, CARD_Y + 4.0, CARD_WIDTH, CARD_HEIGHT - 4.0, slot + 1, FONT_SMALL);
@@ -541,7 +619,9 @@ public final class TacticalHudRenderer {
         for (int i = 0; i < hand.size(); i++) {
             CardView card = hand.get(i);
             int slot = card.slotIndex();
-            if (slot < 0 || slot >= MAX_HAND_SLOTS || slot == draggingSlotIndex || slot == topSlot) {
+            Long instId = slotInstanceIds.get(slot);
+            if (slot < 0 || slot >= MAX_HAND_SLOTS || slot == draggingSlotIndex || slot == topSlot
+                    || (instId != null && hiddenInFlightInstanceIds.contains(instId))) {
                 continue;
             }
             boolean mergeable = isCardMergeable(hand, card);
@@ -788,8 +868,8 @@ public final class TacticalHudRenderer {
         }
         g.save();
         g.setGlobalAlpha(hudAlphaScale);
-        double capY = 547.0;
-        double textY = 563.0;
+        double capY = 564.0;
+        double textY = 580.0;
         boolean arcReady = status.arcWaveCd() <= 0.01 && !status.downed();
         boolean parryReady = status.parryCd() <= 0.01 && !status.downed();
         boolean dashReady = status.dashCd() <= 0.01 && !status.downed();
@@ -887,7 +967,8 @@ public final class TacticalHudRenderer {
         int dust = world.blueDust();
         int drawCost = world.nextDrawCost();
         boolean handFull = world.handCards().size() >= MAX_HAND_SLOTS;
-        boolean canDraw = !handFull && dust >= drawCost && !isReplaying;
+        boolean drawOnCd = emergencySupplyCooldownRemaining > 0.05;
+        boolean canDraw = !handFull && !drawOnCd && dust >= drawCost && !isReplaying;
         boolean drawHover = hitRect(mouseX, mouseY, DRAW_BTN_X, DRAW_BTN_Y, DRAW_BTN_W, DRAW_BTN_H);
         boolean emptyPrompt = canDraw && world.handCards().isEmpty();
 
@@ -895,14 +976,21 @@ public final class TacticalHudRenderer {
                 canDraw ? (drawHover ? OBSIDIAN_HOVER : OBSIDIAN_BG) : OBSIDIAN_DISABLED,
                 canDraw ? (emptyPrompt ? GOLD_BRIGHT : GOLD_BRASS) : GOLD_FAINT,
                 emptyPrompt ? (0.65 + 0.35 * Math.sin(elapsedSeconds * 5.2)) : 1.0);
+        if (drawOnCd) {
+            double cdRatio = clamp01(emergencySupplyCooldownRemaining / emergencySupplyMaxCooldown);
+            g.setFill(COOLDOWN_OVERLAY);
+            g.fillRect(DRAW_BTN_X + 2.0, DRAW_BTN_Y + 2.0, (DRAW_BTN_W - 4.0) * cdRatio, DRAW_BTN_H - 4.0);
+        }
         drawKeycap(g, DRAW_BTN_X + 10.0, DRAW_BTN_Y + 17.0, "Q", canDraw ? GOLD_BRIGHT : STONE_DIM);
         g.setTextAlign(TextAlignment.LEFT);
         g.setFont(FONT_BTN_TITLE);
         g.setFill(canDraw ? BONE_TEXT : STONE_DIM);
-        g.fillText("抽 取 战 牌", DRAW_BTN_X + 38.0, DRAW_BTN_Y + 25.0);
+        g.fillText("紧 急 补 给", DRAW_BTN_X + 38.0, DRAW_BTN_Y + 25.0);
         g.setFont(FONT_SMALL);
-        g.setFill(canDraw ? ACCENT_SKY : ACCENT_CRIMSON);
-        g.fillText(handFull ? "手牌已满" : ("耗 " + drawCost + " 蓝尘"), DRAW_BTN_X + 38.0, DRAW_BTN_Y + 43.0);
+        g.setFill(drawOnCd ? ACCENT_AMBER : (canDraw ? ACCENT_SKY : ACCENT_CRIMSON));
+        g.fillText(drawOnCd ? formatOneDecimal(emergencySupplyCooldownRemaining, "CD ", "s")
+                : (handFull ? "手牌已满" : ("耗 " + drawCost + " 尘 · " + (int) Math.round(emergencySupplyMaxCooldown) + "s")),
+                DRAW_BTN_X + 38.0, DRAW_BTN_Y + 43.0);
 
         int suppCount = world.suppressorCount();
         boolean canSupp = suppCount > 0 && !isReplaying;
@@ -921,21 +1009,29 @@ public final class TacticalHudRenderer {
 
         int pts = Math.max(0, world.ultimatePoints());
         int displayPts = Math.min(pts, ultimatePointsRequired);
-        boolean canUlt = pts >= ultimatePointsRequired && dust >= ultimateDustCost && !isReplaying;
+        boolean ultOnCd = ultimateCooldownRemaining > 0.05;
+        boolean canUlt = !ultOnCd && pts >= ultimatePointsRequired && dust >= ultimateDustCost && !isReplaying;
         boolean ultHover = hitRect(mouseX, mouseY, ULT_BTN_X, ULT_BTN_Y, ULT_BTN_W, ULT_BTN_H);
         drawOrnateButton(g, ULT_BTN_X, ULT_BTN_Y, ULT_BTN_W, ULT_BTN_H,
                 canUlt ? (ultHover ? OBSIDIAN_HOVER : OBSIDIAN_BG) : OBSIDIAN_DISABLED,
                 canUlt ? UiKit.CYAN : GOLD_FAINT,
                 canUlt ? (0.70 + 0.30 * Math.sin(elapsedSeconds * 5.0)) : 1.0);
+        if (ultOnCd) {
+            double uRatio = clamp01(ultimateCooldownRemaining / 12.0);
+            g.setFill(COOLDOWN_OVERLAY);
+            g.fillRect(ULT_BTN_X + 2.0, ULT_BTN_Y + 2.0, (ULT_BTN_W - 4.0) * uRatio, ULT_BTN_H - 4.0);
+        }
         UiKit.keycap(g, "R", ULT_BTN_X + 10.0, ULT_BTN_Y + 16.0, FONT_KEYCAP, canUlt);
         g.setTextAlign(TextAlignment.LEFT);
         UiKit.text(g, "灰 纹 共 鸣 爆 发", ULT_BTN_X + 44.0, ULT_BTN_Y + 25.0, FONT_BTN_TITLE,
                 canUlt ? UiKit.CYAN : STONE_DIM);
-        String ultSub = pts >= ultimatePointsRequired
+        String ultSub = ultOnCd
+                ? formatOneDecimal(ultimateCooldownRemaining, "冷却中 · 剩余 ", "s")
+                : (pts >= ultimatePointsRequired
                 ? ("共鸣就绪  ·  需 " + ultimateDustCost + " 尘")
-                : ("共鸣 " + displayPts + "/" + ultimatePointsRequired + "  ·  需 " + ultimateDustCost + " 尘");
+                : ("共鸣 " + displayPts + "/" + ultimatePointsRequired + "  ·  需 " + ultimateDustCost + " 尘"));
         UiKit.text(g, ultSub, ULT_BTN_X + 44.0, ULT_BTN_Y + 43.0, FONT_SMALL,
-                canUlt ? UiKit.BONE : UiKit.MUTED);
+                ultOnCd ? UiKit.AMBER : (canUlt ? UiKit.BONE : UiKit.MUTED));
 
         int totalPips = Math.min(6, ultimatePointsRequired);
         for (int i = 0; i < totalPips; i++) {
@@ -1023,16 +1119,29 @@ public final class TacticalHudRenderer {
         if (g == null || augments == null || augments.isEmpty()) {
             return;
         }
+        java.util.EnumMap<TacticalAugmentSystem.Augment, Integer> counts =
+                new java.util.EnumMap<>(TacticalAugmentSystem.Augment.class);
+        for (TacticalAugmentSystem.Augment aug : augments) {
+            if (aug != null) {
+                counts.merge(aug, 1, Integer::sum);
+            }
+        }
         g.save();
         g.setGlobalAlpha(hudAlphaScale);
         double x = 16.0;
         double y = 66.0;
-        int limit = Math.min(6, augments.size());
-        for (int i = 0; i < limit; i++) {
-            String label = augments.get(i).title;
+        int rendered = 0;
+        for (java.util.Map.Entry<TacticalAugmentSystem.Augment, Integer> entry : counts.entrySet()) {
+            if (rendered >= 8) {
+                break;
+            }
+            String label = entry.getValue() > 1
+                    ? (entry.getKey().title + "×" + entry.getValue())
+                    : entry.getKey().title;
             double w = Math.max(66.0, estimateVisualUnits(label) * 10.5 + 18.0);
             drawCompactTag(g, x, y, w, 18.0, BADGE_BG, GOLD_BRIGHT, label, GOLD_DIM);
             x += w + 6.0;
+            rendered++;
         }
         g.restore();
     }
@@ -1169,7 +1278,7 @@ public final class TacticalHudRenderer {
                                       CardView selectedCard,
                                       boolean hasSafeMergePair,
                                       double elapsedSeconds) {
-        if (g == null || selectedCard == null || my < 84.0 || my > 530.0) {
+        if (g == null || selectedCard == null || my < 84.0 || my > 552.0) {
             return;
         }
         double cx = Math.min(LOGICAL_WIDTH - 64.0, Math.max(54.0, mx + 26.0));

@@ -227,7 +227,9 @@ public final class LocalInputCommandSource implements CommandSource {
             if (cmd instanceof Command.MergeCard
                     || cmd instanceof Command.SelectBranch
                     || cmd instanceof Command.DrawCard
-                    || cmd instanceof Command.UseSuppressor) {
+                    || cmd instanceof Command.UseSuppressor
+                    || (cmd instanceof Command.CastCard c
+                    && c.slotIndex() == com.nwpu.dome.combat.CombatArenaSystem.SLOT_RESERVED_SELECT_AUGMENT)) {
                 if (immediate == null) {
                     immediate = new ArrayList<>(4);
                 }

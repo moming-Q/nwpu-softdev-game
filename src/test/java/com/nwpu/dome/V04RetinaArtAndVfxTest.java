@@ -45,7 +45,7 @@ class V04RetinaArtAndVfxTest {
         assertImageSize(manager, AssetKeys.CHAR_LOWER_VANGUARD, 512, 512);
         assertImageSize(manager, AssetKeys.CHAR_UPPER_CAPTAIN, 416, 528);
         assertImageSize(manager, AssetManager.SPRITE_CAPTAIN_CUTIN, 1200, 800);
-        assertImageSize(manager, AssetKeys.PROP_BEACON_TOWER, 408, 528);
+        assertImageSize(manager, AssetKeys.PROP_BEACON_TOWER, 512, 512);
         assertImageSize(manager, AssetKeys.ENEMY_ASH_MITE, 512, 512);
         assertImageSize(manager, AssetKeys.ENEMY_FLASH_MOTH, 512, 512);
         assertImageSize(manager, AssetKeys.ENEMY_SPORE_RAT, 512, 512);
@@ -81,10 +81,10 @@ class V04RetinaArtAndVfxTest {
 
     @Test
     void platformFootOffsetsMatchThreeLevelDecksAndRadiiRemainFrozen() {
-        assertEquals(370.0, BattleCanvasView.resolvePlatformFootY(1), 0.001);
-        assertEquals(400.0, BattleCanvasView.resolvePlatformFootY(2), 0.001);
-        assertEquals(414.0, BattleCanvasView.resolvePlatformFootY(3), 0.001);
-        assertEquals(390.0, BattleCanvasView.resolvePlatformFootY(99), 0.001);
+        assertEquals(292.0, BattleCanvasView.resolvePlatformFootY(1), 0.001);
+        assertEquals(280.0, BattleCanvasView.resolvePlatformFootY(2), 0.001);
+        assertEquals(306.0, BattleCanvasView.resolvePlatformFootY(3), 0.001);
+        assertEquals(292.0, BattleCanvasView.resolvePlatformFootY(99), 0.001);
 
         // 严守零碰撞半径改动红线
         assertEquals(18.0, WaveSpawner.RADIUS_MITE, 0.001);

@@ -96,25 +96,28 @@ public final class ParallaxBackgroundRenderer {
             new Stop(0.0, Color.web("#2c3f50")),
             new Stop(1.0, Color.web("#18242e"))
     );
-    // 三关主色调 10%-13% 垂直渐变薄雾（背景与前景实体之间拉开明度差，纯 SRC_OVER）
+    // v0.7.4 三关浅色辐射氛围薄雾（克制 0.09–0.12 垂直渐变，背景与深色前景实体拉开对比度，纯 SRC_OVER）
     private static final LinearGradient LEVEL1_MIST = new LinearGradient(
             0, 0, 0, H, false, CycleMethod.NO_CYCLE,
-            new Stop(0.0, Color.rgb(122, 168, 184, 0.06)),
-            new Stop(0.68, Color.rgb(112, 166, 178, 0.12)),
-            new Stop(1.0, Color.rgb(32, 54, 64, 0.11))
+            new Stop(0.0, Color.rgb(228, 238, 234, 0.05)),
+            new Stop(0.66, Color.rgb(228, 238, 234, 0.11)),
+            new Stop(1.0, Color.rgb(228, 238, 234, 0.08))
     );
     private static final LinearGradient LEVEL2_MIST = new LinearGradient(
             0, 0, 0, H, false, CycleMethod.NO_CYCLE,
-            new Stop(0.0, Color.rgb(196, 224, 255, 0.07)),
-            new Stop(0.68, Color.rgb(186, 220, 255, 0.13)),
-            new Stop(1.0, Color.rgb(52, 82, 118, 0.11))
+            new Stop(0.0, Color.rgb(245, 249, 248, 0.06)),
+            new Stop(0.66, Color.rgb(245, 249, 248, 0.12)),
+            new Stop(1.0, Color.rgb(245, 249, 248, 0.08))
     );
     private static final LinearGradient LEVEL3_MIST = new LinearGradient(
             0, 0, 0, H, false, CycleMethod.NO_CYCLE,
-            new Stop(0.0, Color.rgb(218, 108, 62, 0.06)),
-            new Stop(0.68, Color.rgb(186, 72, 48, 0.12)),
-            new Stop(1.0, Color.rgb(74, 22, 24, 0.13))
+            new Stop(0.0, Color.rgb(243, 217, 184, 0.05)),
+            new Stop(0.66, Color.rgb(243, 217, 184, 0.11)),
+            new Stop(1.0, Color.rgb(243, 217, 184, 0.09))
     );
+    private static final Color MIST_BAND_L1 = Color.rgb(206, 228, 226, 0.11);
+    private static final Color MIST_BAND_L2 = Color.rgb(226, 240, 244, 0.12);
+    private static final Color MIST_BAND_L3 = Color.rgb(238, 206, 168, 0.11);
 
     // 预缓存全部颜色与字体
     private static final Color DOME_ARCH_STROKE = Color.rgb(203, 226, 238, 0.16);
@@ -169,6 +172,8 @@ public final class ParallaxBackgroundRenderer {
     private final AshFlake[] activeFlakes = new AshFlake[FLAKE_COUNT];
 
     private double scrollOffset = 0.0;
+    private double mistDriftFar = 0.0;
+    private double mistDriftNear = 0.0;
 
     public ParallaxBackgroundRenderer(AssetManager assetManager, Random visualRandom) {
         this.assetManager = Objects.requireNonNull(assetManager, "assetManager 不能为空");
@@ -194,14 +199,18 @@ public final class ParallaxBackgroundRenderer {
             return;
         }
         double clampedDt = Math.min(dt, 0.1);
+        mistDriftFar = (mistDriftFar + 14.0 * clampedDt) % 1280.0;
+        mistDriftNear = (mistDriftNear + 28.0 * clampedDt) % 1280.0;
 
         for (int i = 0; i < FLAKE_COUNT; i++) {
             AshFlake flake = activeFlakes[i];
             flake.driftPhase += clampedDt * flake.swaySpeed;
             flake.x -= flake.speedX * clampedDt;
-            flake.y += (flake.speedY + Math.sin(flake.driftPhase) * 9.0) * clampedDt;
+            // 辐射微尘缓缓飘升，部分灰烬维持轻盈缓降形成层次
+            double verticalVel = flake.rising ? -Math.abs(flake.speedY) * 0.55 : flake.speedY;
+            flake.y += (verticalVel + Math.sin(flake.driftPhase) * 9.0) * clampedDt;
 
-            if (flake.y > H + 12.0 || flake.x < -16.0 || flake.x > W + 24.0) {
+            if (flake.y > H + 12.0 || flake.y < -18.0 || flake.x < -16.0 || flake.x > W + 24.0) {
                 flakePool.release(flake);
                 AshFlake recycled = flakePool.acquire();
                 initFlake(recycled, false);
@@ -211,16 +220,42 @@ public final class ParallaxBackgroundRenderer {
     }
 
     /**
+     * 按关卡测量真实路面顶沿像素后对应的背景上移量（抬升可见路面至 y=518 之上，避免被底部卡槽遮挡）。
+     */
+    public static double resolveLevelBgShiftUpPx(int levelId) {
+        return switch (levelId) {
+            case 2 -> 104.0;
+            case 3 -> 94.0;
+            default -> 62.0;
+        };
+    }
+
+    /**
      * 按四层视差顺序绘制固定逻辑尺寸 1280×720 的《地穹之上》战场背景。
-     * 若资源目录下存在对应关卡的整图背景 PNG（1-1/1-2/1-3），优先等比铺满绘制；
-     * 否则自动回退到通用远景图或程序化分层剪影背景。
      */
     public void render(GraphicsContext g, WorldView world, double elapsedSeconds) {
+        render(g, world, elapsedSeconds, W, H, 0.0);
+    }
+
+    /**
+     * 全屏无黑条适配渲染：在任意宽高比（16:9 / 16:10 / 21:9）下铺满 {@code viewW×viewH} 并按关卡上移路面。
+     */
+    public void render(GraphicsContext g, WorldView world, double elapsedSeconds,
+                       double viewW, double viewH, double worldOffsetY) {
         int ashMark = (world != null) ? world.ashMark() : 50;
         int bossPhase = resolveBossPhase(world);
-        int levelId = (world instanceof BattleWorld bw) ? bw.getLevelId() : 1;
+        int rawLevelId = (world instanceof BattleWorld bw) ? bw.getLevelId() : 1;
+        int levelId = (world instanceof BattleWorld bw && bw.isEndlessMode())
+                ? (((Math.max(1, bw.currentWave()) - 1) % 3) + 1)
+                : rawLevelId;
+        double effW = Math.max(W, viewW);
+        double effH = Math.max(H, viewH);
+        double shiftUp = resolveLevelBgShiftUpPx(levelId);
 
         g.save();
+        g.setFill(Color.web("#0E2029"));
+        g.fillRect(0.0, 0.0, effW, effH);
+
         Optional<Image> fullLevelBg = assetManager.getImage(AssetManager.resolveLevelBackgroundKey(levelId));
         if (fullLevelBg.isEmpty()
                 && assetManager.getImage(AssetKeys.BG_ASH_PLAIN_MID).isEmpty()
@@ -229,23 +264,87 @@ public final class ParallaxBackgroundRenderer {
         }
 
         if (fullLevelBg.isPresent()) {
-            drawCoverImage(g, fullLevelBg.get(), W, H);
-            // 整图关卡背景不再绘制贯穿全屏的青色地面参考线，保持手绘地表纯净
+            drawLevelFramedImage(g, fullLevelBg.get(), effW, effH, worldOffsetY, shiftUp);
         } else {
+            g.save();
+            g.translate((effW - W) * 0.5, worldOffsetY);
             renderFarLayer(g, ashMark, bossPhase, elapsedSeconds);
             renderMidLayer(g, elapsedSeconds);
             renderNearLayer(g);
+            g.restore();
         }
 
         if (bossPhase > 0) {
             renderBossOverlay(g, bossPhase, elapsedSeconds);
         }
+        // 双层缓慢横移的半透明辐射薄雾（60FPS 动态末日氛围层，纯 SRC_OVER 零黑框）
+        g.save();
+        g.translate((effW - W) * 0.5, worldOffsetY);
+        renderDynamicMistBands(g, levelId, elapsedSeconds);
         renderAshFlakes(g, ashMark, bossPhase);
-        // 叠加一层 10%-13% 关卡主色调垂直渐变薄雾，拉开背景与实体明度差
+        g.restore();
+        // 叠加克制浅色垂直渐变薄雾，拉开背景与深色前景实体明度差（铺满整屏无断缝）
         LinearGradient mist = levelId == 2 ? LEVEL2_MIST : (levelId == 3 ? LEVEL3_MIST : LEVEL1_MIST);
         g.setFill(mist);
-        g.fillRect(0.0, 0.0, W, H);
+        g.fillRect(0.0, 0.0, effW, effH);
         g.restore();
+    }
+
+    private void drawLevelFramedImage(GraphicsContext g, Image img, double viewW, double viewH,
+                                      double worldOffsetY, double shiftUp) {
+        double iw = img.getWidth();
+        double ih = img.getHeight();
+        if (iw <= 0.0 || ih <= 0.0) {
+            return;
+        }
+        // 锁定 1:1 逻辑比例（仅横向超宽时等比放大），确保 16:9 / 16:10 / 21:9 下三关高台踏板与路面坐标 100% 恒定无漂移
+        double scale = Math.max(1.0, Math.max(viewW / iw, H / ih));
+        double drawW = iw * scale;
+        double drawH = ih * scale;
+        double dx = (viewW - drawW) * 0.5;
+        double dy = worldOffsetY - shiftUp;
+        if (dy > 0.0) {
+            // 若超高屏顶部露出微量空隙，用顶沿天空像素平滑延展铺满绝不留黑条
+            g.drawImage(img, 0.0, 0.0, iw, Math.min(20.0, ih), dx, 0.0, drawW, dy + 2.0);
+        }
+        g.drawImage(img, dx, dy, drawW, drawH);
+        double imgBottom = dy + drawH;
+        if (imgBottom < viewH) {
+            // 底沿以下（位于不透明底部 HUD 托盘后方）平滑延展地面底色，确保过渡带无接缝
+            g.drawImage(img, 0.0, Math.max(0.0, ih - 24.0), iw, Math.min(24.0, ih),
+                    dx, imgBottom - 2.0, drawW, viewH - imgBottom + 2.0);
+        }
+    }
+
+    private void renderDynamicMistBands(GraphicsContext g, int levelId, double elapsedSeconds) {
+        Image cloud = assetManager.getPainterlyCloudPuff();
+        Color bandColor = levelId == 2 ? MIST_BAND_L2 : (levelId == 3 ? MIST_BAND_L3 : MIST_BAND_L1);
+        double pulseFar = 0.72 + 0.28 * Math.sin(elapsedSeconds * 0.45);
+        double pulseNear = 0.76 + 0.24 * Math.cos(elapsedSeconds * 0.62);
+
+        if (cloud != null) {
+            // 远层缓慢薄雾（y≈340..495，-14 px/s）
+            g.setGlobalAlpha(0.08 * pulseFar);
+            for (int i = 0; i < 5; i++) {
+                double cx = wrapOffset(i * 320.0 - mistDriftFar, 1600.0) - 180.0;
+                double cy = 355.0 + Math.sin(elapsedSeconds * 0.35 + i * 1.4) * 14.0;
+                g.drawImage(cloud, cx, cy, 460.0, 145.0);
+            }
+            // 近层贴地辐射流雾（y≈430..550，-28 px/s）
+            g.setGlobalAlpha(0.11 * pulseNear);
+            for (int i = 0; i < 6; i++) {
+                double cx = wrapOffset(i * 260.0 - mistDriftNear, 1560.0) - 160.0;
+                double cy = 438.0 + Math.cos(elapsedSeconds * 0.50 + i * 1.1) * 10.0;
+                g.drawImage(cloud, cx, cy, 420.0, 118.0);
+            }
+        }
+        // 极淡横贯雾带托衬
+        g.setGlobalAlpha(0.60 * pulseNear);
+        g.setFill(bandColor);
+        double waveX = wrapOffset(-mistDriftNear * 0.8, 1280.0);
+        g.fillOval(waveX - 240.0, 452.0, 740.0, 88.0);
+        g.fillOval(waveX - 1520.0, 452.0, 740.0, 88.0);
+        g.setGlobalAlpha(1.0);
     }
 
     public double getScrollOffset() {
@@ -528,9 +627,10 @@ public final class ParallaxBackgroundRenderer {
 
     private void initFlake(AshFlake flake, boolean anywhereOnScreen) {
         flake.x = anywhereOnScreen ? visualRandom.nextDouble() * W : W + visualRandom.nextDouble() * 18.0;
+        flake.rising = visualRandom.nextDouble() < 0.42;
         if (!anywhereOnScreen && visualRandom.nextBoolean()) {
             flake.x = visualRandom.nextDouble() * (W + 120.0);
-            flake.y = -8.0 - visualRandom.nextDouble() * 24.0;
+            flake.y = flake.rising ? (LANE_Y + 20.0 + visualRandom.nextDouble() * 40.0) : (-8.0 - visualRandom.nextDouble() * 24.0);
         } else {
             flake.y = anywhereOnScreen ? visualRandom.nextDouble() * H : visualRandom.nextDouble() * LANE_Y;
         }
@@ -539,7 +639,7 @@ public final class ParallaxBackgroundRenderer {
         flake.speedY = 12.0 + visualRandom.nextDouble() * 26.0;
         flake.driftPhase = visualRandom.nextDouble() * Math.PI * 2.0;
         flake.swaySpeed = 1.1 + visualRandom.nextDouble() * 2.0;
-        flake.alpha = 0.20 + visualRandom.nextDouble() * 0.45;
+        flake.alpha = flake.rising ? (0.16 + visualRandom.nextDouble() * 0.28) : (0.20 + visualRandom.nextDouble() * 0.42);
     }
 
     private static int resolveBossPhase(WorldView world) {
@@ -577,6 +677,7 @@ public final class ParallaxBackgroundRenderer {
         double driftPhase;
         double swaySpeed;
         double alpha;
+        boolean rising;
 
         void reset() {
             x = 0.0;
@@ -587,6 +688,7 @@ public final class ParallaxBackgroundRenderer {
             driftPhase = 0.0;
             swaySpeed = 1.0;
             alpha = 0.3;
+            rising = false;
         }
     }
 }

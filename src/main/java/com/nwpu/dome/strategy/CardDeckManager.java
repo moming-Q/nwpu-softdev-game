@@ -3,6 +3,7 @@ package com.nwpu.dome.strategy;
 import com.nwpu.dome.api.ConfigRepository;
 import com.nwpu.dome.api.ConfigRepository.CardDef;
 
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
@@ -31,6 +32,7 @@ public final class CardDeckManager {
     }
 
     private final List<CardDef> drawPool;
+    private final List<CardDef> level1Pool;
     private final List<CardDef> rarePool;
     private final int pityThreshold;
     private final int baseCost;
@@ -51,12 +53,17 @@ public final class CardDeckManager {
         if (drawPool.isEmpty()) {
             throw new IllegalArgumentException("卡池为空：至少需要一张 weight > 0 的卡牌");
         }
+        List<CardDef> l1 = drawPool.stream()
+                .filter(card -> card.level() == 1)
+                .sorted(Comparator.comparingInt(CardDef::id))
+                .toList();
+        this.level1Pool = l1.isEmpty() ? drawPool : l1;
         this.rarePool = drawPool.stream()
                 .filter(card -> card.rarity() >= 2)
                 .toList();
         this.pityThreshold = StrategyConfig.intValue(config, "draw.pity_threshold", 10);
-        this.baseCost = StrategyConfig.intValue(config, "draw.base_cost", 10);
-        this.costStep = StrategyConfig.intValue(config, "draw.cost_step", 2);
+        this.baseCost = StrategyConfig.intValue(config, "draw.base_cost", 20);
+        this.costStep = StrategyConfig.intValue(config, "draw.cost_step", 0);
     }
 
     /**
@@ -83,7 +90,36 @@ public final class CardDeckManager {
      * 免费抽取 1 张 1 级基础起手牌（不递增 {@code drawCount}、不涨价、不影响保底计数）。
      */
     public CardDef drawFreeStarterCard() {
-        return weightedPick(drawPool);
+        return weightedPick(level1Pool);
+    }
+
+    /**
+     * 从 1 级卡池（101–104）按权重不放回抽取 {@code count} 张互不相同的卡牌。
+     * 若需求数量超过卡池大小（例如合成单卡测试配置），耗尽后自动重填候选池。
+     * 不递增 {@code drawCount}、不改变保底计数。
+     */
+    public List<CardDef> drawDistinctLevel1Cards(int count) {
+        if (count <= 0) {
+            return List.of();
+        }
+        List<CardDef> picked = new ArrayList<>(count);
+        List<CardDef> remaining = new ArrayList<>(level1Pool);
+        for (int i = 0; i < count; i++) {
+            if (remaining.isEmpty()) {
+                remaining.addAll(level1Pool);
+            }
+            CardDef card = weightedPick(remaining);
+            picked.add(card);
+            remaining.remove(card);
+        }
+        return List.copyOf(picked);
+    }
+
+    /**
+     * 从 1 级卡池按权重抽取 1 张补给牌（供 7s 自动补给与精英爆牌使用，不影响 {@code drawCount} 与保底）。
+     */
+    public CardDef drawLevel1SupplyCard() {
+        return weightedPick(level1Pool);
     }
 
     private CardDef weightedPick(List<CardDef> pool) {

@@ -3,6 +3,7 @@ package com.nwpu.dome.system;
 import javafx.animation.FadeTransition;
 import javafx.animation.Interpolator;
 import javafx.application.Platform;
+import javafx.concurrent.Task;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
 import javafx.scene.layout.StackPane;
@@ -42,7 +43,7 @@ public final class AppShellNavigator {
     private final StatsDao statsDao;
     private final BattleStarter battleStarter;
     private final PermissionService permissionService = new PermissionService();
-    private final StackPane root = new StackPane();
+    private final StackPane root;
     private final Scene scene;
     private final Path replayDirectory;
 
@@ -54,12 +55,173 @@ public final class AppShellNavigator {
     private String pendingError;
     private FadeTransition activePageFade;
 
+    /**
+     * 异步启动句柄：支持在启动加载尚未完成时安全退出并取消后台守护任务。
+     */
+    public static final class BootHandle {
+        private volatile Task<?> bootTask;
+        private volatile AppShellNavigator navigator;
+
+        void attachNavigator(AppShellNavigator nav) {
+            this.navigator = nav;
+        }
+
+        public void dispose() {
+            Task<?> t = bootTask;
+            if (t != null && t.isRunning()) {
+                t.cancel(true);
+            }
+            AppShellNavigator nav = navigator;
+            if (nav != null) {
+                nav.dispose();
+                navigator = null;
+            }
+        }
+    }
+
+    private record BootBundle(
+            DatabaseBootstrap database,
+            AuthService authService,
+            SQLiteConfigRepository configRepository,
+            ConfigAdminService configAdminService,
+            OperationLogDao operationLogDao,
+            MatchRecordDao matchRecordDao,
+            StatsDao statsDao,
+            EngineBattleStarter battleStarter,
+            Path replayDirectory,
+            UserSession playtestSession
+    ) {
+    }
+
+    /**
+     * 80ms 内优先弹出 60FPS {@link SplashLoadingPane}，并在后台守护线程串行完成
+     * SQLite 初始化（严格在进入主菜单前释放锁）与全部重资源预加载。
+     */
+    public static BootHandle launchWithSplash(Stage stage) {
+        Objects.requireNonNull(stage, "stage");
+        BootHandle handle = new BootHandle();
+        StackPane shellRoot = new StackPane();
+        SplashLoadingPane splash = new SplashLoadingPane(true);
+        shellRoot.getChildren().setAll(splash);
+
+        boolean undecorated = DarkWindowChrome.tryApplyUndecorated(stage);
+        Parent scaledRoot = ViewportScaler.wrap(shellRoot);
+        Parent chromeRoot = undecorated ? DarkWindowChrome.wrap(stage, scaledRoot) : scaledRoot;
+        StackPane sceneOverlayRoot = new StackPane(chromeRoot);
+        double initH = undecorated ? (720.0 + DarkWindowChrome.TITLE_BAR_HEIGHT) : 720.0;
+        Scene scene = new Scene(sceneOverlayRoot, 1280, initH);
+        SystemStyles.apply(scene);
+        TacticalCursorFactory.applyToScene(scene);
+        ViewportScaler.installFullscreenHotkeys(scene, stage);
+
+        stage.setMinWidth(1100);
+        stage.setMinHeight(undecorated ? 730 : 700);
+        stage.setTitle(PlaytestMode.isEnabled() ? "地穹之上 · 试玩测试版" : "地穹之上 · 登入");
+        stage.setScene(scene);
+        if (!stage.isShowing()) {
+            stage.show();
+        }
+        stage.centerOnScreen();
+        ViewportScaler.configureStageForFullscreen(stage, true);
+
+        Task<BootBundle> task = new Task<>() {
+            @Override
+            protected BootBundle call() throws Exception {
+                splash.updateProgress(0.05, "校准地穹裂隙坐标 · 核验本地档案库");
+                DatabaseBootstrap db;
+                Path replayDir;
+                try {
+                    db = DatabaseBootstrap.defaultUserDatabase();
+                    db.initializeSchemaAndSeed();
+                    replayDir = Path.of(System.getProperty("user.home"), ".above-the-dome", "replays");
+                } catch (IOException | SQLException ex) {
+                    if (!PlaytestMode.isEnabled()) {
+                        throw ex;
+                    }
+                    LOGGER.log(Level.FINE, "试玩模式默认存档目录不可写，已回退至本地临时目录", ex);
+                    Path fallbackDir = Path.of(System.getProperty("java.io.tmpdir"), "above-the-dome-playtest");
+                    db = new DatabaseBootstrap(fallbackDir.resolve("dome.db"));
+                    db.initializeSchemaAndSeed();
+                    replayDir = fallbackDir.resolve("replays");
+                }
+                AuthService auth = new AuthService(db);
+                auth.ensureDefaultAccounts();
+                SQLiteConfigRepository cfg = new SQLiteConfigRepository(db);
+                OperationLogDao opLog = new OperationLogDao(db);
+                ConfigAdminService cfgAdmin = new ConfigAdminService(db, cfg, opLog);
+                MatchRecordDao matchDao = new MatchRecordDao(db);
+                StatsDao stats = new StatsDao(db);
+                UserSession ptSession = PlaytestMode.isEnabled() ? auth.loginDemoAccount("pioneer07") : null;
+                splash.updateProgress(0.20, "重构前哨信标与塔罗阵列");
+
+                EngineBattleStarter starter = new EngineBattleStarter(cfg, true);
+                starter.preloadResourcesStaged((p, label) ->
+                        splash.updateProgress(0.20 + p * 0.72, label));
+                UiSupport.preloadFlowUiImages();
+                splash.updateProgress(1.0, "地穹已就绪 · 接入前哨总控");
+                return new BootBundle(db, auth, cfg, cfgAdmin, opLog, matchDao, stats, starter, replayDir, ptSession);
+            }
+        };
+        handle.bootTask = task;
+
+        task.setOnSucceeded(e -> {
+            BootBundle bundle = task.getValue();
+            AppShellNavigator nav = new AppShellNavigator(stage, shellRoot, scene, bundle);
+            handle.attachNavigator(nav);
+            splash.markBootReady(nav::enterInitialScreenAfterSplash);
+        });
+        task.setOnFailed(e -> {
+            Throwable err = task.getException();
+            LOGGER.log(Level.SEVERE, "异步启动加载失败", err);
+            splash.stop();
+            javafx.scene.control.Alert alert = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.ERROR);
+            alert.initOwner(stage);
+            alert.setTitle("启动失败");
+            alert.setHeaderText("无法初始化《地穹之上》运行环境");
+            alert.setContentText(err != null ? err.getMessage() : "未知初始化异常");
+            alert.showAndWait();
+            Platform.exit();
+        });
+
+        Thread worker = new Thread(task, "dome-async-boot");
+        worker.setDaemon(true);
+        worker.start();
+        return handle;
+    }
+
+    private AppShellNavigator(Stage stage, StackPane root, Scene scene, BootBundle bundle) {
+        this.stage = Objects.requireNonNull(stage, "stage");
+        this.root = Objects.requireNonNull(root, "root");
+        this.scene = Objects.requireNonNull(scene, "scene");
+        this.database = bundle.database();
+        this.authService = bundle.authService();
+        this.configRepository = bundle.configRepository();
+        this.operationLogDao = bundle.operationLogDao();
+        this.configAdminService = bundle.configAdminService();
+        this.matchRecordDao = bundle.matchRecordDao();
+        this.statsDao = bundle.statsDao();
+        this.battleStarter = bundle.battleStarter();
+        this.replayDirectory = bundle.replayDirectory();
+        this.session = bundle.playtestSession();
+        UiSupport.bindUiAudio(bundle.battleStarter().getAudioEngine());
+    }
+
+    private void enterInitialScreenAfterSplash() {
+        if (PlaytestMode.isEnabled()) {
+            ensurePlaytestSession();
+            showMainMenu();
+        } else {
+            showLogin();
+        }
+    }
+
     public AppShellNavigator(Stage stage) throws Exception {
         this(stage, null);
     }
 
     public AppShellNavigator(Stage stage, BattleStarter battleStarter) throws Exception {
         this.stage = Objects.requireNonNull(stage, "stage");
+        this.root = new StackPane();
         DatabaseBootstrap db;
         Path replayDir;
         try {
@@ -93,7 +255,7 @@ public final class AppShellNavigator {
         Parent scaledRoot = ViewportScaler.wrap(root);
         Parent chromeRoot = undecorated ? DarkWindowChrome.wrap(stage, scaledRoot) : scaledRoot;
         double initH = undecorated ? (720.0 + DarkWindowChrome.TITLE_BAR_HEIGHT) : 720.0;
-        this.scene = new Scene(chromeRoot, 1280, initH);
+        this.scene = new Scene(new StackPane(chromeRoot), 1280, initH);
         SystemStyles.apply(scene);
         TacticalCursorFactory.applyToScene(scene);
         ViewportScaler.installFullscreenHotkeys(scene, stage);
@@ -238,16 +400,18 @@ public final class AppShellNavigator {
             return;
         }
         if (battleStarter instanceof EngineBattleStarter engineStarter) {
-            try {
-                engineStarter.startTutorial(
-                        stage,
-                        () -> startBattle(new BattleRequest(1, EngineBattleStarter.resolvePostTutorialRecommendedMode())),
-                        this::showLevelSelect
-                );
-            } catch (RuntimeException ex) {
-                UiSupport.error(stage, "演练启动失败", ex.getMessage());
-                showLevelSelect();
-            }
+            SceneCurtainTransition.play(stage, "0-0 · 前哨战术演练", () -> {
+                try {
+                    engineStarter.startTutorial(
+                            stage,
+                            () -> startBattle(new BattleRequest(1, EngineBattleStarter.resolvePostTutorialRecommendedMode())),
+                            this::showLevelSelect
+                    );
+                } catch (RuntimeException ex) {
+                    UiSupport.error(stage, "演练启动失败", ex.getMessage());
+                    showLevelSelect();
+                }
+            });
         } else {
             showLevelSelect();
         }
@@ -306,18 +470,39 @@ public final class AppShellNavigator {
         showMainMenu();
     }
 
+    private static String resolveCurtainSubtitle(BattleRequest request) {
+        if (request == null) {
+            return "地 穹 之 上";
+        }
+        if (request.endless()) {
+            return "无尽深渊 · ENDLESS";
+        }
+        return switch (request.levelId()) {
+            case 1 -> "1-1 · 灰井出口";
+            case 2 -> "1-2 · 玻璃化公路";
+            case 3 -> "1-3 · 潮喉沙渊";
+            default -> "落 灰 原 战 区";
+        };
+    }
+
+    private void showMainMenuWithCurtain() {
+        SceneCurtainTransition.play(stage, "返回前哨总控", this::showMainMenu);
+    }
+
     private void startBattle(BattleRequest request) {
         if (session == null) {
             showLogin();
             return;
         }
         this.lastRequest = request;
-        try {
-            battleStarter.startBattle(stage, request, this::showMainMenu, this::onBattleFinished);
-        } catch (RuntimeException ex) {
-            UiSupport.error(stage, "战斗启动失败", ex.getMessage());
-            showMainMenu();
-        }
+        SceneCurtainTransition.play(stage, resolveCurtainSubtitle(request), () -> {
+            try {
+                battleStarter.startBattle(stage, request, this::showMainMenuWithCurtain, this::onBattleFinished);
+            } catch (RuntimeException ex) {
+                UiSupport.error(stage, "战斗启动失败", ex.getMessage());
+                showMainMenu();
+            }
+        });
     }
 
     private void onBattleFinished(BattleOutcome outcome) {
@@ -394,7 +579,7 @@ public final class AppShellNavigator {
                         showLevelSelect();
                     }
                 },
-                this::showMainMenu)
+                this::showMainMenuWithCurtain)
                 : new ResultPane(
                 pendingOutcome.result(),
                 session,
@@ -411,7 +596,7 @@ public final class AppShellNavigator {
                         showLevelSelect();
                     }
                 },
-                this::showMainMenu);
+                this::showMainMenuWithCurtain);
         showPage(pane, "战后结算");
     }
 

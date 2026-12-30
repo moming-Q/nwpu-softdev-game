@@ -262,13 +262,16 @@ class V074Batch1LogicTest {
         EnemyEntity boss = combat.spawnEnemy(5, WaveSpawner.BOSS_SPAWN_X, 474.0, 46.0);
         ctrl.bindBoss(boss, 3);
 
-        assertEquals(844.8, TideThroatBossController.BOSS_STAND_X, 1e-6);
-        for (int i = 0; i < 3600; i++) {
+        assertEquals(238.0, TideThroatBossController.BOSS_CONTACT_X, 1e-6);
+        for (int i = 0; i < 3600 && !beacon.isDefeated(); i++) {
             ctrl.update(FixedStepLoop.FIXED_DT, 3, beacon, null, req -> { });
         }
-        assertEquals(TideThroatBossController.BOSS_STAND_X, boss.getX(), 1e-6,
-                "Boss 应停驻在 66% 站位线（844.8），不再越过阿锈贴近信标");
-        assertTrue(ctrl.getCompletedBlastCount() >= 1, "停驻后 Boss 仍应正常蓄力释放");
+        assertTrue(boss.getX() < TideThroatBossController.BOSS_STAND_X,
+                "Boss 不再停驻在中场 66% 站位线，应继续向水晶防线逼近");
+        assertEquals(TideThroatBossController.BOSS_CONTACT_X, boss.getX(), 1e-6,
+                "Boss 应逼近至水晶防线 BOSS_CONTACT_X");
+        assertTrue(beacon.isDefeated(), "Boss 碰到水晶必须直接判定摧毁（信标血量归零）");
+        assertEquals(0, beacon.getHp());
     }
 
     @Test

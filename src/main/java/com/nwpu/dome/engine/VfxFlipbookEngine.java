@@ -48,6 +48,7 @@ public final class VfxFlipbookEngine {
     public static final String VFX_BOSS_CHARGE_LOOP = "vfx/vfx_boss_charge_loop.png";
     public static final String VFX_BOSS_ULT_BEAM = "vfx/vfx_boss_ult_beam.png";
     public static final String VFX_BOSS_SAND_WAVE = "vfx/vfx_boss_sand_wave.png";
+    public static final String VFX_BEACON_CRYSTAL_SHATTER = "vfx/vfx_beacon_crystal_shatter.png";
 
     private static final double MAX_DT_STEP = 0.10;
 

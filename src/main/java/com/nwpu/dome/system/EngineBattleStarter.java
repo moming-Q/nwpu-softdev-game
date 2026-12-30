@@ -58,9 +58,37 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
     private Stage boundStage;
 
     public EngineBattleStarter(ConfigRepository configRepository) {
+        this(configRepository, false);
+    }
+
+    /**
+     * 可选延迟预加载构造器：供异步 {@link com.nwpu.dome.system.SplashLoadingPane} 启动流
+     * 在后台守护线程分阶段调用 {@link #preloadResourcesStaged(java.util.function.BiConsumer)}。
+     */
+    public EngineBattleStarter(ConfigRepository configRepository, boolean deferPreload) {
         this.configRepository = Objects.requireNonNull(configRepository, "configRepository");
-        this.assetManager.preloadAllKnownSprites();
+        if (!deferPreload) {
+            this.assetManager.preloadAllKnownSprites();
+            this.audioEngine.preloadKnownSfx();
+        }
+    }
+
+    /**
+     * 分阶段预加载全部贴图与音效（可在后台守护线程安全调用，绝不触碰 JavaFX UI 节点）。
+     */
+    public void preloadResourcesStaged(java.util.function.BiConsumer<Double, String> progressCallback) {
+        this.assetManager.preloadAllKnownSpritesWithProgress((p, label) -> {
+            if (progressCallback != null) {
+                progressCallback.accept(p * 0.85, label);
+            }
+        });
+        if (progressCallback != null) {
+            progressCallback.accept(0.88, "共鸣灰纹音频频段");
+        }
         this.audioEngine.preloadKnownSfx();
+        if (progressCallback != null) {
+            progressCallback.accept(1.0, "地穹已就绪 · 接入前哨总控");
+        }
     }
 
     /** 供外壳（如《落灰原博物志》图鉴页）复用已预加载的全套超清贴图与序列帧缓存。 */
@@ -322,9 +350,10 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
 
         Parent scaledTutorial = ViewportScaler.wrap(view);
         Parent tutorialRoot = DarkWindowChrome.wrap(stage, scaledTutorial);
+        javafx.scene.layout.StackPane tutorialOverlayRoot = new javafx.scene.layout.StackPane(tutorialRoot);
         double tutH = stage.getStyle() == javafx.stage.StageStyle.UNDECORATED
                 ? (720.0 + DarkWindowChrome.TITLE_BAR_HEIGHT) : 720.0;
-        Scene scene = new Scene(tutorialRoot, 1280, tutH);
+        Scene scene = new Scene(tutorialOverlayRoot, 1280, tutH);
         SystemStyles.apply(scene);
         TacticalCursorFactory.applyToScene(scene);
         ViewportScaler.installFullscreenHotkeys(scene, stage);
@@ -654,9 +683,10 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
 
         Parent scaledBattle = ViewportScaler.wrap(view);
         Parent battleRoot = DarkWindowChrome.wrap(stage, scaledBattle);
+        javafx.scene.layout.StackPane battleOverlayRoot = new javafx.scene.layout.StackPane(battleRoot);
         double battleH = stage.getStyle() == javafx.stage.StageStyle.UNDECORATED
                 ? (720.0 + DarkWindowChrome.TITLE_BAR_HEIGHT) : 720.0;
-        Scene scene = new Scene(battleRoot, 1280, battleH);
+        Scene scene = new Scene(battleOverlayRoot, 1280, battleH);
         SystemStyles.apply(scene);
         TacticalCursorFactory.applyToScene(scene);
         ViewportScaler.installFullscreenHotkeys(scene, stage);
@@ -689,7 +719,15 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
                 });
             };
             ImpactFrameOverlay impact = view.getImpactFrameOverlay();
-            if (impact != null && impact.isEnabled() && impact.isBossExecutionActive()) {
+            DefeatCinematicOverlay defeatOverlay = view.getDefeatCinematicOverlay();
+            boolean isDefeat = event.result() != null && !event.result().victory();
+            if (isDefeat && defeatOverlay != null) {
+                defeatOverlay.setOnComplete(finishOnce);
+                view.playDefeatCinematic();
+                if (!defeatOverlay.isActive()) {
+                    finishOnce.run();
+                }
+            } else if (impact != null && impact.isEnabled() && impact.isBossExecutionActive()) {
                 impact.setOnBossExecutionComplete(finishOnce);
             } else {
                 finishOnce.run();
@@ -738,7 +776,17 @@ public final class EngineBattleStarter implements BattleStarter, AutoCloseable {
                 e.consume();
             }
 
-            // 最高优先：Boss 终结处决期间严禁 Space 误跳，0.85s 后仅允许 ESC 跳过并严格单次结算
+            // 最高优先：战败崩毁撤离演出 / Boss 终结处决期间冻结全部战斗键位，0.85s 后仅允许 ESC 跳过
+            DefeatCinematicOverlay defeatOverlay = view.getDefeatCinematicOverlay();
+            if (defeatOverlay != null && defeatOverlay.isActive()) {
+                if (code == KeyCode.ESCAPE && defeatOverlay.canUserSkip()) {
+                    e.consume();
+                    defeatOverlay.skip();
+                } else if (code == KeyCode.SPACE || code == KeyCode.ENTER || code == KeyCode.ESCAPE) {
+                    e.consume();
+                }
+                return;
+            }
             ImpactFrameOverlay impactOverlay = view.getImpactFrameOverlay();
             if (impactOverlay != null && impactOverlay.isBossExecutionActive()) {
                 if (code == KeyCode.ESCAPE && impactOverlay.canUserSkip()) {

@@ -43,8 +43,8 @@ final class UiSupport {
 
     private static final Logger LOGGER = Logger.getLogger(UiSupport.class.getName());
     private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
-    private static final Map<String, Image> UI_IMAGE_CACHE = new HashMap<>();
-    private static AudioEngine sharedUiAudio;
+    private static final Map<String, Image> UI_IMAGE_CACHE = java.util.Collections.synchronizedMap(new HashMap<>());
+    private static volatile AudioEngine sharedUiAudio;
 
     private UiSupport() {
     }
@@ -52,6 +52,15 @@ final class UiSupport {
     /** 绑定全局共享音频引擎以驱动全界面按钮悬停与点击微音效。 */
     static void bindUiAudio(AudioEngine audioEngine) {
         sharedUiAudio = audioEngine;
+    }
+
+    /** 供后台守护预加载线程提前缓存 Flow UI 与星盘贴图（纯 Image IO，不触碰 UI 节点）。 */
+    static void preloadFlowUiImages() {
+        for (String key : AssetManager.KNOWN_FLOW_UI_KEYS) {
+            tryLoadUiImage(key);
+        }
+        tryLoadUiImage(AssetManager.UI_SPLASH_ASTROLABE_INNER);
+        tryLoadUiImage(AssetManager.UI_SPLASH_ASTROLABE_OUTER);
     }
 
     /** 安全加载 Flow UI 热插拔贴图（有图缓存返回，无图或无头环境静默返回 null）。 */

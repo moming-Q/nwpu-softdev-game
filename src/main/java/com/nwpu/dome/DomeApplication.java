@@ -24,13 +24,12 @@ public final class DomeApplication extends Application {
 
     private static final Logger LOGGER = Logger.getLogger(DomeApplication.class.getName());
 
-    private AppShellNavigator shellNavigator;
+    private AppShellNavigator.BootHandle bootHandle;
 
     @Override
     public void start(Stage stage) {
         try {
-            shellNavigator = new AppShellNavigator(stage);
-            shellNavigator.start();
+            bootHandle = AppShellNavigator.launchWithSplash(stage);
         } catch (Exception ex) {
             LOGGER.log(Level.SEVERE, "《地穹之上》统一入口启动失败", ex);
             Alert alert = new Alert(Alert.AlertType.ERROR);
@@ -45,9 +44,9 @@ public final class DomeApplication extends Application {
 
     @Override
     public void stop() {
-        if (shellNavigator != null) {
-            shellNavigator.dispose();
-            shellNavigator = null;
+        if (bootHandle != null) {
+            bootHandle.dispose();
+            bootHandle = null;
         }
     }
 }

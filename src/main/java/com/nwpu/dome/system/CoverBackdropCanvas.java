@@ -34,6 +34,7 @@ public final class CoverBackdropCanvas extends StackPane {
     private static final Logger LOGGER = Logger.getLogger(CoverBackdropCanvas.class.getName());
     private static final long FRAME_INTERVAL_NANOS = 33_333_333L; // ~30 FPS
     private static final int PARTICLE_COUNT = 45;
+    private static final int CRYSTAL_MOTE_COUNT = 12;
     private static final String[] CLASSPATH_CANDIDATES = {
             "/assets/bg/menu_cover.jpg",
             "/assets/bg/menu_cover.png"
@@ -153,6 +154,23 @@ public final class CoverBackdropCanvas extends StackPane {
     private final ScrimMode scrimMode;
     private final boolean dimmedForContent;
     private final AshParticle[] particles = new AshParticle[PARTICLE_COUNT];
+    private final CrystalMote[] crystalMotes = new CrystalMote[CRYSTAL_MOTE_COUNT];
+    private final double[] crystalPolyX = new double[4];
+    private final double[] crystalPolyY = new double[4];
+    private static final Color CRYSTAL_CYAN = Color.rgb(94, 234, 212, 0.72);
+    private static final Color CRYSTAL_GOLD = Color.rgb(226, 194, 133, 0.68);
+    private static final Color PRISM_CYAN_TL = Color.web("#E4FFF9");
+    private static final Color PRISM_CYAN_TR = Color.web("#5EEAD4");
+    private static final Color PRISM_CYAN_BL = Color.web("#1C5F5B");
+    private static final Color PRISM_CYAN_BR = Color.web("#2EA89C");
+    private static final Color PRISM_CYAN_SPEC = Color.WHITE;
+    private static final Color PRISM_GOLD_TL = Color.web("#FFF5D6");
+    private static final Color PRISM_GOLD_TR = Color.web("#E2C285");
+    private static final Color PRISM_GOLD_BL = Color.web("#7A5B2C");
+    private static final Color PRISM_GOLD_BR = Color.web("#B69052");
+    private static final Color PRISM_GOLD_SPEC = Color.web("#FFF8E4");
+    private final double[] facetX = new double[3];
+    private final double[] facetY = new double[3];
     private final Random random = new Random(20260715L);
 
     private final AnimationTimer timer;
@@ -275,6 +293,18 @@ public final class CoverBackdropCanvas extends StackPane {
             resetParticle(p, true);
             particles[i] = p;
         }
+        for (int i = 0; i < CRYSTAL_MOTE_COUNT; i++) {
+            CrystalMote c = new CrystalMote();
+            c.x = random.nextDouble();
+            c.y = random.nextDouble();
+            c.vx = (random.nextDouble() - 0.5) * 0.008;
+            c.vy = -(0.010 + random.nextDouble() * 0.018);
+            c.size = 3.0 + random.nextDouble() * 4.0;
+            c.phase = random.nextDouble() * Math.PI * 2.0;
+            c.spinDeg = (random.nextDouble() - 0.5) * 32.0;
+            c.gold = (i % 3 == 0);
+            crystalMotes[i] = c;
+        }
     }
 
     private void resetParticle(AshParticle p, boolean randomY) {
@@ -299,6 +329,20 @@ public final class CoverBackdropCanvas extends StackPane {
                     p.x = -0.03;
                     p.y = random.nextDouble();
                 }
+            }
+        }
+        for (int i = 0; i < CRYSTAL_MOTE_COUNT; i++) {
+            CrystalMote c = crystalMotes[i];
+            c.x += (c.vx + Math.sin(elapsedSeconds * 0.7 + c.phase) * 0.004) * dt;
+            c.y += c.vy * dt;
+            if (c.y < -0.05) {
+                c.y = 1.05;
+                c.x = random.nextDouble();
+            }
+            if (c.x < -0.04) {
+                c.x = 1.04;
+            } else if (c.x > 1.04) {
+                c.x = -0.04;
             }
         }
     }
@@ -513,6 +557,66 @@ public final class CoverBackdropCanvas extends StackPane {
             double py = p.y * h;
             gc.fillOval(px, py, p.size, p.size);
         }
+        // 4 切面立体八面体微晶体粒子（零圆圈光晕，靠切面明暗与高光棱线呈现立体晶感）
+        for (int i = 0; i < CRYSTAL_MOTE_COUNT; i++) {
+            CrystalMote c = crystalMotes[i];
+            double twinkle = 0.48 + 0.52 * Math.sin(elapsedSeconds * 1.9 + c.phase);
+            double px = c.x * w;
+            double py = c.y * h;
+            double r = c.size * 1.18;
+            double hw = r * 0.50;
+            double midY = -r * 0.12;
+            gc.save();
+            gc.setGlobalAlpha(0.55 + 0.40 * twinkle);
+            gc.translate(px, py);
+            gc.rotate(elapsedSeconds * c.spinDeg + c.phase * 35.0);
+
+            // 上左受光高光切面
+            facetX[0] = 0.0; facetY[0] = -r;
+            facetX[1] = -hw; facetY[1] = r * 0.08;
+            facetX[2] = 0.0; facetY[2] = midY;
+            gc.setFill(c.gold ? PRISM_GOLD_TL : PRISM_CYAN_TL);
+            gc.fillPolygon(facetX, facetY, 3);
+            // 上右主色切面
+            facetX[0] = 0.0; facetY[0] = -r;
+            facetX[1] = hw; facetY[1] = -r * 0.08;
+            facetX[2] = 0.0; facetY[2] = midY;
+            gc.setFill(c.gold ? PRISM_GOLD_TR : PRISM_CYAN_TR);
+            gc.fillPolygon(facetX, facetY, 3);
+            // 下左背光深色切面
+            facetX[0] = -hw; facetY[0] = r * 0.08;
+            facetX[1] = 0.0; facetY[1] = r;
+            facetX[2] = 0.0; facetY[2] = midY;
+            gc.setFill(c.gold ? PRISM_GOLD_BL : PRISM_CYAN_BL);
+            gc.fillPolygon(facetX, facetY, 3);
+            // 下右次反光切面
+            facetX[0] = hw; facetY[0] = -r * 0.08;
+            facetX[1] = 0.0; facetY[1] = r;
+            facetX[2] = 0.0; facetY[2] = midY;
+            gc.setFill(c.gold ? PRISM_GOLD_BR : PRISM_CYAN_BR);
+            gc.fillPolygon(facetX, facetY, 3);
+            // 锋利高光棱线
+            gc.setStroke(c.gold ? PRISM_GOLD_SPEC : PRISM_CYAN_SPEC);
+            gc.setLineWidth(0.85);
+            gc.strokeLine(0.0, -r, 0.0, midY);
+            gc.strokeLine(0.0, -r, -hw, r * 0.08);
+            // 峰值闪烁时于顶棱触发细锐四角星芒（无圆形底托）
+            if (twinkle > 0.80) {
+                double sr = r * (0.72 + (twinkle - 0.80) * 1.8);
+                gc.setFill(c.gold ? PRISM_GOLD_SPEC : PRISM_CYAN_SPEC);
+                crystalPolyX[0] = 0.0; crystalPolyY[0] = -r - sr;
+                crystalPolyX[1] = sr * 0.14; crystalPolyY[1] = -r;
+                crystalPolyX[2] = 0.0; crystalPolyY[2] = -r + sr;
+                crystalPolyX[3] = -sr * 0.14; crystalPolyY[3] = -r;
+                gc.fillPolygon(crystalPolyX, crystalPolyY, 4);
+                crystalPolyX[0] = -sr * 0.80; crystalPolyY[0] = -r;
+                crystalPolyX[1] = 0.0; crystalPolyY[1] = -r - sr * 0.14;
+                crystalPolyX[2] = sr * 0.80; crystalPolyY[2] = -r;
+                crystalPolyX[3] = 0.0; crystalPolyY[3] = -r + sr * 0.14;
+                gc.fillPolygon(crystalPolyX, crystalPolyY, 4);
+            }
+            gc.restore();
+        }
     }
 
     private void drawScanlinesAndTicks(GraphicsContext gc, double w, double h) {
@@ -568,5 +672,16 @@ public final class CoverBackdropCanvas extends StackPane {
         double swayAmp;
         double swayPhase;
         int colorIndex;
+    }
+
+    private static final class CrystalMote {
+        double x;
+        double y;
+        double vx;
+        double vy;
+        double size;
+        double phase;
+        double spinDeg;
+        boolean gold;
     }
 }

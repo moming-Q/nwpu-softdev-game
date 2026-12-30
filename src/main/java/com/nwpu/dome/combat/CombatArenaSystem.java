@@ -861,14 +861,7 @@ public final class CombatArenaSystem implements GameSystem {
             resolveEnemyTowerContact(aliveSorted, world);
             aliveSorted = enemyCombatSystem.getAliveEnemiesSorted();
         }
-        int siegeDmg = beaconManager.updateSiege(dt, aliveSorted, world);
-        if (siegeDmg > 0 && bossController.isBossAlive()) {
-            EnemyEntity boss = enemyCombatSystem.getEnemy(bossController.getBossId());
-            if (boss != null && boss.isAlive()
-                    && boss.getX() <= DEFENSE_LINE_X + WaveSpawner.RADIUS_BOSS + 6.0) {
-                boss.setPosition(Math.min(KNOCKBACK_MAX_X, boss.getX() + 36.0), boss.getY());
-            }
-        }
+        beaconManager.updateSiege(dt, aliveSorted, world);
 
         // 6. 更新纯表现粒子（灰螨尘爆 / 孢鼠自爆）
         updateEffects(dustExplosions, dt);
@@ -1275,8 +1268,11 @@ public final class CombatArenaSystem implements GameSystem {
             double r = WaveSpawner.radiusFor(enemy.getEnemyDefId());
             double contactX = DEFENSE_LINE_X + r;
             if (enemy.isBoss()) {
-                if (enemy.getX() < contactX) {
+                if (enemy.getX() <= contactX + 2.0) {
                     enemy.setPosition(contactX, enemy.getY());
+                    if (!beaconManager.isDefeated()) {
+                        beaconManager.applyDamage(beaconManager.getHp(), world);
+                    }
                 }
                 continue;
             }

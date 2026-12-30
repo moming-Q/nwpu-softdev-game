@@ -41,6 +41,8 @@ public final class TideThroatBossController {
     public static final double BATTLEFIELD_WIDTH = 1280.0;
     public static final double BOSS_STAND_X_RATIO = 0.66;
     public static final double BOSS_STAND_X = BATTLEFIELD_WIDTH * BOSS_STAND_X_RATIO;
+    /** Boss 持续逼近并触发触碰水晶即刻摧毁的防线 X 坐标（紧贴防御塔最右端）。 */
+    public static final double BOSS_CONTACT_X = BeaconManager.DEFENSE_LINE_X + BOSS_RADIUS;
 
     public static final double PHASE_2_HP_RATIO = 0.70;
     public static final double PHASE_3_HP_RATIO = 0.35;
@@ -294,17 +296,25 @@ public final class TideThroatBossController {
             }
         }
 
-        // 推进 Boss 向战场 66% 站位线移动并停驻战斗（眩晕时静止，蓄力期减速 0.25x）
-        if (!boss.isStunned() && dt > 0.0 && boss.getX() > BOSS_STAND_X) {
-            double speed = boss.getSpeed() * speedMultiplierForPhase(bossPhase);
-            if (boss.isSlowed()) {
-                speed *= SLOW_SPEED_FACTOR;
+        // 推进 Boss 持续逼近水晶防线（不再停驻中场，触碰水晶直接判定战败；眩晕静止，蓄力期减速 0.25x）
+        if (!boss.isStunned() && dt > 0.0) {
+            if (boss.getX() > BOSS_CONTACT_X) {
+                double speed = boss.getSpeed() * speedMultiplierForPhase(bossPhase);
+                if (boss.isSlowed()) {
+                    speed *= SLOW_SPEED_FACTOR;
+                }
+                if (charging) {
+                    speed *= CHARGING_SPEED_FACTOR;
+                }
+                double travel = Math.min(speed * dt, boss.getX() - BOSS_CONTACT_X);
+                boss.move(-travel, 0.0);
             }
-            if (charging) {
-                speed *= CHARGING_SPEED_FACTOR;
+            if (boss.getX() <= BOSS_CONTACT_X + 2.0) {
+                boss.setPosition(BOSS_CONTACT_X, boss.getY());
+                if (beaconManager != null && !beaconManager.isDefeated()) {
+                    beaconManager.applyDamage(beaconManager.getHp(), world);
+                }
             }
-            double travel = Math.min(speed * dt, boss.getX() - BOSS_STAND_X);
-            boss.move(-travel, 0.0);
         }
 
         // 蓄力喷吐状态机

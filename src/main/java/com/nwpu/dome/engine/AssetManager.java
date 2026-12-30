@@ -9,11 +9,13 @@ import javafx.scene.image.WritableImage;
 import javafx.scene.paint.Color;
 
 import java.io.InputStream;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BiConsumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -108,6 +110,11 @@ public final class AssetManager {
     public static final String SHEET_BEACON_TOWER = "sprites/beacon_tower_sheet.png";
     public static final String SHEET_VANGUARD_HEAVY = "sprites/pioneer_vanguard_heavy_sheet.png";
 
+    /** v0.7.5+ 启动加载页底幕与同心双环星盘贴图（不改动 KNOWN_FLOW_UI_KEYS 的 11 项冻结断言）。 */
+    public static final String UI_SPLASH_BG_DOME = "ui/splash_bg_dome.jpg";
+    public static final String UI_SPLASH_ASTROLABE_OUTER = "ui/splash_astrolabe_outer.png";
+    public static final String UI_SPLASH_ASTROLABE_INNER = "ui/splash_astrolabe_inner.png";
+
     /** 全部 Flow UI 美术热插拔槽位清单。 */
     public static final List<String> KNOWN_FLOW_UI_KEYS = List.of(
             UI_TITLE_LOGO,
@@ -194,6 +201,9 @@ public final class AssetManager {
             UI_AUGMENT_CARD_FRAME_VERTICAL,
             UI_AUGMENT_CARD_FRAME_VERTICAL_HOVER,
             UI_CARD_BACK_DOME,
+            UI_SPLASH_BG_DOME,
+            UI_SPLASH_ASTROLABE_OUTER,
+            UI_SPLASH_ASTROLABE_INNER,
             SHEET_BEACON_TOWER,
             SHEET_VANGUARD_HEAVY,
             VfxFlipbookEngine.VFX_BOSS_SAND_WAVE
@@ -220,7 +230,8 @@ public final class AssetManager {
             VfxFlipbookEngine.VFX_SLASH_COMBO2,
             VfxFlipbookEngine.VFX_SLASH_COMBO3,
             VfxFlipbookEngine.VFX_ENEMY_DEATH_DISSOLVE,
-            VfxFlipbookEngine.VFX_BOSS_CHARGE_LOOP
+            VfxFlipbookEngine.VFX_BOSS_CHARGE_LOOP,
+            VfxFlipbookEngine.VFX_BEACON_CRYSTAL_SHATTER
     );
 
     /** 全部已知场景分层、角色、设施、怪物及 Boss 砸地逻辑贴图键名（共 12 项）。 */
@@ -239,21 +250,21 @@ public final class AssetManager {
             BOSS_TIDE_THROAT_SLAM
     );
 
-    private final Map<String, Image> imageCache = new HashMap<>();
-    private final Map<String, Image> hitFlashCache = new HashMap<>();
-    private final Map<String, Image> blackSilhouetteCache = new HashMap<>();
-    private final Map<String, Image> cyanSilhouetteCache = new HashMap<>();
-    private final Map<String, Image> redSilhouetteCache = new HashMap<>();
-    private final Map<String, Image> charcoalSilhouetteCache = new HashMap<>();
-    private final Map<String, Image[]> spriteSheetCache = new HashMap<>();
-    private final Map<String, Image[]> spriteSheetHitFlashCache = new HashMap<>();
-    private final Map<String, Image[]> spriteSheetBlackSilhouetteCache = new HashMap<>();
-    private final Map<String, Image[]> spriteSheetCyanSilhouetteCache = new HashMap<>();
-    private final Map<String, Image[]> autoFlipbookCache = new HashMap<>();
-    private final Map<String, Image[]> autoFlipbookHitFlashCache = new HashMap<>();
-    private final Map<String, Image[]> autoFlipbookCyanSilhouetteCache = new HashMap<>();
-    private final Map<String, Image[]> autoFlipbookRedSilhouetteCache = new HashMap<>();
-    private final Map<String, Image[]> autoFlipbookCharcoalSilhouetteCache = new HashMap<>();
+    private final Map<String, Image> imageCache = Collections.synchronizedMap(new HashMap<>());
+    private final Map<String, Image> hitFlashCache = Collections.synchronizedMap(new HashMap<>());
+    private final Map<String, Image> blackSilhouetteCache = Collections.synchronizedMap(new HashMap<>());
+    private final Map<String, Image> cyanSilhouetteCache = Collections.synchronizedMap(new HashMap<>());
+    private final Map<String, Image> redSilhouetteCache = Collections.synchronizedMap(new HashMap<>());
+    private final Map<String, Image> charcoalSilhouetteCache = Collections.synchronizedMap(new HashMap<>());
+    private final Map<String, Image[]> spriteSheetCache = Collections.synchronizedMap(new HashMap<>());
+    private final Map<String, Image[]> spriteSheetHitFlashCache = Collections.synchronizedMap(new HashMap<>());
+    private final Map<String, Image[]> spriteSheetBlackSilhouetteCache = Collections.synchronizedMap(new HashMap<>());
+    private final Map<String, Image[]> spriteSheetCyanSilhouetteCache = Collections.synchronizedMap(new HashMap<>());
+    private final Map<String, Image[]> autoFlipbookCache = Collections.synchronizedMap(new HashMap<>());
+    private final Map<String, Image[]> autoFlipbookHitFlashCache = Collections.synchronizedMap(new HashMap<>());
+    private final Map<String, Image[]> autoFlipbookCyanSilhouetteCache = Collections.synchronizedMap(new HashMap<>());
+    private final Map<String, Image[]> autoFlipbookRedSilhouetteCache = Collections.synchronizedMap(new HashMap<>());
+    private final Map<String, Image[]> autoFlipbookCharcoalSilhouetteCache = Collections.synchronizedMap(new HashMap<>());
     private final Map<String, Double> footBaselineRatioCache = new ConcurrentHashMap<>();
     /** 16:9 专属大招宽幅特效（不纳入自动方格切帧列表，避免 1.78 宽高比误切 2 帧）。 */
     private static final List<String> KNOWN_ULTIMATE_VFX_KEYS = List.of(
@@ -1001,9 +1012,19 @@ public final class AssetManager {
     }
 
     public int preloadAllKnownSprites() {
+        return preloadAllKnownSpritesWithProgress(null);
+    }
+
+    /**
+     * 分阶段线程安全预加载全部贴图与剪影，支持通过 {@code stageProgressCallback} 向启动加载页
+     * 回传 {@code 0.0 -> 1.0} 真实进度里程碑（严禁在回调内直接触碰 FX UI 节点）。
+     */
+    public int preloadAllKnownSpritesWithProgress(BiConsumer<Double, String> stageProgressCallback) {
         ensureProceduralVfxTextures();
         int loaded = 0;
-        for (String key : KNOWN_SPRITE_KEYS) {
+        int spriteTotal = KNOWN_SPRITE_KEYS.size();
+        for (int i = 0; i < spriteTotal; i++) {
+            String key = KNOWN_SPRITE_KEYS.get(i);
             Optional<Image> imageOpt = getImage(key);
             if (imageOpt.isPresent()) {
                 loaded++;
@@ -1014,8 +1035,13 @@ public final class AssetManager {
                     LOGGER.log(Level.FINE, "预生成黑白剪影帧失败，保留主贴图: " + key, t);
                 }
             }
+            if (stageProgressCallback != null) {
+                stageProgressCallback.accept(0.25 * (i + 1) / Math.max(1, spriteTotal), "重构前哨信标与角色图集");
+            }
         }
-        for (String key : KNOWN_UI_AND_BG_KEYS) {
+        int uiTotal = KNOWN_UI_AND_BG_KEYS.size();
+        for (int i = 0; i < uiTotal; i++) {
+            String key = KNOWN_UI_AND_BG_KEYS.get(i);
             if (getImage(key).isPresent()) {
                 loaded++;
                 if (KNOWN_DYNAMIC_SHEET_KEYS.contains(key)) {
@@ -1028,29 +1054,49 @@ public final class AssetManager {
                     }
                 }
             }
+            if (stageProgressCallback != null) {
+                stageProgressCallback.accept(0.25 + 0.40 * (i + 1) / Math.max(1, uiTotal), "同步落灰原战区与异兽档案");
+            }
         }
-        for (int cardDefId : KNOWN_CARD_ART_IDS) {
+        for (int i = 0; i < KNOWN_CARD_ART_IDS.length; i++) {
+            int cardDefId = KNOWN_CARD_ART_IDS[i];
             if (getImage(resolveCardArtKey(cardDefId)).isPresent()) {
                 loaded++;
             }
+            if (stageProgressCallback != null) {
+                stageProgressCallback.accept(0.65 + 0.13 * (i + 1) / Math.max(1, KNOWN_CARD_ART_IDS.length), "重构前哨信标与塔罗阵列");
+            }
         }
-        for (String key : KNOWN_VFX_FLIPBOOK_KEYS) {
+        int vfxTotal = KNOWN_VFX_FLIPBOOK_KEYS.size();
+        for (int i = 0; i < vfxTotal; i++) {
+            String key = KNOWN_VFX_FLIPBOOK_KEYS.get(i);
             if (getImage(key).isPresent()) {
                 loaded++;
                 getAutoFlipbookFrames(key);
             }
+            if (stageProgressCallback != null) {
+                stageProgressCallback.accept(0.78 + 0.16 * (i + 1) / Math.max(1, vfxTotal), "同步落灰原战区与异兽档案");
+            }
         }
-        for (String key : KNOWN_ULTIMATE_VFX_KEYS) {
+        int ultTotal = KNOWN_ULTIMATE_VFX_KEYS.size();
+        for (int i = 0; i < ultTotal; i++) {
+            String key = KNOWN_ULTIMATE_VFX_KEYS.get(i);
             if (getImage(key).isPresent()) {
                 loaded++;
                 if (key.endsWith("_sheet.png")) {
                     getSpriteSheetFrames(key, 8);
                 }
             }
+            if (stageProgressCallback != null) {
+                stageProgressCallback.accept(0.94 + 0.05 * (i + 1) / Math.max(1, ultTotal), "共鸣灰纹音频频段");
+            }
         }
         if (getImage(VfxFlipbookEngine.VFX_CARD_LAND_PULSE_SHEET).isPresent()) {
             loaded++;
             getSpriteSheetFrames(VfxFlipbookEngine.VFX_CARD_LAND_PULSE_SHEET, 6);
+        }
+        if (stageProgressCallback != null) {
+            stageProgressCallback.accept(1.0, "地穹已就绪");
         }
         return loaded;
     }

@@ -77,18 +77,15 @@ public final class MainMenuPane extends BorderPane {
             setTop(cornerBar);
         }
 
-        // 左下角优先加载 Flow 艺术字标题（title_logo_above_the_dome.png），缺失平滑回落衬线文字
+        // 左侧垂直中轴对齐编辑列（严格居中，保留原 menuStack 与按钮顺序不变）
         Label kicker = new Label("CHAPTER I  ·  THE ASHEN PLAIN");
         kicker.getStyleClass().add("m4-serif-subtitle");
+        kicker.setAlignment(Pos.CENTER);
 
         Image logoImg = UiSupport.tryLoadUiImage(AssetManager.UI_TITLE_LOGO);
         Node titleNode;
         if (logoImg != null) {
-            ImageView logoView = new ImageView(logoImg);
-            logoView.setPreserveRatio(true);
-            logoView.setFitWidth(380);
-            logoView.setSmooth(true);
-            titleNode = logoView;
+            titleNode = new FloatingTitleEmblem(logoImg, 368.0);
         } else {
             Label title = new Label("地穹之上");
             title.getStyleClass().add("m4-hero-display");
@@ -170,14 +167,16 @@ public final class MainMenuPane extends BorderPane {
             });
             menuStack = new VBox(8, start, tutorial, codex, stats, admin);
         }
-        menuStack.setAlignment(Pos.CENTER_LEFT);
+        menuStack.setAlignment(Pos.CENTER);
         menuStack.setPadding(new Insets(4, 0, 4, 0));
 
         Label footnote = UiSupport.muted("战斗内按 [H] 随时呼出键位与机制指南");
+        footnote.setAlignment(Pos.CENTER);
 
-        VBox bottomLeft = new VBox(8, kicker, titleNode, dividerNode, menuStack, footnote);
-        bottomLeft.setAlignment(Pos.BOTTOM_LEFT);
-        bottomLeft.setPadding(new Insets(0, 0, 50, 66));
+        VBox bottomLeft = new VBox(10, kicker, titleNode, dividerNode, menuStack, footnote);
+        bottomLeft.setAlignment(Pos.CENTER);
+        bottomLeft.setPrefWidth(380.0);
+        bottomLeft.setPadding(new Insets(24, 0, 36, 72));
         setLeft(bottomLeft);
 
         // 全主菜单唯一一处版本号小字（右下角）

@@ -12,6 +12,7 @@ import javafx.scene.media.MediaPlayer;
 import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -87,6 +88,7 @@ public final class AudioEngine {
     public static final String SFX_BEACON_ALERT = "audio/sfx_beacon_alert.wav";
     public static final String SFX_HEAVY_SLASH = "audio/sfx_heavy_slash.wav";
     public static final String SFX_BOSS_ULT = "audio/sfx_boss_ult.wav";
+    public static final String SFX_CRYSTAL_SHATTER = "audio/sfx_crystal_shatter.wav";
 
     /** 全部 6 首无损原创配乐键名清单。 */
     public static final List<String> KNOWN_BGM_KEYS = List.of(
@@ -98,7 +100,7 @@ public final class AudioEngine {
             BGM_DEFEAT_ENDING
     );
 
-    /** 全部 18 条写实与 UI SFX 音效键名清单（供启动期预加载至内存池）。 */
+    /** 全部 22 条写实与 UI SFX 音效键名清单（供启动期预加载至内存池）。 */
     public static final List<String> KNOWN_SFX_KEYS = List.of(
             AssetKeys.SFX_CARD_DRAW,
             AssetKeys.SFX_CARD_MERGE,
@@ -120,14 +122,15 @@ public final class AudioEngine {
             SFX_AUGMENT_PICK,
             SFX_BEACON_ALERT,
             SFX_HEAVY_SLASH,
-            SFX_BOSS_ULT
+            SFX_BOSS_ULT,
+            SFX_CRYSTAL_SHATTER
     );
 
-    private final Map<String, AudioClip> sfxCache = new HashMap<>();
-    private final Map<String, Long> lastSfxPlayNanos = new HashMap<>();
-    private final Set<String> missingAudioKeys = new HashSet<>();
-    private final Set<String> proceduralFallbackKeys = new HashSet<>();
-    private final Map<String, Path> proceduralWavFiles = new HashMap<>();
+    private final Map<String, AudioClip> sfxCache = Collections.synchronizedMap(new HashMap<>());
+    private final Map<String, Long> lastSfxPlayNanos = Collections.synchronizedMap(new HashMap<>());
+    private final Set<String> missingAudioKeys = Collections.synchronizedSet(new HashSet<>());
+    private final Set<String> proceduralFallbackKeys = Collections.synchronizedSet(new HashSet<>());
+    private final Map<String, Path> proceduralWavFiles = Collections.synchronizedMap(new HashMap<>());
     private final Random sfxJitterRandom = new Random(0xA0D102026L);
 
     private MediaPlayer activeBgmPlayer;
@@ -620,6 +623,13 @@ public final class AudioEngine {
      */
     public void playSwordSheatheSfx() {
         playSfx(SFX_SWORD_SHEATHE);
+    }
+
+    /**
+     * 播放前哨信标塔尖水晶崩裂音效（{@link #SFX_CRYSTAL_SHATTER}）。
+     */
+    public void playCrystalShatterSfx() {
+        playSfx(SFX_CRYSTAL_SHATTER);
     }
 
     /**

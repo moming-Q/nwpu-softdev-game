@@ -1,11 +1,14 @@
 package com.nwpu.dome.system;
 
+import com.nwpu.dome.engine.AssetManager;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
+import javafx.scene.Node;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.PasswordField;
 import javafx.scene.control.TextField;
+import javafx.scene.image.Image;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
@@ -29,12 +32,19 @@ public final class LoginPane extends StackPane {
         CoverBackdropCanvas backdrop = new CoverBackdropCanvas(CoverBackdropCanvas.ScrimMode.COVER_EXPOSED);
         getChildren().add(backdrop);
 
-        // 左侧无框衬线主视觉区（直接悬浮于 2K 封面原画之上）
+        // 左侧无框衬线主视觉区（直接悬浮于 2K 封面原画之上，优先展示新版动态晶体标题徽记）
         Label chapterKicker = new Label("CHAPTER I  ·  落 灰 原");
         chapterKicker.getStyleClass().add("m4-serif-subtitle");
 
-        Label heroTitle = new Label("地 穹 之 上");
-        heroTitle.getStyleClass().add("m4-serif-title");
+        Image logoImg = UiSupport.tryLoadUiImage(AssetManager.UI_TITLE_LOGO);
+        Node titleNode;
+        if (logoImg != null) {
+            titleNode = new FloatingTitleEmblem(logoImg, 430.0);
+        } else {
+            Label heroTitle = new Label("地 穹 之 上");
+            heroTitle.getStyleClass().add("m4-serif-title");
+            titleNode = heroTitle;
+        }
 
         Region goldRule = new Region();
         goldRule.getStyleClass().add("m4-gold-rule");
@@ -50,7 +60,7 @@ public final class LoginPane extends StackPane {
 
         Region topPush = new Region();
         VBox.setVgrow(topPush, Priority.ALWAYS);
-        VBox heroColumn = new VBox(12, topPush, chapterKicker, heroTitle, goldRule, heroEn, heroLead);
+        VBox heroColumn = new VBox(12, topPush, chapterKicker, titleNode, goldRule, heroEn, heroLead);
         heroColumn.setAlignment(Pos.BOTTOM_LEFT);
         heroColumn.setPadding(new Insets(0, 0, 28, 0));
         HBox.setHgrow(heroColumn, Priority.ALWAYS);

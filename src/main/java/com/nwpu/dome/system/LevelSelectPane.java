@@ -413,23 +413,16 @@ public final class LevelSelectPane extends BorderPane {
         node.setToggleGroup(group);
         node.setUserData(-1);
 
-        Region selectedOutline = new Region();
-        selectedOutline.setMouseTransparent(true);
-        selectedOutline.setStyle("-fx-border-color: #E2C285; -fx-border-width: 2px; -fx-background-color: transparent;");
-        selectedOutline.setVisible(false);
+        Region underGlow = buildSelectionUnderGlow();
+        StackPane topPointer = buildSelectionCrystalPointer();
 
-        Polygon topDiamond = new Polygon(0.0, -7.0, 7.0, 0.0, 0.0, 7.0, -7.0, 0.0);
-        topDiamond.setFill(GOLD_HEX);
-        topDiamond.setStroke(Color.web("#FFF0C2"));
-        topDiamond.setStrokeWidth(1.4);
-        topDiamond.setMouseTransparent(true);
-        topDiamond.setVisible(false);
-        StackPane.setAlignment(topDiamond, Pos.TOP_CENTER);
-        StackPane.setMargin(topDiamond, new Insets(-7, 0, 0, 0));
+        StackPane wrap = new StackPane(node, underGlow, topPointer);
+        wrap.setMaxWidth(Region.USE_PREF_SIZE);
+        wrap.setMaxHeight(Region.USE_PREF_SIZE);
 
+        applyRouteNodeVisualState(node, wrap, mainLabel, subLabel, underGlow, topPointer, false, true, false);
         node.selectedProperty().addListener((obs, oldVal, selected) -> {
-            selectedOutline.setVisible(selected);
-            topDiamond.setVisible(selected);
+            applyRouteNodeVisualState(node, wrap, mainLabel, subLabel, underGlow, topPointer, selected, true, true);
             if (selected && onSelected != null) {
                 onSelected.run();
             }
@@ -441,11 +434,7 @@ public final class LevelSelectPane extends BorderPane {
                 + " -fx-border-width: 1px; -fx-font-size: 9.5px; -fx-font-weight: bold; -fx-padding: 1px 5px;");
         StackPane.setAlignment(badge, Pos.TOP_RIGHT);
         StackPane.setMargin(badge, new Insets(-8, -6, 0, 0));
-
-        StackPane wrap = new StackPane(node, selectedOutline, topDiamond, badge);
-        wrap.setMaxWidth(Region.USE_PREF_SIZE);
-        wrap.setMaxHeight(Region.USE_PREF_SIZE);
-        StackPane.setMargin(selectedOutline, new Insets(-2));
+        wrap.getChildren().add(badge);
         return wrap;
     }
 
@@ -482,24 +471,17 @@ public final class LevelSelectPane extends BorderPane {
         node.setToggleGroup(group);
         node.setUserData(level.id());
 
-        // 选中态暗金高亮外框 + 顶部居中菱形指示标
-        Region selectedOutline = new Region();
-        selectedOutline.setMouseTransparent(true);
-        selectedOutline.setStyle("-fx-border-color: #E2C285; -fx-border-width: 2px; -fx-background-color: transparent;");
-        selectedOutline.setVisible(index == 0);
+        // 高质感选中态：切换锻金主铭牌 + 深墨高对比字色 + 底部渐隐冷青能量光轨 + 双层晶钻顶标（彻底移除廉价黄方框）
+        Region underGlow = buildSelectionUnderGlow();
+        StackPane topPointer = buildSelectionCrystalPointer();
 
-        Polygon topDiamond = new Polygon(0.0, -7.0, 7.0, 0.0, 0.0, 7.0, -7.0, 0.0);
-        topDiamond.setFill(CYAN_DIAMOND);
-        topDiamond.setStroke(GOLD_HEX);
-        topDiamond.setStrokeWidth(1.6);
-        topDiamond.setMouseTransparent(true);
-        topDiamond.setVisible(index == 0);
-        StackPane.setAlignment(topDiamond, Pos.TOP_CENTER);
-        StackPane.setMargin(topDiamond, new Insets(-7, 0, 0, 0));
+        StackPane wrap = new StackPane(node, underGlow, topPointer);
+        wrap.setMaxWidth(Region.USE_PREF_SIZE);
+        wrap.setMaxHeight(Region.USE_PREF_SIZE);
 
+        applyRouteNodeVisualState(node, wrap, mainLabel, subLabel, underGlow, topPointer, index == 0, false, false);
         node.selectedProperty().addListener((obs, oldVal, selected) -> {
-            selectedOutline.setVisible(selected);
-            topDiamond.setVisible(selected);
+            applyRouteNodeVisualState(node, wrap, mainLabel, subLabel, underGlow, topPointer, selected, false, true);
             if (selected && onSelected != null) {
                 onSelected.run();
             }
@@ -507,11 +489,6 @@ public final class LevelSelectPane extends BorderPane {
         if (index == 0) {
             node.setSelected(true);
         }
-
-        StackPane wrap = new StackPane(node, selectedOutline, topDiamond);
-        wrap.setMaxWidth(Region.USE_PREF_SIZE);
-        wrap.setMaxHeight(Region.USE_PREF_SIZE);
-        StackPane.setMargin(selectedOutline, new Insets(-2));
 
         // 潮喉沙渊 [BOSS] 关叠加猩红 #E5324B 危险角标
         if (hasBoss) {
@@ -523,6 +500,90 @@ public final class LevelSelectPane extends BorderPane {
             wrap.getChildren().add(bossBadge);
         }
         return wrap;
+    }
+
+    private static Region buildSelectionUnderGlow() {
+        Region bar = new Region();
+        bar.setMouseTransparent(true);
+        bar.setMinWidth(148);
+        bar.setPrefWidth(148);
+        bar.setMaxWidth(148);
+        bar.setMinHeight(2.5);
+        bar.setMaxHeight(2.5);
+        bar.setStyle("-fx-background-color: linear-gradient(to right, transparent, #5EEAD4, #FFF3D1, #5EEAD4, transparent);");
+        StackPane.setAlignment(bar, Pos.BOTTOM_CENTER);
+        StackPane.setMargin(bar, new Insets(0, 0, -6, 0));
+        bar.setVisible(false);
+        return bar;
+    }
+
+    private static StackPane buildSelectionCrystalPointer() {
+        Polygon outer = new Polygon(0.0, -8.5, 8.5, 0.0, 0.0, 8.5, -8.5, 0.0);
+        outer.setFill(Color.web("#0E2029"));
+        outer.setStroke(GOLD_HEX);
+        outer.setStrokeWidth(1.6);
+
+        Polygon inner = new Polygon(0.0, -4.8, 4.8, 0.0, 0.0, 4.8, -4.8, 0.0);
+        inner.setFill(CYAN_DIAMOND);
+        inner.setStroke(Color.web("#E8FFF9"));
+        inner.setStrokeWidth(0.9);
+
+        StackPane pointer = new StackPane(outer, inner);
+        pointer.setMaxSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
+        pointer.setMouseTransparent(true);
+        StackPane.setAlignment(pointer, Pos.TOP_CENTER);
+        StackPane.setMargin(pointer, new Insets(-9, 0, 0, 0));
+        pointer.setVisible(false);
+        return pointer;
+    }
+
+    private static void applyRouteNodeVisualState(ToggleButton node,
+                                                  StackPane wrap,
+                                                  Label mainLabel,
+                                                  Label subLabel,
+                                                  Region underGlow,
+                                                  Node topPointer,
+                                                  boolean selected,
+                                                  boolean endless,
+                                                  boolean animate) {
+        if (selected) {
+            UiSupport.applyPrimaryPlate(node, 22.0, 6.0);
+            node.setOpacity(1.0);
+            mainLabel.setStyle(endless
+                    ? "-fx-font-size: 14px; -fx-font-weight: bold; -fx-text-fill: #141A1F;"
+                    : "-fx-font-size: 14.5px; -fx-font-weight: bold; -fx-text-fill: #141A1F;");
+            subLabel.setStyle("-fx-font-size: 11.5px; -fx-font-weight: bold; -fx-text-fill: #2E261A;");
+        } else {
+            UiSupport.applySecondaryPlate(node, 22.0, 6.0);
+            node.setOpacity(0.86);
+            mainLabel.setStyle(endless
+                    ? "-fx-font-size: 14px; -fx-text-fill: #F5DFB0;"
+                    : "-fx-font-size: 14.5px; -fx-text-fill: #ECE6D8;");
+            subLabel.setStyle("-fx-font-size: 11.5px; -fx-text-fill: #9BB0C1;");
+        }
+        underGlow.setVisible(selected);
+        topPointer.setVisible(selected);
+        if (animate) {
+            javafx.animation.TranslateTransition tt = new javafx.animation.TranslateTransition(javafx.util.Duration.millis(120), wrap);
+            tt.setToY(selected ? -5.0 : 0.0);
+            tt.setInterpolator(javafx.animation.Interpolator.EASE_OUT);
+            javafx.animation.ScaleTransition st = new javafx.animation.ScaleTransition(javafx.util.Duration.millis(120), wrap);
+            st.setToX(selected ? 1.03 : 1.0);
+            st.setToY(selected ? 1.03 : 1.0);
+            st.setInterpolator(javafx.animation.Interpolator.EASE_OUT);
+            try {
+                tt.play();
+                st.play();
+            } catch (Throwable ignored) {
+                wrap.setTranslateY(selected ? -5.0 : 0.0);
+                wrap.setScaleX(selected ? 1.03 : 1.0);
+                wrap.setScaleY(selected ? 1.03 : 1.0);
+            }
+        } else {
+            wrap.setTranslateY(selected ? -5.0 : 0.0);
+            wrap.setScaleX(selected ? 1.03 : 1.0);
+            wrap.setScaleY(selected ? 1.03 : 1.0);
+        }
     }
 
     private static String stripLevelNumber(String name) {

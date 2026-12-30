@@ -219,6 +219,7 @@ public final class BattleCanvasView extends Pane {
     }
     private final P5CutInOverlay cutInOverlay;
     private final ImpactFrameOverlay impactFrameOverlay;
+    private final DefeatCinematicOverlay defeatCinematicOverlay;
     private final GameJuiceManager juiceManager;
     private final TacticalHudRenderer tacticalHudRenderer;
     private int lastBossEnemyId = -1;
@@ -357,6 +358,7 @@ public final class BattleCanvasView extends Pane {
         }
         this.cutInOverlay = new P5CutInOverlay(this.assetManager);
         this.impactFrameOverlay = new ImpactFrameOverlay(this.assetManager, session.getVisualRandom());
+        this.defeatCinematicOverlay = new DefeatCinematicOverlay(this.assetManager);
         ConfigRepository initCfg = session.getConfig();
         boolean impactEnabled = initCfg == null
                 || !"false".equalsIgnoreCase(initCfg.getConfigValue("vfx.impact_frame_enabled", "true").trim());
@@ -755,7 +757,14 @@ public final class BattleCanvasView extends Pane {
             lastMouseX = clamp(rawX - worldOffsetX, 0.0, LOGICAL_WIDTH);
             lastMouseY = clamp(mapMouseY(rawY), 0.0, LOGICAL_HEIGHT);
 
-            // Boss 终结处决 0.85s 后才允许鼠标点击跳过，防止收尾连点误触
+            // Boss 终结处决 / 战败崩毁演出 0.85s 后才允许鼠标点击跳过，防止收尾连点误触
+            if (defeatCinematicOverlay.isActive()) {
+                if (defeatCinematicOverlay.canUserSkip()) {
+                    defeatCinematicOverlay.skip();
+                }
+                e.consume();
+                return;
+            }
             if (impactFrameOverlay.isBossExecutionActive()) {
                 if (impactFrameOverlay.canUserSkip()) {
                     impactFrameOverlay.skipExecution();
@@ -1378,6 +1387,20 @@ public final class BattleCanvasView extends Pane {
                         activeBannerElapsed = 0.0;
                     }
                 }
+                if (defeatCinematicOverlay.isActive()) {
+                    defeatCinematicOverlay.update(clampedDt);
+                    double slowScale = defeatCinematicOverlay.getWorldTimeScale();
+                    if (slowScale > 0.0) {
+                        juiceManager.update(clampedDt * slowScale);
+                        parallaxRenderer.update(clampedDt * slowScale, 0.0);
+                    }
+                    lastLogicMs = (System.nanoTime() - logicStart) / 1_000_000.0;
+                    long renderStart = System.nanoTime();
+                    renderFrame();
+                    lastRenderMs = (System.nanoTime() - renderStart) / 1_000_000.0;
+                    hud.recordFrame(nowNs, lastLogicMs + lastRenderMs);
+                    return;
+                }
                 if (impactFrameOverlay.isBossExecutionActive()) {
                     // Boss 终结处决：0.20s 强定帧(0.0x) + 1.60s 戏剧性极慢动作(0.15x)，让爆裂火花悬浮拉满张力
                     impactFrameOverlay.update(clampedDt);
@@ -1616,6 +1639,7 @@ public final class BattleCanvasView extends Pane {
             timer = null;
         }
         impactFrameOverlay.cancelAndRestoreAudio();
+        defeatCinematicOverlay.cancel();
         if (audioEngine != null) {
             audioEngine.restoreBgmVolume();
         }
@@ -1774,6 +1798,54 @@ public final class BattleCanvasView extends Pane {
         return impactFrameOverlay;
     }
 
+    /** 与协作者 v0.8.1 完全兼容的战败演出访问器。 */
+    public DefeatCinematicOverlay getDefeatCinematicOverlay() {
+        return defeatCinematicOverlay;
+    }
+
+    /** 与协作者 v0.8.1 完全兼容的战败崩毁撤离演出触发入口（幂等防重入）。 */
+    public void playDefeatCinematic() {
+        if (session.isReplaying() || defeatCinematicOverlay.isActive()) {
+            return;
+        }
+        if (localInput != null) {
+            localInput.releaseHeldKeys();
+        }
+        if (rightDragging || leftDraggingCard || aimCastingCard) {
+            rightDragging = false;
+            leftDraggingCard = false;
+            aimCastingCard = false;
+            aimCastingSlotIndex = -1;
+            aimCastingCardView = null;
+            draggingSlotIndex = -1;
+            draggingCardView = null;
+            session.setDragSlowMotion(false);
+        }
+        BattleWorld world = session.getWorld();
+        PlatformAnchor anchor = resolvePlatformAnchor(
+                resolveVisualLevelId(session.getLevelId(), world.isEndlessMode(), world.currentWave()));
+        PlayerView lv = world.lower();
+        double lx = (lv != null && lv.active()) ? lv.x() : -1.0;
+        double ly = (lv != null && lv.active()) ? lv.y() : SpriteRenderer.GROUND_Y;
+        defeatCinematicOverlay.setOnTowerCollapseSfxCue(() -> {
+            if (audioEngine != null) {
+                audioEngine.playImpactBoomSfx();
+            }
+        });
+        defeatCinematicOverlay.setOnBgmCrossfadeCue(() -> {
+            if (audioEngine != null) {
+                audioEngine.restoreBgmVolume();
+                audioEngine.playBgm(AudioEngine.BGM_DEFEAT_ENDING);
+            }
+        });
+        defeatCinematicOverlay.trigger(anchor.beaconX(), anchor.beaconY(),
+                anchor.captainX(), anchor.captainY(), lx, ly);
+        if (audioEngine != null) {
+            audioEngine.duckBgm(0.18, DefeatCinematicOverlay.BGM_CROSSFADE_TIME);
+            audioEngine.playCrystalShatterSfx();
+        }
+    }
+
     public boolean isImpactFrameEnabled() {
         return impactFrameOverlay.isEnabled();
     }
@@ -1924,7 +1996,9 @@ public final class BattleCanvasView extends Pane {
             g.scale(camZoom, camZoom);
             g.translate(-fx, -fy);
         }
-        g.translate(juiceManager.getShakeOffsetX(), juiceManager.getShakeOffsetY());
+        g.translate(
+                juiceManager.getShakeOffsetX() + defeatCinematicOverlay.getCameraShakeOffsetX(),
+                juiceManager.getShakeOffsetY() + defeatCinematicOverlay.getCameraShakeOffsetY());
 
         // Layer 0: 全屏无黑条铺满背景（按关卡抬升真实路面，16:10 / 21:9 零顶部黑条）
         parallaxRenderer.render(g, world, elapsedSeconds, viewW, viewH, worldOffsetY);
@@ -1952,14 +2026,18 @@ public final class BattleCanvasView extends Pane {
                 resolveVisualLevelId(session.getLevelId(), world.isEndlessMode(), world.currentWave()));
         boolean beaconShieldReady = combatSystem != null && combatSystem.hasBeaconProjectileShield();
         double beaconShieldCd = combatSystem != null ? combatSystem.getBeaconProjectileShieldCooldown() : 0.0;
-        spriteRenderer.renderBeaconTower(g, anchor.beaconX(), anchor.beaconY(),
-                world.beaconHp(), world.beaconMaxHp(), world.isBeaconInvincible(),
-                beaconShieldReady, beaconRedFlashRemaining > 0.0, elapsedSeconds);
+        if (!defeatCinematicOverlay.isHidingIntactBeacon()) {
+            spriteRenderer.renderBeaconTower(g, anchor.beaconX(), anchor.beaconY(),
+                    world.beaconHp(), world.beaconMaxHp(), world.isBeaconInvincible(),
+                    beaconShieldReady, beaconRedFlashRemaining > 0.0, elapsedSeconds);
+        }
         double captainCastProgress = captainCastAnimRemaining > 0.0
                 ? clamp(1.0 - captainCastAnimRemaining / CAPTAIN_CAST_DURATION, 0.0, 1.0)
                 : 0.0;
-        spriteRenderer.renderUpperCaptain(g, anchor.captainX(), anchor.captainY(),
-                captainCastProgress, captainCastElement, elapsedSeconds);
+        if (!defeatCinematicOverlay.isTakingOverCharacters()) {
+            spriteRenderer.renderUpperCaptain(g, anchor.captainX(), anchor.captainY(),
+                    captainCastProgress, captainCastElement, elapsedSeconds);
+        }
         PlayerView lv = world.lower();
         boolean lowerAirborne = lv != null && lv.active() && !lv.downed() && lv.y() < 502.0;
         boolean lowerParrying = combatSystem != null && combatSystem.isLowerParrying();
@@ -1999,7 +2077,7 @@ public final class BattleCanvasView extends Pane {
         } else {
             smoothedAirTiltDeg = 0.0;
         }
-        if (!impactFrameOverlay.isTakingOverVanguard()) {
+        if (!impactFrameOverlay.isTakingOverVanguard() && !defeatCinematicOverlay.isTakingOverCharacters()) {
             double stateElapsed = vanguardAnim == SpriteRenderer.VanguardAnimState.PARRY
                     ? lowerParryElapsed
                     : (logicSwinging ? combatSystem.getLowerAttackStepElapsed() : lowerAttackAnimElapsed);
@@ -2090,8 +2168,8 @@ public final class BattleCanvasView extends Pane {
         impactFrameOverlay.renderScreenPass(g);
         g.restore();
 
-        // HUD 压暗联动：全屏冲击帧/Boss 处决期间自动压暗至 0.20~0.25，平时 1.0
-        double hudDimAlpha = impactFrameOverlay.getHudDimAlpha();
+        // HUD 压暗联动：全屏冲击帧/Boss 处决/战败演出期间自动压暗，平时 1.0
+        double hudDimAlpha = Math.min(impactFrameOverlay.getHudDimAlpha(), defeatCinematicOverlay.getHudDimAlpha());
         tacticalHudRenderer.setHudAlphaScale(hudDimAlpha);
 
         // Layer 2.8: UiKit 全屏分区暗幕（铺满 viewW×viewH，压紧底部露出清晰战斗路面）
@@ -2210,7 +2288,8 @@ public final class BattleCanvasView extends Pane {
         if (!world.getToastMessage().isEmpty()
                 && !cutInOverlay.isActive()
                 && !impactFrameOverlay.isFullScreenOverlayActive()
-                && !impactFrameOverlay.isBossExecutionActive()) {
+                && !impactFrameOverlay.isBossExecutionActive()
+                && !defeatCinematicOverlay.isActive()) {
             renderToastBanner(g, world.getToastMessage());
         }
         if (session.isUserPaused()) {
@@ -2261,6 +2340,14 @@ public final class BattleCanvasView extends Pane {
         }
         guideOverlay.render(g);
         g.restore();
+
+        // Layer 9: 战败崩毁与双角色星盘撤离电影级演出（世界坐标居中映射，外扩暗幕零黑边）
+        if (defeatCinematicOverlay.isActive()) {
+            g.save();
+            g.translate(worldOffsetX, worldOffsetY);
+            defeatCinematicOverlay.render(g);
+            g.restore();
+        }
     }
 
     private void updatePresentationAnims(double realDt) {

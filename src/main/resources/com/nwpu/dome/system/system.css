@@ -1,0 +1,1309 @@
+/*
+ * M4 系统管理与门户界面的废土科幻玻璃拟态样式。
+ * 颜色/字体全部引用 theme.css 的 -dome-* 变量，严格使用合法 JavaFX CSS 属性。
+ */
+.m4-root {
+    -fx-background-color: -dome-bg-primary;
+}
+
+.m4-page {
+    -fx-padding: 26px 32px;
+    -fx-background-color: -dome-bg-primary;
+}
+
+.m4-backdrop-host {
+    -fx-background-color: transparent;
+}
+
+.m4-topbar {
+    -fx-background-color: linear-gradient(to bottom, rgba(10, 14, 18, 0.92), rgba(10, 14, 18, 0.80));
+    -fx-border-color: transparent transparent rgba(200, 169, 110, 0.30) transparent;
+    -fx-border-width: 0 0 1px 0;
+    -fx-padding: 13px 28px;
+}
+
+.m4-brand {
+    -fx-font-family: "STSong", "SimSun", "Georgia", "Times New Roman", serif;
+    -fx-font-size: 20px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -dome-text-main;
+}
+
+.m4-page-title {
+    -fx-font-family: "STSong", "SimSun", "Georgia", "Times New Roman", serif;
+    -fx-font-size: 27px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -dome-text-main;
+}
+
+.m4-hero-title {
+    -fx-font-family: "STSong", "SimSun", "Georgia", "Times New Roman", serif;
+    -fx-font-size: 46px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -dome-text-main;
+}
+
+.m4-hero-display {
+    -fx-font-family: "Source Han Serif SC", "STSong", "SimSun", "Georgia", "Times New Roman", serif;
+    -fx-font-size: 58px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #e8e3d5;
+}
+
+.m4-serif-title {
+    -fx-font-family: "STSong", "SimSun", "Georgia", "Times New Roman", serif;
+    -fx-font-size: 54px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -dome-text-main;
+}
+
+.m4-serif-subtitle {
+    -fx-font-family: "Georgia", "Times New Roman", serif;
+    -fx-font-size: 13px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -dome-accent-purify;
+}
+
+.m4-hero-en {
+    -fx-font-family: "Georgia", "Times New Roman", serif;
+    -fx-font-size: 14px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -dome-accent-purify;
+}
+
+.m4-kicker {
+    -fx-background-color: rgba(200, 169, 110, 0.10);
+    -fx-border-color: rgba(200, 169, 110, 0.36);
+    -fx-border-width: 1px;
+    -fx-border-radius: 2px;
+    -fx-background-radius: 2px;
+    -fx-text-fill: -dome-accent-purify-light;
+    -fx-font-size: 11px;
+    -fx-font-weight: bold;
+    -fx-padding: 3px 9px;
+}
+
+.m4-kicker-amber {
+    -fx-background-color: rgba(200, 169, 110, 0.14);
+    -fx-border-color: rgba(226, 194, 133, 0.48);
+    -fx-border-width: 1px;
+    -fx-border-radius: 2px;
+    -fx-background-radius: 2px;
+    -fx-text-fill: -dome-accent-purify-light;
+    -fx-font-size: 11px;
+    -fx-font-weight: bold;
+    -fx-padding: 3px 9px;
+}
+
+.m4-hero-lead {
+    -fx-text-fill: #cfc8b8;
+    -fx-font-size: 14px;
+}
+
+/* v0.5 无框主菜单典籍文字入口 */
+.m4-menu-link {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent transparent transparent rgba(200, 169, 110, 0.24);
+    -fx-border-width: 0 0 0 2px;
+    -fx-text-fill: #ece6d8;
+    -fx-font-family: "STSong", "SimSun", "Georgia", "Times New Roman", serif;
+    -fx-font-size: 20px;
+    -fx-font-weight: bold;
+    -fx-padding: 7px 18px 7px 16px;
+    -fx-alignment: CENTER_LEFT;
+    -fx-cursor: hand;
+}
+
+.m4-menu-link:hover,
+.m4-menu-link:focused,
+.m4-menu-link-active {
+    -fx-background-color: linear-gradient(to right, rgba(198, 164, 104, 0.16), transparent);
+    -fx-border-color: transparent transparent transparent #c6a468;
+    -fx-border-width: 0 0 0 3px;
+    -fx-text-fill: #d8c49a;
+    -fx-padding: 7px 14px 7px 22px;
+}
+
+.m4-version-tag {
+    -fx-text-fill: #74817f;
+    -fx-font-family: "Consolas", "Microsoft YaHei UI", monospace;
+    -fx-font-size: 11.5px;
+}
+
+/* 自定义深色无边框标题栏 */
+.m4-chrome-frame {
+    -fx-background-color: #0e2029;
+    -fx-border-color: #3a4a50;
+    -fx-border-width: 1px;
+}
+
+.m4-chrome-bar {
+    -fx-background-color: #0e2029;
+    -fx-border-color: transparent transparent #3a4a50 transparent;
+    -fx-border-width: 0 0 1px 0;
+}
+
+.m4-chrome-diamond {
+    -fx-background-color: #5eead4;
+    -fx-rotate: 45;
+}
+
+.m4-chrome-title {
+    -fx-text-fill: #e8e3d5;
+    -fx-font-family: "Microsoft YaHei UI", sans-serif;
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
+}
+
+.m4-chrome-btn {
+    -fx-background-color: transparent;
+    -fx-text-fill: #9ba9a8;
+    -fx-font-size: 13px;
+    -fx-min-width: 38px;
+    -fx-min-height: 29px;
+    -fx-max-height: 29px;
+    -fx-padding: 0;
+    -fx-cursor: hand;
+}
+
+.m4-chrome-btn:hover {
+    -fx-background-color: #1c313b;
+    -fx-text-fill: #e8e3d5;
+}
+
+.m4-chrome-btn-close:hover {
+    -fx-background-color: #b52a3f;
+    -fx-text-fill: #fff6e8;
+}
+
+.m4-menu-link:disabled {
+    -fx-opacity: 0.40;
+    -fx-cursor: default;
+}
+
+/* 0-0 新手战术演练醒目暗铜金入口 */
+.m4-menu-link-tutorial {
+    -fx-background-color: linear-gradient(to right, rgba(200, 169, 110, 0.16), rgba(200, 169, 110, 0.02));
+    -fx-border-color: transparent transparent transparent -dome-accent-purify-light;
+    -fx-border-width: 0 0 0 3px;
+    -fx-text-fill: #f2d59b;
+    -fx-font-family: "STSong", "SimSun", "Georgia", "Times New Roman", serif;
+    -fx-font-size: 18px;
+    -fx-font-weight: bold;
+    -fx-padding: 7px 18px 7px 16px;
+    -fx-alignment: CENTER_LEFT;
+    -fx-cursor: hand;
+}
+
+.m4-menu-link-tutorial:hover,
+.m4-menu-link-tutorial:focused {
+    -fx-background-color: linear-gradient(to right, rgba(226, 194, 133, 0.28), rgba(200, 169, 110, 0.06));
+    -fx-border-color: transparent transparent transparent #f8e5b8;
+    -fx-border-width: 0 0 0 4px;
+    -fx-text-fill: #fff2cc;
+    -fx-padding: 7px 14px 7px 22px;
+}
+
+.m4-menu-link-tutorial:disabled {
+    -fx-opacity: 0.40;
+    -fx-cursor: default;
+}
+
+.m4-tutorial-pill {
+    -fx-background-color:
+            rgba(226, 194, 133, 0.24),
+            linear-gradient(to bottom, rgba(36, 30, 20, 0.92), rgba(16, 17, 20, 0.94));
+    -fx-background-insets: 0, 1;
+    -fx-background-radius: 3px, 2px;
+    -fx-border-color: -dome-accent-purify-light;
+    -fx-border-radius: 3px;
+    -fx-border-width: 1.2px;
+    -fx-text-fill: #f5dfb0;
+    -fx-font-family: "Microsoft YaHei UI", "STSong", sans-serif;
+    -fx-font-size: 12.5px;
+    -fx-font-weight: bold;
+    -fx-padding: 6px 14px;
+    -fx-cursor: hand;
+}
+
+.m4-tutorial-pill:hover,
+.m4-tutorial-pill:focused {
+    -fx-background-color:
+            rgba(248, 229, 184, 0.36),
+            linear-gradient(to bottom, rgba(52, 42, 26, 0.96), rgba(24, 22, 18, 0.96));
+    -fx-border-color: #f8e5b8;
+    -fx-text-fill: #fff4d2;
+}
+
+/* v0.5 登录页 360px 蚀刻曜石档案卡 */
+.m4-archive-card {
+    -fx-background-color:
+            rgba(200, 169, 110, 0.30),
+            linear-gradient(to bottom, rgba(16, 20, 25, 0.92), rgba(10, 13, 17, 0.94));
+    -fx-background-insets: 0, 1;
+    -fx-background-radius: 3px, 2px;
+    -fx-border-color: rgba(200, 169, 110, 0.44);
+    -fx-border-radius: 3px;
+    -fx-border-width: 1px;
+    -fx-padding: 24px 26px;
+}
+
+.m4-gold-rule {
+    -fx-background-color: linear-gradient(to right, rgba(200, 169, 110, 0.78), rgba(200, 169, 110, 0.06));
+    -fx-min-height: 1px;
+    -fx-max-height: 1px;
+}
+
+/* v0.5 选关页底部水平蚀刻远征路线节点 */
+.m4-route-node {
+    -fx-background-color: linear-gradient(to bottom, rgba(16, 21, 27, 0.88), rgba(10, 13, 17, 0.92));
+    -fx-border-color: rgba(200, 169, 110, 0.34);
+    -fx-border-width: 1px;
+    -fx-border-radius: 2px;
+    -fx-background-radius: 2px;
+    -fx-padding: 10px 16px;
+    -fx-text-fill: #c9c1b0;
+    -fx-cursor: hand;
+}
+
+.m4-route-node:hover {
+    -fx-border-color: -dome-accent-purify-light;
+    -fx-text-fill: #ece6d8;
+    -fx-background-color: rgba(28, 32, 36, 0.92);
+}
+
+.m4-route-node:selected {
+    -fx-background-color:
+            #c6a468,
+            linear-gradient(to bottom, rgba(38, 33, 24, 0.95), rgba(14, 24, 30, 0.96));
+    -fx-background-insets: 0, 0 0 0 3;
+    -fx-border-color: #c6a468;
+    -fx-border-width: 1.5px;
+    -fx-text-fill: #f6e7c2;
+}
+
+.m4-route-connector {
+    -fx-background-color: #c6a468;
+    -fx-min-height: 2px;
+    -fx-max-height: 2px;
+}
+
+/* v0.7.3 选关页哥特切角双层暗金卷宗与猩红 Boss 角标 */
+.m4-dossier-panel {
+    -fx-background-color:
+            rgba(198, 164, 104, 0.30),
+            rgba(10, 17, 24, 0.94);
+    -fx-background-insets: 0, 1;
+    -fx-background-radius: 3px, 2px;
+    -fx-border-color: rgba(198, 164, 104, 0.56);
+    -fx-border-radius: 3px;
+    -fx-border-width: 1px;
+    -fx-padding: 18px 22px;
+}
+
+.m4-dossier-gothic {
+    -fx-border-color: #c6a468;
+    -fx-border-width: 2px;
+    -fx-background-color: linear-gradient(to bottom, rgba(12, 22, 30, 0.94), rgba(8, 13, 18, 0.96));
+    -fx-border-radius: 1px;
+    -fx-background-radius: 1px;
+}
+
+.m4-route-node.m4-plate {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-text-fill: #ece6d8;
+    -fx-padding: 4px 10px;
+}
+
+.m4-boss-corner-badge {
+    -fx-background-color: #e5324b;
+    -fx-border-color: #fff6e8;
+    -fx-border-width: 1px;
+    -fx-border-radius: 2px;
+    -fx-background-radius: 2px;
+    -fx-text-fill: #fff6e8;
+    -fx-font-family: "Consolas", "Microsoft YaHei UI", monospace;
+    -fx-font-size: 10px;
+    -fx-font-weight: bold;
+    -fx-padding: 1px 6px;
+}
+
+/* v0.5 结算页暗黑漆印结案卷轴 */
+.m4-scroll-chronicle {
+    -fx-background-color:
+            rgba(200, 169, 110, 0.36),
+            linear-gradient(to bottom, rgba(15, 19, 24, 0.95), rgba(9, 12, 16, 0.96));
+    -fx-background-insets: 0, 1;
+    -fx-background-radius: 3px, 2px;
+    -fx-border-color: rgba(200, 169, 110, 0.50);
+    -fx-border-radius: 3px;
+    -fx-border-width: 1.5px;
+    -fx-padding: 32px 38px;
+}
+
+.m4-seal-win {
+    -fx-background-color: rgba(200, 169, 110, 0.16);
+    -fx-border-color: #e2c285;
+    -fx-border-width: 1.5px;
+    -fx-border-radius: 2px;
+    -fx-background-radius: 2px;
+    -fx-text-fill: #f0d7a0;
+    -fx-font-family: "STSong", "SimSun", "Georgia", "Times New Roman", serif;
+    -fx-font-size: 26px;
+    -fx-font-weight: bold;
+    -fx-padding: 6px 20px;
+}
+
+.m4-seal-loss {
+    -fx-background-color: rgba(229, 50, 75, 0.16);
+    -fx-border-color: #e5324b;
+    -fx-border-width: 1.5px;
+    -fx-border-radius: 2px;
+    -fx-background-radius: 2px;
+    -fx-text-fill: #ff8e9d;
+    -fx-font-family: "STSong", "SimSun", "Georgia", "Times New Roman", serif;
+    -fx-font-size: 26px;
+    -fx-font-weight: bold;
+    -fx-padding: 6px 20px;
+}
+
+.m4-ledger-row {
+    -fx-border-color: transparent transparent rgba(200, 169, 110, 0.22) transparent;
+    -fx-border-width: 0 0 1px 0;
+    -fx-padding: 9px 4px;
+}
+
+.m4-ghost-link {
+    -fx-background-color: rgba(10, 14, 18, 0.62);
+    -fx-border-color: rgba(200, 169, 110, 0.30);
+    -fx-border-width: 1px;
+    -fx-border-radius: 2px;
+    -fx-background-radius: 2px;
+    -fx-text-fill: #dcd4c4;
+    -fx-font-size: 12px;
+    -fx-padding: 5px 12px;
+    -fx-cursor: hand;
+}
+
+.m4-ghost-link:hover {
+    -fx-border-color: -dome-accent-purify-light;
+    -fx-text-fill: #f6e7c2;
+    -fx-background-color: rgba(26, 28, 30, 0.85);
+}
+
+.m4-ending-title {
+    -fx-font-size: 26px;
+    -fx-font-weight: bold;
+}
+
+.m4-ending-title.m4-ending-win {
+    -fx-text-fill: -dome-accent-symbiosis;
+}
+
+.m4-ending-title.m4-ending-loss {
+    -fx-text-fill: -dome-accent-danger;
+}
+
+.m4-topbar-title {
+    -fx-padding: 2px 0 0 0;
+}
+
+.m4-section-title {
+    -fx-font-size: 16px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -dome-text-main;
+}
+
+.m4-muted {
+    -fx-text-fill: -dome-text-muted;
+    -fx-font-size: 12px;
+}
+
+.m4-error {
+    -fx-text-fill: -dome-accent-danger;
+    -fx-font-size: 12px;
+}
+
+.m4-warning {
+    -fx-text-fill: -dome-accent-purify;
+    -fx-font-size: 12px;
+}
+
+.m4-card {
+    -fx-background-color: -dome-bg-glass;
+    -fx-background-radius: 12px;
+    -fx-border-color: -dome-border;
+    -fx-border-radius: 12px;
+    -fx-border-width: 1px;
+    -fx-padding: 18px;
+}
+
+.m4-glass-card {
+    -fx-background-color:
+            rgba(94, 234, 212, 0.22),
+            linear-gradient(to bottom, rgba(20, 40, 52, 0.84), rgba(11, 22, 30, 0.80));
+    -fx-background-insets: 0, 1;
+    -fx-background-radius: 12px, 11px;
+    -fx-border-color: rgba(94, 234, 212, 0.24);
+    -fx-border-radius: 12px;
+    -fx-border-width: 1px;
+    -fx-padding: 22px;
+}
+
+.m4-glass-card-strong {
+    -fx-background-color:
+            linear-gradient(to bottom, rgba(94, 234, 212, 0.30), rgba(94, 234, 212, 0.08)),
+            linear-gradient(to bottom, rgba(16, 33, 44, 0.90), rgba(9, 19, 27, 0.88));
+    -fx-background-insets: 0, 1;
+    -fx-background-radius: 12px, 11px;
+    -fx-border-color: rgba(94, 234, 212, 0.28);
+    -fx-border-radius: 12px;
+    -fx-border-width: 1px;
+    -fx-padding: 24px;
+}
+
+.m4-identity-bar {
+    -fx-background-color: rgba(12, 26, 35, 0.72);
+    -fx-border-color: rgba(94, 234, 212, 0.22);
+    -fx-border-radius: 9px;
+    -fx-background-radius: 9px;
+    -fx-border-width: 1px;
+    -fx-padding: 10px 14px;
+}
+
+.m4-status-dot {
+    -fx-background-color: -dome-accent-symbiosis;
+    -fx-background-radius: 99px;
+    -fx-min-width: 8px;
+    -fx-min-height: 8px;
+    -fx-max-width: 8px;
+    -fx-max-height: 8px;
+}
+
+.m4-highlight-pill {
+    -fx-background-color: rgba(13, 27, 36, 0.70);
+    -fx-border-color: rgba(94, 234, 212, 0.24);
+    -fx-border-radius: 16px;
+    -fx-background-radius: 16px;
+    -fx-border-width: 1px;
+    -fx-text-fill: #d4e8ee;
+    -fx-font-size: 12px;
+    -fx-padding: 5px 12px;
+}
+
+.m4-demo-box {
+    -fx-background-color: rgba(94, 234, 212, 0.06);
+    -fx-border-color: rgba(94, 234, 212, 0.30);
+    -fx-border-style: dashed;
+    -fx-border-width: 1px;
+    -fx-border-radius: 9px;
+    -fx-background-radius: 9px;
+    -fx-padding: 11px 12px;
+}
+
+.m4-divider {
+    -fx-background-color: rgba(94, 234, 212, 0.16);
+    -fx-min-height: 1px;
+    -fx-max-height: 1px;
+}
+
+.m4-kpi-card {
+    -fx-background-color: linear-gradient(to bottom, rgba(20, 38, 49, 0.80), rgba(12, 24, 32, 0.78));
+    -fx-background-radius: 10px;
+    -fx-border-color: rgba(94, 234, 212, 0.22);
+    -fx-border-radius: 10px;
+    -fx-border-width: 1px;
+    -fx-padding: 14px 16px;
+}
+
+.m4-kpi-label {
+    -fx-text-fill: -dome-text-muted;
+    -fx-font-size: 12px;
+}
+
+.m4-kpi-value {
+    -fx-text-fill: -dome-text-main;
+    -fx-font-size: 22px;
+    -fx-font-weight: bold;
+}
+
+.m4-chip {
+    -fx-background-color: rgba(24, 46, 58, 0.86);
+    -fx-border-color: rgba(94, 234, 212, 0.28);
+    -fx-border-radius: 5px;
+    -fx-border-width: 1px;
+    -fx-text-fill: -dome-accent-symbiosis;
+    -fx-background-radius: 5px;
+    -fx-padding: 4px 9px;
+    -fx-font-size: 11px;
+    -fx-font-weight: bold;
+}
+
+.m4-primary {
+    -fx-background-color:
+            #c6a468,
+            rgba(14, 32, 41, 0.34),
+            linear-gradient(to bottom, #dfc182 0%, #c6a468 56%, #a38248 100%);
+    -fx-background-insets: 0, 2, 3;
+    -fx-background-radius: 2px;
+    -fx-text-fill: #0e2029;
+    -fx-font-family: "STSong", "SimSun", "Microsoft YaHei UI", serif;
+    -fx-font-weight: bold;
+    -fx-border-color: #e8d4a6;
+    -fx-border-radius: 2px;
+    -fx-border-width: 1px;
+    -fx-padding: 9px 22px;
+    -fx-cursor: hand;
+}
+
+.m4-primary:hover {
+    -fx-background-color:
+            #f0d8a0,
+            rgba(14, 32, 41, 0.25),
+            linear-gradient(to bottom, #ecd095 0%, #d4b274 56%, #b29054 100%);
+    -fx-border-color: #fff6e8;
+    -fx-text-fill: #0e2029;
+}
+
+.m4-primary:focused,
+.m4-primary:focused:hover {
+    -fx-background-color:
+            #e8d4a6,
+            rgba(14, 32, 41, 0.28),
+            linear-gradient(to bottom, #e5c687 0%, #c6a468 56%, #9f7e44 100%);
+    -fx-background-insets: 0, 2, 3;
+    -fx-text-fill: #0e2029;
+    -fx-border-color: #f4e2bc;
+}
+
+.m4-primary:pressed {
+    -fx-background-color: #b49256;
+    -fx-background-insets: 0;
+    -fx-text-fill: #0e2029;
+    -fx-border-color: #fff6e8;
+}
+
+.m4-primary:disabled {
+    -fx-opacity: 0.48;
+    -fx-cursor: default;
+}
+
+.m4-secondary {
+    -fx-background-color:
+            rgba(198, 164, 104, 0.34),
+            rgba(232, 227, 213, 0.08),
+            linear-gradient(to bottom, #132833 0%, #0e2029 100%);
+    -fx-background-insets: 0, 1, 2;
+    -fx-text-fill: #e8e3d5;
+    -fx-border-color: rgba(198, 164, 104, 0.38);
+    -fx-border-radius: 2px;
+    -fx-background-radius: 2px;
+    -fx-border-width: 1px;
+    -fx-padding: 8px 18px;
+    -fx-cursor: hand;
+}
+
+.m4-secondary:hover,
+.m4-secondary:focused {
+    -fx-background-color:
+            #c6a468,
+            rgba(232, 227, 213, 0.14),
+            linear-gradient(to bottom, #1a3542 0%, #10252f 100%);
+    -fx-border-color: #c6a468;
+    -fx-text-fill: #fff6e8;
+}
+
+.m4-secondary:pressed {
+    -fx-background-color: #0b1920;
+    -fx-background-insets: 0;
+    -fx-border-color: #fff6e8;
+    -fx-text-fill: #fff6e8;
+}
+
+.m4-secondary:selected {
+    -fx-background-color: rgba(94, 234, 212, 0.18);
+    -fx-background-insets: 0;
+    -fx-border-color: -dome-accent-symbiosis;
+    -fx-text-fill: -dome-text-main;
+}
+
+.m4-secondary:disabled {
+    -fx-opacity: 0.48;
+    -fx-cursor: default;
+}
+
+/* Flow UI 9-Slice 金属铭牌覆盖样式（BorderImage 已计入 Region insets，精简 padding 避免压边或膨胀） */
+.m4-primary.m4-plate {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-text-fill: #121b20;
+    -fx-padding: 3px 6px;
+}
+
+.m4-primary.m4-plate:hover,
+.m4-primary.m4-plate:focused,
+.m4-primary.m4-plate:focused:hover {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-text-fill: #071014;
+}
+
+.m4-primary.m4-plate:pressed {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-opacity: 0.90;
+}
+
+.m4-secondary.m4-plate {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-text-fill: #ece6d8;
+    -fx-padding: 3px 6px;
+}
+
+.m4-secondary.m4-plate:hover,
+.m4-secondary.m4-plate:focused {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-text-fill: #fff6e8;
+}
+
+.m4-secondary.m4-plate:pressed {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-opacity: 0.88;
+}
+
+.m4-primary.m4-plate:disabled,
+.m4-secondary.m4-plate:disabled {
+    -fx-opacity: 0.45;
+}
+
+.m4-danger {
+    -fx-background-color: rgba(239, 100, 97, 0.16);
+    -fx-text-fill: -dome-accent-danger;
+    -fx-border-color: -dome-accent-danger;
+    -fx-border-radius: 8px;
+    -fx-background-radius: 8px;
+    -fx-border-width: 1px;
+    -fx-padding: 8px 16px;
+    -fx-cursor: hand;
+}
+
+.m4-danger:hover {
+    -fx-background-color: rgba(239, 100, 97, 0.28);
+}
+
+/* 关卡战术简报卡 */
+.m4-level-card {
+    -fx-background-color:
+            rgba(255, 255, 255, 0.05),
+            linear-gradient(to bottom, rgba(18, 36, 47, 0.82), rgba(11, 22, 30, 0.84));
+    -fx-background-insets: 0, 1;
+    -fx-background-radius: 12px, 11px;
+    -fx-border-color: rgba(155, 195, 208, 0.22);
+    -fx-border-radius: 12px;
+    -fx-border-width: 1px;
+    -fx-padding: 15px 16px;
+    -fx-cursor: hand;
+    -fx-text-fill: -dome-text-main;
+}
+
+.m4-level-card:hover {
+    -fx-background-color:
+            rgba(94, 234, 212, 0.18),
+            linear-gradient(to bottom, rgba(24, 48, 61, 0.88), rgba(13, 27, 36, 0.88));
+    -fx-border-color: rgba(94, 234, 212, 0.56);
+}
+
+.m4-level-card:selected {
+    -fx-background-color:
+            -dome-accent-symbiosis,
+            linear-gradient(to bottom, rgba(22, 52, 62, 0.92), rgba(12, 28, 37, 0.90));
+    -fx-background-insets: 0 0 0 0, 3 1 1 1;
+    -fx-background-radius: 12px, 9px;
+    -fx-border-color: -dome-accent-symbiosis;
+    -fx-border-width: 1.5px;
+    -fx-border-radius: 12px;
+}
+
+.m4-sector-code {
+    -fx-background-color: rgba(94, 234, 212, 0.14);
+    -fx-border-color: rgba(94, 234, 212, 0.34);
+    -fx-border-radius: 4px;
+    -fx-background-radius: 4px;
+    -fx-border-width: 1px;
+    -fx-text-fill: -dome-accent-symbiosis;
+    -fx-font-size: 11px;
+    -fx-font-weight: bold;
+    -fx-padding: 2px 7px;
+}
+
+.m4-hazard-stars {
+    -fx-text-fill: -dome-accent-purify;
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
+}
+
+.m4-hazard-boss {
+    -fx-background-color: rgba(239, 100, 97, 0.18);
+    -fx-border-color: rgba(239, 100, 97, 0.52);
+    -fx-border-radius: 4px;
+    -fx-background-radius: 4px;
+    -fx-border-width: 1px;
+    -fx-text-fill: #ff9c99;
+    -fx-font-size: 10px;
+    -fx-font-weight: bold;
+    -fx-padding: 2px 6px;
+}
+
+.m4-level-title {
+    -fx-font-size: 18px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -dome-text-main;
+}
+
+.m4-mechanic-tag {
+    -fx-background-color: rgba(23, 46, 59, 0.90);
+    -fx-border-color: rgba(155, 195, 208, 0.20);
+    -fx-border-radius: 5px;
+    -fx-background-radius: 5px;
+    -fx-border-width: 1px;
+    -fx-text-fill: #c6dee5;
+    -fx-font-size: 11px;
+    -fx-padding: 3px 8px;
+}
+
+.m4-score-badge {
+    -fx-background-color: rgba(242, 166, 90, 0.18);
+    -fx-border-color: rgba(242, 166, 90, 0.48);
+    -fx-border-radius: 5px;
+    -fx-background-radius: 5px;
+    -fx-border-width: 1px;
+    -fx-text-fill: -dome-accent-purify-light;
+    -fx-font-size: 11px;
+    -fx-font-weight: bold;
+    -fx-padding: 2px 8px;
+}
+
+.m4-score-badge-empty {
+    -fx-background-color: rgba(255, 255, 255, 0.05);
+    -fx-border-color: rgba(255, 255, 255, 0.12);
+    -fx-border-radius: 5px;
+    -fx-background-radius: 5px;
+    -fx-border-width: 1px;
+    -fx-text-fill: -dome-text-muted;
+    -fx-font-size: 11px;
+    -fx-padding: 2px 8px;
+}
+
+/* 运行模式战术切换卡（v0.7.3 哥特暗金双层选中态） */
+.m4-mode-pill {
+    -fx-background-color: linear-gradient(to bottom, rgba(16, 23, 29, 0.90), rgba(9, 13, 17, 0.94));
+    -fx-background-radius: 2px;
+    -fx-border-color: rgba(198, 164, 104, 0.32);
+    -fx-border-radius: 2px;
+    -fx-border-width: 1px;
+    -fx-padding: 8px 12px;
+    -fx-cursor: hand;
+}
+
+.m4-mode-pill:hover {
+    -fx-background-color: linear-gradient(to bottom, rgba(24, 34, 42, 0.95), rgba(13, 19, 24, 0.96));
+    -fx-border-color: rgba(226, 194, 133, 0.68);
+}
+
+.m4-mode-pill:selected {
+    -fx-background-color:
+            #c6a468,
+            rgba(14, 32, 41, 0.92),
+            linear-gradient(to bottom, rgba(40, 34, 22, 0.96), rgba(14, 22, 28, 0.97));
+    -fx-background-insets: 0, 2, 3;
+    -fx-background-radius: 2px;
+    -fx-border-color: #e2c285;
+    -fx-border-width: 1.5px;
+    -fx-border-radius: 2px;
+}
+
+/* 结算页仪式感横幅 */
+.m4-result-banner-win {
+    -fx-background-color:
+            -dome-accent-symbiosis,
+            linear-gradient(to right, rgba(22, 74, 72, 0.72), rgba(14, 34, 44, 0.62) 60%, rgba(12, 24, 32, 0.40));
+    -fx-background-insets: 0, 0 0 0 4;
+    -fx-background-radius: 10px, 6px 10px 10px 6px;
+    -fx-border-color: rgba(94, 234, 212, 0.44);
+    -fx-border-radius: 10px;
+    -fx-border-width: 1px;
+    -fx-padding: 18px 22px;
+}
+
+.m4-result-banner-loss {
+    -fx-background-color:
+            -dome-accent-danger,
+            linear-gradient(to right, rgba(96, 30, 32, 0.72), rgba(34, 22, 28, 0.62) 60%, rgba(16, 20, 26, 0.40));
+    -fx-background-insets: 0, 0 0 0 4;
+    -fx-background-radius: 10px, 6px 10px 10px 6px;
+    -fx-border-color: rgba(239, 100, 97, 0.48);
+    -fx-border-radius: 10px;
+    -fx-border-width: 1px;
+    -fx-padding: 18px 22px;
+}
+
+.m4-toolbar {
+    -fx-background-color: -dome-bg-glass;
+    -fx-background-radius: 9px;
+    -fx-border-color: -dome-border;
+    -fx-border-radius: 9px;
+    -fx-padding: 10px 14px;
+}
+
+.m4-filter-bar {
+    -fx-background-color: -dome-bg-glass;
+    -fx-background-radius: 9px;
+    -fx-border-color: -dome-border;
+    -fx-border-radius: 9px;
+    -fx-padding: 12px 14px;
+}
+
+.m4-table {
+    -fx-background-color: -dome-bg-panel;
+    -fx-control-inner-background: -dome-bg-panel;
+    -fx-table-cell-border-color: -dome-border-subtle;
+    -fx-border-color: -dome-border;
+    -fx-border-radius: 8px;
+    -fx-background-radius: 8px;
+    -fx-padding: 2px;
+}
+
+.m4-table .column-header-background {
+    -fx-background-color: -dome-bg-elevated;
+}
+
+.m4-table .column-header,
+.m4-table .filler {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent transparent -dome-border transparent;
+}
+
+.m4-table .column-header .label {
+    -fx-text-fill: -dome-text-muted;
+    -fx-font-weight: bold;
+    -fx-alignment: CENTER-LEFT;
+}
+
+.m4-table .table-row-cell {
+    -fx-background-color: -dome-bg-panel;
+}
+
+.m4-table .table-row-cell:odd {
+    -fx-background-color: -dome-bg-elevated;
+}
+
+.m4-table .table-row-cell:selected {
+    -fx-background-color: rgba(94, 234, 212, 0.16);
+}
+
+.m4-table .table-cell {
+    -fx-text-fill: -dome-text-main;
+    -fx-border-color: transparent transparent rgba(255, 255, 255, 0.06) transparent;
+}
+
+.m4-table .placeholder .label {
+    -fx-text-fill: -dome-text-muted;
+}
+
+.m4-dialog {
+    -fx-background-color: -dome-bg-panel;
+}
+
+.m4-dialog .label {
+    -fx-text-fill: -dome-text-main;
+}
+
+.m4-sidebar {
+    -fx-background-color: -dome-bg-panel;
+    -fx-border-color: transparent -dome-border transparent transparent;
+    -fx-border-width: 0 1px 0 0;
+    -fx-padding: 18px 12px;
+}
+
+.m4-nav-button {
+    -fx-background-color: transparent;
+    -fx-text-fill: -dome-text-muted;
+    -fx-alignment: CENTER-LEFT;
+    -fx-background-radius: 7px;
+    -fx-padding: 10px 12px;
+    -fx-cursor: hand;
+}
+
+.m4-nav-button:hover,
+.m4-nav-button:selected {
+    -fx-background-color: -dome-bg-elevated;
+    -fx-text-fill: -dome-accent-symbiosis;
+}
+
+.m4-empty {
+    -fx-text-fill: -dome-text-muted;
+    -fx-font-size: 14px;
+    -fx-alignment: center;
+}
+
+.m4-scroll,
+.m4-scroll > .viewport {
+    -fx-background-color: transparent;
+}
+
+.m4-scroll .scroll-bar:vertical,
+.m4-scroll .scroll-bar:horizontal {
+    -fx-background-color: transparent;
+}
+
+.m4-scroll .scroll-bar .thumb {
+    -fx-background-color: rgba(94, 234, 212, 0.24);
+    -fx-background-radius: 6px;
+}
+
+.m4-scroll .scroll-bar .thumb:hover {
+    -fx-background-color: rgba(94, 234, 212, 0.42);
+}
+
+.m4-scroll .scroll-bar .track {
+    -fx-background-color: transparent;
+}
+
+.m4-scroll .scroll-bar .increment-button,
+.m4-scroll .scroll-bar .decrement-button {
+    -fx-background-color: transparent;
+    -fx-padding: 0;
+}
+
+.radio-button {
+    -fx-text-fill: -dome-text-main;
+}
+
+.radio-button .text,
+.check-box .text {
+    -fx-fill: -dome-text-main;
+}
+
+.radio-button:selected .radio {
+    -fx-border-color: -dome-accent-symbiosis;
+}
+
+.m4-chart-card {
+    -fx-background-color: -dome-bg-glass;
+    -fx-background-radius: 10px;
+    -fx-border-color: -dome-border;
+    -fx-border-radius: 10px;
+    -fx-padding: 10px;
+}
+
+.m4-chart-card .chart {
+    -fx-background-color: transparent;
+    -fx-padding: 4px;
+}
+
+.m4-chart-card .chart-plot-background {
+    -fx-background-color: transparent;
+}
+
+.m4-chart-card .chart-title {
+    -fx-text-fill: -dome-text-main;
+    -fx-font-size: 14px;
+    -fx-font-weight: bold;
+}
+
+.m4-chart-card .axis {
+    -fx-tick-label-fill: -dome-text-muted;
+}
+
+.m4-chart-card .axis .axis-label {
+    -fx-text-fill: -dome-text-muted;
+}
+
+.m4-chart-card .chart-legend {
+    -fx-background-color: transparent;
+    -fx-text-fill: -dome-text-muted;
+}
+
+.m4-chart-card .chart-legend-item {
+    -fx-text-fill: -dome-text-muted;
+}
+
+.m4-chart-card .chart-pie-label {
+    -fx-fill: -dome-text-main;
+}
+
+.text-field, .password-field, .text-area, .combo-box, .date-picker {
+    -fx-background-color: rgba(16, 33, 44, 0.88);
+    -fx-text-fill: -dome-text-main;
+    -fx-prompt-text-fill: #6e8896;
+    -fx-border-color: rgba(155, 195, 208, 0.24);
+    -fx-border-radius: 7px;
+    -fx-background-radius: 7px;
+    -fx-padding: 8px 10px;
+}
+
+.text-field:focused, .password-field:focused, .text-area:focused, .combo-box:focused {
+    -fx-border-color: -dome-accent-symbiosis;
+    -fx-background-color: rgba(20, 42, 55, 0.94);
+}
+
+.combo-box .list-cell {
+    -fx-text-fill: -dome-text-main;
+}
+
+.combo-box-popup .list-view {
+    -fx-background-color: -dome-bg-elevated;
+    -fx-control-inner-background: -dome-bg-elevated;
+}
+
+.combo-box-popup .list-cell {
+    -fx-background-color: -dome-bg-elevated;
+    -fx-text-fill: -dome-text-main;
+}
+
+.combo-box-popup .list-cell:hover {
+    -fx-background-color: -dome-bg-panel;
+}
+
+.tab-pane .tab-header-area .tab-header-background {
+    -fx-background-color: transparent;
+}
+
+.tab-pane .tab {
+    -fx-background-color: -dome-bg-panel;
+    -fx-border-color: -dome-border-subtle;
+    -fx-border-radius: 7px 7px 0 0;
+    -fx-background-radius: 7px 7px 0 0;
+    -fx-padding: 6px 16px;
+}
+
+.tab-pane .tab:selected {
+    -fx-background-color: -dome-bg-elevated;
+    -fx-border-color: -dome-accent-symbiosis;
+}
+
+.tab-pane .tab .tab-label {
+    -fx-text-fill: -dome-text-muted;
+}
+
+.tab-pane .tab:selected .tab-label {
+    -fx-text-fill: -dome-text-main;
+    -fx-font-weight: bold;
+}
+
+.progress-indicator {
+    -fx-progress-color: -dome-accent-symbiosis;
+}
+
+/* v0.6 《落灰原博物志》暗黑鎏金典籍样式 */
+.m4-codex-tabstrip {
+    -fx-background-color: rgba(10, 14, 19, 0.86);
+    -fx-border-color: transparent transparent rgba(200, 169, 110, 0.28) transparent;
+    -fx-border-width: 0 0 1px 0;
+}
+
+.m4-codex-tab {
+    -fx-background-color: rgba(16, 21, 27, 0.78);
+    -fx-border-color: rgba(200, 169, 110, 0.28);
+    -fx-border-width: 1px;
+    -fx-border-radius: 2px;
+    -fx-background-radius: 2px;
+    -fx-text-fill: #c6bfb0;
+    -fx-font-family: "STSong", "SimSun", "Georgia", "Times New Roman", serif;
+    -fx-font-size: 14px;
+    -fx-font-weight: bold;
+    -fx-padding: 7px 18px;
+    -fx-cursor: hand;
+}
+
+.m4-codex-tab:hover {
+    -fx-border-color: -dome-accent-purify-light;
+    -fx-text-fill: #f6e7c2;
+    -fx-background-color: rgba(28, 32, 36, 0.90);
+}
+
+.m4-codex-tab:selected {
+    -fx-background-color:
+            rgba(226, 194, 133, 0.94),
+            linear-gradient(to bottom, rgba(40, 34, 24, 0.96), rgba(16, 18, 20, 0.96));
+    -fx-background-insets: 0, 0 0 2 0;
+    -fx-border-color: -dome-accent-purify-light;
+    -fx-text-fill: #f8e9c4;
+}
+
+.m4-codex-item {
+    -fx-background-color: rgba(13, 18, 24, 0.84);
+    -fx-border-color: rgba(200, 169, 110, 0.22);
+    -fx-border-width: 1px;
+    -fx-border-radius: 2px;
+    -fx-background-radius: 2px;
+    -fx-padding: 8px 12px;
+    -fx-alignment: CENTER_LEFT;
+    -fx-cursor: hand;
+}
+
+.m4-codex-item:hover {
+    -fx-border-color: rgba(226, 194, 133, 0.58);
+    -fx-background-color: rgba(24, 28, 34, 0.92);
+}
+
+.m4-codex-item:selected {
+    -fx-background-color:
+            -dome-accent-purify-light,
+            linear-gradient(to right, rgba(44, 36, 24, 0.95), rgba(16, 19, 24, 0.94));
+    -fx-background-insets: 0, 0 0 0 3;
+    -fx-border-color: -dome-accent-purify-light;
+}
+
+.m4-codex-item-title {
+    -fx-font-family: "STSong", "SimSun", "Georgia", "Times New Roman", serif;
+    -fx-font-size: 15px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #ece6d8;
+}
+
+.m4-codex-stage {
+    -fx-background-color: rgba(8, 12, 16, 0.96);
+    -fx-border-color: rgba(200, 169, 110, 0.50);
+    -fx-border-width: 1.5px;
+    -fx-border-radius: 3px;
+    -fx-background-radius: 3px;
+    -fx-padding: 2px;
+}
+
+.m4-codex-stat-pill {
+    -fx-background-color: rgba(200, 169, 110, 0.12);
+    -fx-border-color: rgba(200, 169, 110, 0.42);
+    -fx-border-width: 1px;
+    -fx-border-radius: 2px;
+    -fx-background-radius: 2px;
+    -fx-text-fill: #f0d7a0;
+    -fx-font-size: 11.5px;
+    -fx-font-weight: bold;
+    -fx-padding: 3px 10px;
+}
+
+.m4-codex-subcard {
+    -fx-background-color: rgba(11, 15, 20, 0.86);
+    -fx-border-color: rgba(200, 169, 110, 0.24);
+    -fx-border-width: 1px;
+    -fx-border-radius: 2px;
+    -fx-background-radius: 2px;
+    -fx-padding: 10px 12px;
+}
+
+.m4-codex-card-heading {
+    -fx-font-family: "STSong", "SimSun", "Georgia", "Times New Roman", serif;
+    -fx-font-size: 13.5px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -dome-accent-purify-light;
+}
+
+.m4-codex-card-body {
+    -fx-text-fill: #c8cbc4;
+    -fx-font-size: 12px;
+}
+
+.m4-codex-lead {
+    -fx-text-fill: #8e9a96;
+    -fx-font-size: 11.5px;
+}
+
+.m4-codex-keycap {
+    -fx-background-color: #0e2029;
+    -fx-border-color: #5eead4;
+    -fx-border-width: 1px;
+    -fx-border-radius: 4px;
+    -fx-background-radius: 4px;
+    -fx-text-fill: #fff6e8;
+    -fx-font-family: "Consolas", "Microsoft YaHei UI", monospace;
+    -fx-font-size: 10.5px;
+    -fx-font-weight: bold;
+    -fx-padding: 1px 6px;
+}
+
+.m4-codex-card-tile {
+    -fx-background-color: rgba(14, 32, 41, 0.88);
+    -fx-border-color: #3a4a50;
+    -fx-border-width: 1px;
+    -fx-border-radius: 3px;
+    -fx-background-radius: 3px;
+    -fx-padding: 10px 10px 8px 10px;
+    -fx-cursor: hand;
+}
+
+.m4-codex-card-tile:hover {
+    -fx-border-color: #c6a468;
+    -fx-background-color: rgba(24, 38, 46, 0.94);
+}
+
+.m4-codex-card-tile:selected {
+    -fx-border-color: #c6a468;
+    -fx-border-width: 2px;
+    -fx-background-color: linear-gradient(to bottom, rgba(44, 36, 24, 0.94), rgba(14, 32, 41, 0.96));
+}
+
+.m4-codex-card-tier {
+    -fx-text-fill: #c6a468;
+    -fx-font-size: 10.5px;
+    -fx-font-weight: bold;
+}
+
+.m4-codex-card-tile-name {
+    -fx-text-fill: #e8e3d5;
+    -fx-font-family: "STSong", "SimSun", "Georgia", serif;
+    -fx-font-size: 11.5px;
+    -fx-font-weight: bold;
+    -fx-text-alignment: center;
+}
+
+.m4-codex-card-arrow {
+    -fx-text-fill: #c6a468;
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
+}
+
+.m4-codex-card-preview {
+    -fx-background-color: #0e2029;
+    -fx-border-color: #c6a468;
+    -fx-border-width: 1.5px;
+    -fx-border-radius: 3px;
+    -fx-background-radius: 3px;
+    -fx-padding: 4px;
+}
+
+.m4-codex-merge-arena {
+    -fx-background-color: linear-gradient(to bottom, rgba(14, 32, 41, 0.94), rgba(9, 17, 23, 0.96));
+    -fx-border-color: rgba(198, 164, 104, 0.42);
+    -fx-border-width: 1px;
+    -fx-border-radius: 3px;
+    -fx-background-radius: 3px;
+}
+
+.m4-codex-branch-btn {
+    -fx-background-color:
+            rgba(198, 164, 104, 0.40),
+            rgba(232, 227, 213, 0.08),
+            #0e2029;
+    -fx-background-insets: 0, 1, 2;
+    -fx-border-color: #c6a468;
+    -fx-border-width: 1.2px;
+    -fx-border-radius: 2px;
+    -fx-background-radius: 2px;
+    -fx-text-fill: #e8e3d5;
+    -fx-font-family: "STSong", "SimSun", "Microsoft YaHei UI", serif;
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
+    -fx-padding: 5px 12px;
+    -fx-cursor: hand;
+}
+
+.m4-codex-branch-btn:hover {
+    -fx-border-color: #fff6e8;
+    -fx-background-color: #1c3540;
+    -fx-text-fill: #fff6e8;
+}

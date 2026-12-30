@@ -129,7 +129,10 @@ class StressBenchmarkTest {
                     "实体数 " + count + " 下 ObjectPool OFF 的复用率应为 0.0");
         }
 
-        Path csvPath = Path.of("target", "benchmarks", "stress-benchmark.csv");
+        Path csvPath = Path.of(
+                System.getProperty("dome.benchmark.dir", "target"),
+                "benchmarks",
+                "stress-benchmark.csv");
         runner.exportBenchmarkCsv(csvPath, rows);
 
         assertTrue(Files.exists(csvPath), "应导出基准测试 CSV 文件");

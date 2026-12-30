@@ -98,7 +98,10 @@ public final class BattleWorld implements WorldView {
     private IntSupplier ultimatePointsSupplier = null;
     private IntSupplier suppressorCountSupplier = null;
     private IntSupplier beaconHpSupplier = null;
+    private IntSupplier beaconMaxHpSupplier = null;
     private IntSupplier currentWaveSupplier = null;
+    private IntSupplier nextDrawCostSupplier = null;
+    private boolean endlessMode = false;
 
     /**
      * 创建战局只读视图并订阅公共战局事件。
@@ -173,7 +176,9 @@ public final class BattleWorld implements WorldView {
         eventBus.subscribe(GameEvent.EnemyKilled.class, e -> {
             blueDust += e.blueDustReward() + (e.byMelee() ? 2 : 0);
             score += e.scoreReward();
-            killCount++;
+            if (e.enemyId() >= 0) {
+                killCount++;
+            }
         });
         eventBus.subscribe(GameEvent.AshMarkChanged.class,
                 e -> ashMark = clampAshMark(e.newValue()));
@@ -239,9 +244,28 @@ public final class BattleWorld implements WorldView {
         this.beaconHpSupplier = supplier;
     }
 
+    /** 绑定前哨信标最大血量实时读取器（用于纯策略模式 1.35x 血量显示）。 */
+    public void bindBeaconMaxHp(IntSupplier supplier) {
+        this.beaconMaxHpSupplier = supplier;
+    }
+
+    /** 切换无尽深渊模式展示标记。 */
+    public void setEndlessMode(boolean endlessMode) {
+        this.endlessMode = endlessMode;
+    }
+
+    public boolean isEndlessMode() {
+        return endlessMode;
+    }
+
     /** 绑定当前波次实时读取器（传 null 时回退到内部字段）。 */
     public void bindCurrentWave(IntSupplier supplier) {
         this.currentWaveSupplier = supplier;
+    }
+
+    /** 绑定下一抽蓝尘费用实时读取器（传 null 时回退到内部公式）。 */
+    public void bindNextDrawCost(IntSupplier supplier) {
+        this.nextDrawCostSupplier = supplier;
     }
 
     // ===== WorldView 只读契约实现 =====
@@ -276,7 +300,9 @@ public final class BattleWorld implements WorldView {
 
     @Override
     public int nextDrawCost() {
-        return drawBaseCost + drawCount * drawCostStep;
+        return nextDrawCostSupplier != null
+                ? nextDrawCostSupplier.getAsInt()
+                : (drawBaseCost + drawCount * drawCostStep);
     }
 
     @Override
@@ -286,7 +312,7 @@ public final class BattleWorld implements WorldView {
 
     @Override
     public int beaconMaxHp() {
-        return beaconMaxHp;
+        return beaconMaxHpSupplier != null ? beaconMaxHpSupplier.getAsInt() : beaconMaxHp;
     }
 
     @Override
@@ -454,7 +480,7 @@ public final class BattleWorld implements WorldView {
     }
 
     public String getLevelName() {
-        return levelName;
+        return endlessMode ? "无尽深渊" : levelName;
     }
 
     public String getChapterName() {

@@ -55,7 +55,7 @@ class UpperStrategySystemTest {
         assertEquals(36, system.blueDust());
         assertEquals(35, system.ashMark());
         assertEquals(2, system.suppressorCount());
-        assertEquals(10, system.nextDrawCost());
+        assertEquals(20, system.nextDrawCost());
 
         bus.publish(new GameEvent.EnemyKilled(1, 1, 0.0, 0.0, 4, 100, false));
         assertEquals(40, system.blueDust());
@@ -66,13 +66,15 @@ class UpperStrategySystemTest {
         SimpleEventBus bus = new SimpleEventBus();
         UpperStrategySystem system = new UpperStrategySystem(
                 bus, baseConfig(100), new ZeroRandom(), 1);
+        system.setAutoSupplyEnabled(false);
         TestWorldView world = new TestWorldView();
 
         system.handle(new Command.DrawCard(), world);
+        system.update(UpperStrategySystem.EMERGENCY_SUPPLY_COOLDOWN_SECONDS, world);
         system.handle(new Command.DrawCard(), world);
         assertEquals(2, system.handSize());
-        assertEquals(78, system.blueDust());
-        assertEquals(14, system.nextDrawCost());
+        assertEquals(60, system.blueDust());
+        assertEquals(20, system.nextDrawCost());
 
         system.handle(new Command.MergeCard(0, 1), world);
         assertEquals(1, system.handSize());
@@ -106,16 +108,19 @@ class UpperStrategySystemTest {
     void drawsOnlyWhenHandHasRoom() {
         UpperStrategySystem system = new UpperStrategySystem(
                 new SimpleEventBus(), baseConfig(999), new ZeroRandom(), 1);
+        system.setAutoSupplyEnabled(false);
         TestWorldView world = new TestWorldView();
         for (int i = 0; i < 6; i++) {
             system.handle(new Command.DrawCard(), world);
+            system.update(UpperStrategySystem.EMERGENCY_SUPPLY_COOLDOWN_SECONDS, world);
         }
         assertEquals(6, system.handSize());
-        assertEquals(909, system.blueDust());
+        assertEquals(879, system.blueDust());
 
         system.handle(new Command.DrawCard(), world);
         assertEquals(6, system.handSize());
-        assertEquals(909, system.blueDust());
+        assertEquals(879, system.blueDust());
+        assertEquals(0.0, system.getEmergencySupplyCooldownRemaining(), 1e-9);
     }
 
     @Test
@@ -135,12 +140,14 @@ class UpperStrategySystemTest {
                         card(302, "余烬熔甲射线", 3, 3, 0, 140.0, -14))
                 .recipes(new CardRecipe(201, 201, 301, 0),
                         new CardRecipe(201, 201, 302, 1))
-                .levels(level(36));
+                .levels(level(40));
         UpperStrategySystem system = new UpperStrategySystem(
                 new SimpleEventBus(), config, new ZeroRandom(), 1);
+        system.setAutoSupplyEnabled(false);
         TestWorldView world = new TestWorldView();
 
         system.handle(new Command.DrawCard(), world);
+        system.update(UpperStrategySystem.EMERGENCY_SUPPLY_COOLDOWN_SECONDS, world);
         system.handle(new Command.DrawCard(), world);
         system.handle(new Command.MergeCard(0, 1), world);
         assertTrue(system.snapshotHandCards().getFirst().awaitingBranchChoice());
@@ -158,22 +165,25 @@ class UpperStrategySystemTest {
         bus.subscribe(GameEvent.AreaEffectRequest.class, areas::add);
         UpperStrategySystem system = new UpperStrategySystem(
                 bus, baseConfig(999), new ZeroRandom(), 1);
+        system.setAutoSupplyEnabled(false);
         TestWorldView world = new TestWorldView();
 
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < 3; i++) {
             system.handle(new Command.DrawCard(), world);
+            system.update(UpperStrategySystem.EMERGENCY_SUPPLY_COOLDOWN_SECONDS, world);
             system.handle(new Command.DrawCard(), world);
+            system.update(UpperStrategySystem.EMERGENCY_SUPPLY_COOLDOWN_SECONDS, world);
             List<CardView> baseCards = cardsOf(system, 101);
             assertEquals(2, baseCards.size());
             system.handle(new Command.MergeCard(
                     baseCards.get(0).slotIndex(), baseCards.get(1).slotIndex()), world);
         }
-        assertEquals(5, system.ultimatePoints());
-        assertEquals(5, system.handSize());
+        assertEquals(3, system.ultimatePoints());
+        assertEquals(3, system.handSize());
 
         system.handle(new Command.CastUltimate(), world);
         assertEquals(0, system.ultimatePoints());
-        assertEquals(779, system.blueDust());
+        assertEquals(839, system.blueDust());
         assertEquals(1, areas.size());
         assertEquals(2000.0, areas.getFirst().radius());
     }

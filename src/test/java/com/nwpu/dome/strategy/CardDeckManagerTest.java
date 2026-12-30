@@ -26,16 +26,21 @@ class CardDeckManagerTest {
         CardDeckManager deck = new CardDeckManager(new InMemoryConfigRepository(), new Random(1L));
         assertEquals(4, deck.drawPoolSize());
         assertEquals(2, deck.rarePoolSize());
-        assertEquals(10, deck.nextDrawCost());
+        assertEquals(20, deck.nextDrawCost());
         deck.draw();
-        assertEquals(12, deck.nextDrawCost());
-        assertTrue(deck.canAfford(12));
-        assertFalse(deck.canAfford(11));
+        assertEquals(20, deck.nextDrawCost());
+        assertTrue(deck.canAfford(20));
+        assertFalse(deck.canAfford(19));
     }
 
     @Test
     void costIncreasesAsConfigured() {
-        CardDeckManager deck = new CardDeckManager(new InMemoryConfigRepository(), new Random(2L));
+        TestConfigRepository config = new TestConfigRepository()
+                .cards(card(1, 1, 50), card(2, 2, 50))
+                .value("draw.pity_threshold", 10)
+                .value("draw.base_cost", 10)
+                .value("draw.cost_step", 2);
+        CardDeckManager deck = new CardDeckManager(config, new Random(2L));
         assertEquals(10, deck.draw().cost());
         assertEquals(12, deck.draw().cost());
         assertEquals(14, deck.draw().cost());
@@ -104,7 +109,7 @@ class CardDeckManagerTest {
         first.reset();
         assertEquals(0, first.drawCount());
         assertEquals(0, first.consecutiveNonRare());
-        assertEquals(10, first.nextDrawCost());
+        assertEquals(20, first.nextDrawCost());
     }
 
     @Test

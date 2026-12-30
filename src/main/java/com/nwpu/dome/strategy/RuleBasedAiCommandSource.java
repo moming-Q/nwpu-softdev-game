@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 
 /**
  * M2 规则打分 AI：可托管上层卡牌，也可驱动下层近战先锋。
@@ -41,6 +42,7 @@ public final class RuleBasedAiCommandSource implements CommandSource {
     private boolean upperAi;
     private boolean lowerAi;
     private long lastUpperDecisionTick = -1L;
+    private BooleanSupplier bossChargingSupplier = () -> false;
 
     public RuleBasedAiCommandSource(ConfigRepository config) {
         this(config, true, false);
@@ -87,6 +89,10 @@ public final class RuleBasedAiCommandSource implements CommandSource {
 
     public boolean isLowerAi() {
         return lowerAi;
+    }
+
+    public void setBossChargingSupplier(BooleanSupplier supplier) {
+        this.bossChargingSupplier = supplier == null ? () -> false : supplier;
     }
 
     public void reset() {
@@ -136,17 +142,32 @@ public final class RuleBasedAiCommandSource implements CommandSource {
         }
 
         List<EnemyView> liveEnemies = liveEnemies(world);
-        if (world.ultimatePoints() >= ultimatePointsRequired
+        // 1. Boss 蓄力期最高优先打断（优先于合成与普通出牌）
+        if (bossChargingSupplier.getAsBoolean() && !liveEnemies.isEmpty()) {
+            EnemyView boss = liveEnemies.stream().filter(EnemyView::boss).findFirst().orElse(null);
+            if (boss != null) {
+                CardView stun = findElementCard(hand, Element.SONIC_STUN);
+                if (stun != null) {
+                    return castAt(stun, boss.x(), boss.y(), world);
+                }
+            }
+        }
+
+        // 2. 有怪且群聚/Boss 才放共鸣大招，无怪绝不空放
+        if (!liveEnemies.isEmpty()
+                && world.ultimatePoints() >= ultimatePointsRequired
                 && world.blueDust() >= ultimateDustCost
                 && (liveEnemies.size() >= 3 || liveEnemies.stream().anyMatch(EnemyView::boss))) {
             return new Command.CastUltimate();
         }
 
+        // 3. 优先合成同级牌
         Command merge = decideMerge(hand);
         if (merge != null) {
             return merge;
         }
 
+        // 4. 有怪才出牌
         Command cast = decideCast(world, hand, liveEnemies);
         if (cast != null) {
             return cast;

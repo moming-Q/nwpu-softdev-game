@@ -24,8 +24,8 @@ public final class AshMarkAndUltimateSystem {
     private final int initialAshMark;
     private final int purifyThreshold;
     private final int symbiosisThreshold;
-    private final int ultimatePointsRequired;
-    private final int ultimateDustCost;
+    private int ultimatePointsRequired;
+    private int ultimateDustCost;
     private final int initialSuppressorCount;
     private final int suppressorAshReduction;
 
@@ -41,9 +41,9 @@ public final class AshMarkAndUltimateSystem {
         this.purifyThreshold = clamp(StrategyConfig.intValue(config, "ash_mark.purify_ending", 30));
         this.symbiosisThreshold = clamp(StrategyConfig.intValue(config, "ash_mark.symbiosis_ending", 70));
         this.ultimatePointsRequired = Math.max(1,
-                StrategyConfig.intValue(config, "ultimate.points_required", 5));
+                StrategyConfig.intValue(config, "ultimate.points_required", 3));
         this.ultimateDustCost = Math.max(0,
-                StrategyConfig.intValue(config, "ultimate.dust_cost", 30));
+                StrategyConfig.intValue(config, "ultimate.dust_cost", 40));
         this.initialSuppressorCount = Math.max(0,
                 StrategyConfig.intValue(config, "suppressor.initial_count", 2));
         this.suppressorAshReduction = Math.max(0,
@@ -66,9 +66,12 @@ public final class AshMarkAndUltimateSystem {
         return newValue;
     }
 
-    /** 增加大招点数；合成一次牌调用 {@code addUltimatePoints(1)}。 */
+    /** 增加大招点数（严格钳制上限为 {@code ultimatePointsRequired}）；合成一次牌调用 {@code addUltimatePoints(1)}。 */
     public void addUltimatePoints(int delta) {
-        ultimatePoints = Math.max(0, ultimatePoints + delta);
+        if (delta == 0) {
+            return;
+        }
+        ultimatePoints = Math.max(0, Math.min(ultimatePointsRequired, ultimatePoints + delta));
     }
 
     public int ashMark() {
@@ -89,6 +92,13 @@ public final class AshMarkAndUltimateSystem {
 
     public int ultimateDustCost() {
         return ultimateDustCost;
+    }
+
+    /** 运行期动态覆盖共鸣大招所需点数与蓝尘（供进阶实战节奏配置使用）。 */
+    public void setUltimateRequirements(int pointsRequired, int dustCost) {
+        this.ultimatePointsRequired = Math.max(1, pointsRequired);
+        this.ultimateDustCost = Math.max(0, dustCost);
+        this.ultimatePoints = Math.min(this.ultimatePoints, this.ultimatePointsRequired);
     }
 
     public int purifyThreshold() {
@@ -112,7 +122,7 @@ public final class AshMarkAndUltimateSystem {
         if (ultimatePoints < ultimatePointsRequired) {
             return false;
         }
-        ultimatePoints -= ultimatePointsRequired;
+        ultimatePoints = 0;
         return true;
     }
 

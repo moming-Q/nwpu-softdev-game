@@ -38,4 +38,5 @@ assets_raw/
 
 # 外部试玩版与正式版分发压缩包（大文件不入 Git）
 release/
+AboveTheDome-*/
 

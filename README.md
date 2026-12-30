@@ -13,11 +13,11 @@
 ### 1.1 硬性统一数据（`v0.7.5` 实测）
 - **代码与资源规模**：
   - Java 主源码：**`119` 个文件 / `43,631` 行**（`src/main/java/com/nwpu/dome/`）
-  - Java 测试源码：**`67` 个测试类 / `11,613` 行**（`src/test/java/com/nwpu/dome/`）
+  - Java 测试源码：**`70` 个测试类 / `11,925` 行**（`src/test/java/com/nwpu/dome/`）
   - 样式与 SQL：`1,555` 行（CSS + SQL）
   - **代码总规模：`56,799` 行**（人均 **`14,200` 行**，远超课程“人均 8,000 行”要求）
   - 静态资源：**`131` 个文件**（16 张 2:3 哥特塔罗卡面、11 项 Flow UI 贴图、三层视差漫撕风大招 Cut-in、全角色多帧精灵表、透明 RGBA VFX 序列帧、6 首无损原创 BGM WAV、21 条写实/UI/Boss 大招 SFX WAV）
-- **自动化测试**：`mvn test` → **`353 / 353` 全部通过**（`0 Failures, 0 Errors, 0 Skipped`；分布：根级集成与版本回归 **28** 类、`combat/` **20** 类、`system/` **10** 类、`strategy/` **9** 类，合计 **67 个测试类**）。
+- **自动化测试**：`mvn test` → **`380 / 380` 全部通过**（`0 Failures, 0 Errors, 0 Skipped`；分布：根级集成与版本回归 **31** 类、`combat/` **20** 类、`system/` **10** 类、`strategy/` **9** 类，合计 **70 个测试类**）。
 - **静态合规扫描（全零违规）**：
   `API_DIFF_EMPTY=True | BLEND_ADD=0 | BLEND_SCREEN=0 | SET_EFFECT=0 | COLOR_ADJUST=0 | FX_EFFECT_CSS=0 | EMPTY_CATCH=0 | HARDCODED_PWD=0`
 - **打包产物**：
@@ -49,7 +49,7 @@
   # 1. 拉取最新代码
   git pull origin main
 
-  # 2. 编译并运行全量自动化测试（v0.8.1 基线 353/353）
+  # 2. 编译并运行全量自动化测试（v0.8.1 基线 380/380）
   mvn test
 
   # 3. 源码直接启动游戏（默认真全屏，F11/Alt+Enter 切 1280×720 居中窗口）
@@ -86,7 +86,7 @@
 - **M3 战场实体与动作**（`src/main/java/com/nwpu/dome/combat/`，18 类）：`ArenaHazardZone`, `BeaconManager`, `CombatArenaStub`, `CombatArenaSystem`, `DustExplosionEffect`, `EnemyCombatSystem`, `EnemyEntity`, `EnemyState`, `EnemyStateMachine`, `FlashMothFlightBehavior`, `LowerPlayerController`, `ProjectileManager`, `RushExplodeBehavior`, `RustHoundArmorBehavior`, `SwarmMovementBehavior`, `TacticalAugmentSystem`, `TideThroatBossController`, `WaveSpawner`
 - **M4 数据、后台与界面**（`src/main/java/com/nwpu/dome/system/`，38 类）：`AccessDeniedException`, `AdminConfigPane`, `AppShellNavigator`, `AuthException`, `AuthService`, `BattleOutcome`, `BattleRequest`, `BattleStarter`, `CodexPane`, `ConfigAdminService`, `ConfigValidationException`, `CoverBackdropCanvas`, `DarkWindowChrome`, `DatabaseBootstrap`, `EndlessRecordStore` *(v0.7.5 新增)*, `EngineBattleStarter`, `JsonUtil`, `LevelSelectPane`, `LoginPane`, `MainMenuPane`, `MatchRecordDao`, `OperationLogDao`, `PasswordHasher`, `Permission`, `PermissionService`, `PlaytestMode`, `RegisterPane`, `ResultPane`, `SQLiteConfigRepository`, `StatsDao`, `StatsDashboardPane`, `SystemApplication`, `SystemStyles`, `TacticalCursorFactory`, `UiSupport`, `UserDao`, `UserSession`, `ViewportScaler`
 
-### 3.2 单元测试（67 类 / 11,613 行）与配置资源（131 文件）
+### 3.2 单元测试（70 类 / 11,925 行）与配置资源（131 文件）
 - `src/test/java/com/nwpu/dome/`（28 类，新增 `V074Batch1LogicTest`, `V074Batch2VisualAndPolishTest`, `V075UpgradeRegressionTest`, `V08PlaytestFeedbackTest`）
 - `src/test/java/com/nwpu/dome/strategy/`（9 类）
 - `src/test/java/com/nwpu/dome/combat/`（20 类，新增 `V074HotfixRegressionTest`）
@@ -100,6 +100,8 @@
   - `deliverables/平台阶段附件/04-模拟数据-10万次抽卡保底概率验证.csv`
   - `deliverables/平台阶段附件/05-模拟数据-落灰原3关与Boss潮喉经济平衡模拟.csv`
   - `deliverables/平台阶段附件/06-地穹之上-局外养成与局内掉落需求规格说明书-V1.0.docx`（新增：局外养成、局内掉落结算与海克斯技能抽取需求基线，待评审）
+  - `deliverables/平台阶段附件/07-地穹之上-项目答辩与个人工作说明-V1.0.docx`
+  - `deliverables/平台阶段附件/08-地穹之上-答辩必问问题与回答要点-V1.0.docx`
 - **交付稿与最新组长终版详设**：
   - `deliverables/平台阶段附件/00-地穹之上-立项会议纪要-2026年12月22日.docx`
   - `deliverables/平台阶段附件/00-地穹之上-阶段评审与联调会议纪要-2026年12月24日.docx`
